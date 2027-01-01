@@ -160,6 +160,18 @@ class PluginRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def find_catalog_version_by_sha512(
+        self, checksum_sha512: str, *, source: PluginSource, project_id: str
+    ) -> tuple[str, str | None] | None:
+        """Return ``(source_version_id, version_number)`` of a jar with this SHA-512.
+
+        The version a plugin of ``source`` and ``project_id``, on any server, records
+        for the jar with ``checksum_sha512``; a row that records no version is not a
+        match. ``None`` when there is none. A backup restore reads it for a row whose
+        jar came back with other bytes.
+        """
+
+    @abc.abstractmethod
     async def find_sha256_by_sha512(self, checksum_sha512: str) -> str | None:
         """Return a cached SHA-256 content address for a known SHA-512, or ``None``.
 

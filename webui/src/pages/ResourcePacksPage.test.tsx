@@ -132,7 +132,7 @@ function signedIn(overrides: MockOverrides = {}) {
       if (url === "/api/communities")
         return Promise.resolve(jsonResponse([{ id: "c1", name: "Alpha" }]));
       if (url.endsWith("/me/permissions"))
-        return Promise.resolve(jsonResponse({}));
+        return Promise.resolve(jsonResponse({ permissions: [], grants: [] }));
 
       // Another user deletes the pack once the list is read.
       if (overrides.gone && url.startsWith("/api/resource-packs/rp1")) {

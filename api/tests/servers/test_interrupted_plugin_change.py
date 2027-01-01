@@ -134,7 +134,9 @@ class _World:
             "server_id": self.server.id,
         }
         self.plugin = _plugin(
-            server_id=self.server.id, sha256=hashlib.sha256(_OLD).hexdigest()
+            server_id=self.server.id,
+            checksum_sha512=hashlib.sha512(_OLD).hexdigest(),
+            sha256=hashlib.sha256(_OLD).hexdigest(),
         )
         if change not in ("install", "upload"):
             self.uow.plugins.seed(self.plugin)

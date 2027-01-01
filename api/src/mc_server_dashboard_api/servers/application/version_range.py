@@ -37,20 +37,32 @@ as **any** (returns ``True``). The validator must never crash on a malformed
 manifest, and "I can't evaluate this" errs toward not-a-finding (the human
 still sees the raw range string).
 
-Versions are compared component-wise: each is split into dot/dash-separated
-parts, numeric parts compared as integers and the rest lexically, with a
-missing component treated as ``0`` so ``1.2`` == ``1.2.0``. The Fabric / Quilt
-dialect first splits off a semver pre-release and ranks it below its release,
-as Fabric Loader does: ``1.0.5-264`` < ``1.0.5``. Its ``~`` and
-``^`` keep every pre-release of the next minor or major out, and read a bound
-written with a pre-release as that version. The Maven
-dialect keeps the component-wise order, where ``1.0.5-264`` > ``1.0.5``.
+Outside the Maven dialect, and in :func:`compare_versions` for every loader,
+versions are compared component-wise: each is split into dot/dash-separated
+parts, numeric parts compared as integers and the rest lexically, with a missing
+component treated as ``0`` so ``1.2`` == ``1.2.0``.
+The Fabric / Quilt dialect first splits off a semver pre-release and ranks it
+below its release, as Fabric Loader does: ``1.0.5-264`` < ``1.0.5``. Its ``~``
+and ``^`` keep every pre-release of the next minor or major out, and read a
+bound written with a pre-release as that version.
+
+The Maven dialect orders versions as maven-artifact's ``ComparableVersion``
+does, which Forge and NeoForge check their ranges with. It is ported from
+maven-artifact 3.9.6, whose code is the same from 3.8.7 to 3.9.16; 3.8.5 and
+3.8.6 differ where a qualifier follows a ``.``. Case is ignored. The known
+qualifiers rank ``alpha`` < ``beta`` < ``milestone`` < ``rc`` (``cr``) <
+``snapshot`` < the release (``ga``, ``final``, ``release``) < ``sp``, and any
+other qualifier ranks above them all, in lexical order: ``1.0-beta`` < ``1.0``
+< ``1.0a``, and ``0.5.1`` < ``0.5.1.f``. A number ranks above any qualifier in
+its place: ``2.0.1`` < ``2.0.1-xyz`` < ``2.0.1-123``. ``+`` is a letter here,
+not semver build metadata.
 """
 
 from __future__ import annotations
 
 import re
 from functools import lru_cache
+from itertools import zip_longest
 
 # Loaders whose ranges use Maven interval notation; everything else (fabric,
 # quilt, unknown) uses the semver-predicate dialect.
@@ -77,9 +89,9 @@ def version_satisfies(version: str, range_spec: str, loader: str) -> bool:
 
     ``loader`` is the depending plugin's loader (``fabric``/``quilt`` -> semver
     predicates, ``forge``/``neoforge`` -> Maven intervals). An empty/any range,
-    any range that cannot be parsed in the loader's dialect, or one longer than
-    ``MAX_RANGE_CHARS`` returns ``True`` (the documented tolerant fallback).
-    Never raises.
+    any range that cannot be parsed in the loader's dialect, one longer than
+    ``MAX_RANGE_CHARS``, or a Maven compare that nests past the recursion limit
+    returns ``True`` (the documented tolerant fallback). Never raises.
     """
 
     if len(range_spec) > MAX_RANGE_CHARS:
@@ -93,8 +105,9 @@ def version_satisfies(version: str, range_spec: str, loader: str) -> bool:
         if loader in _MAVEN_LOADERS:
             return _maven_satisfies(version.strip(), spec)
         return _semver_satisfies(version.strip(), spec)
-    except (ValueError, IndexError):
-        # Unparseable in the loader's dialect -> treat as "any".
+    except (ValueError, IndexError, RecursionError):
+        # Unparseable in the loader's dialect, or a version whose Maven items nest
+        # deeper than the compare can recurse -> treat as "any".
         return True
 
 
@@ -376,15 +389,160 @@ def _maven_interval(version: str, token: str) -> bool:
     if "," not in inner:
         # ``[1.5]`` -- a single bracketed value is an exact pin.
         bound = inner.strip()
-        return bool(bound) and _compare(version, bound) == 0
+        return bool(bound) and _maven_compare(version, bound) == 0
 
     low, high = (part.strip() for part in inner.split(",", 1))
     if low:
-        cmp = _compare(version, low)
+        cmp = _maven_compare(version, low)
         if cmp < 0 or (cmp == 0 and not lower_inclusive):
             return False
     if high:
-        cmp = _compare(version, high)
+        cmp = _maven_compare(version, high)
         if cmp > 0 or (cmp == 0 and not upper_inclusive):
             return False
     return True
+
+
+# maven-artifact's ``ComparableVersion`` ranks the qualifiers it knows in this
+# order; the empty one is the release.
+_MAVEN_QUALIFIERS = ("alpha", "beta", "milestone", "rc", "snapshot", "", "sp")
+_MAVEN_ALIASES = {"ga": "", "final": "", "release": "", "cr": "rc"}
+# A one-letter qualifier directly followed by a digit: ``1a1`` is ``1-alpha-1``.
+_MAVEN_SHORT_QUALIFIERS = {"a": "alpha", "b": "beta", "m": "milestone"}
+
+# A run of digits, a qualifier, or a sublist.
+type _MavenItem = int | str | tuple[_MavenItem, ...]
+
+
+def _maven_compare(a: str, b: str) -> int:
+    """Three-way compare two versions as maven-artifact's ``ComparableVersion``.
+
+    Returns -1/0/1.
+    """
+
+    return _maven_item_compare(_maven_items(a), _maven_items(b))
+
+
+# One check compares few distinct versions with many bounds.
+@lru_cache(maxsize=4096)
+def _maven_items(version: str) -> tuple[_MavenItem, ...]:
+    """Parse a version into items as ``ComparableVersion.parseVersion`` does.
+
+    A ``-`` and a switch between digits and letters open a sublist. So does a
+    qualifier that runs into a digit or ends the version after other items of
+    its list, as if a ``-`` came before it. Each list then drops its trailing
+    ``0``s, release qualifiers and empty sublists. Python's ``int`` stands for
+    Java's int, long and BigInteger items, which Maven ranks by type before
+    value; that differs only for a run of ten or more digits that are all zeros,
+    which Maven ranks above every shorter number.
+    """
+
+    version = version.lower()
+    # The items of each open list, outermost first. A list's sublist is its
+    # last item, added when the lists are frozen.
+    levels: list[list[_MavenItem]] = [[]]
+    is_digit = False
+    start = 0
+    for i, char in enumerate(version):
+        if char in ".-":
+            levels[-1].append(
+                _maven_item(version[start:i], is_digit) if i > start else 0
+            )
+            start = i + 1
+            if char == "-":
+                levels.append([])
+        elif char.isdecimal():
+            if not is_digit and i > start:
+                if levels[-1]:
+                    levels.append([])
+                levels[-1].append(
+                    _maven_qualifier(version[start:i], followed_by_digit=True)
+                )
+                start = i
+                levels.append([])
+            is_digit = True
+        else:
+            if is_digit and i > start:
+                levels[-1].append(_maven_item(version[start:i], True))
+                start = i
+                levels.append([])
+            is_digit = False
+    if len(version) > start:
+        if not is_digit and levels[-1]:
+            levels.append([])
+        levels[-1].append(_maven_item(version[start:], is_digit))
+
+    # Innermost first, as Maven normalizes them.
+    frozen: tuple[_MavenItem, ...] = ()
+    for depth, items in enumerate(reversed(levels)):
+        if depth:
+            items.append(frozen)
+        for i in range(len(items) - 1, -1, -1):
+            if not items[i]:
+                # ``0``, the release qualifier ``""`` or an empty sublist.
+                del items[i]
+            elif not isinstance(items[i], tuple):
+                break
+        frozen = tuple(items)
+    return frozen
+
+
+def _maven_item(text: str, is_digit: bool) -> int | str:
+    return int(text) if is_digit else _maven_qualifier(text, followed_by_digit=False)
+
+
+def _maven_qualifier(text: str, *, followed_by_digit: bool) -> str:
+    if followed_by_digit and len(text) == 1:
+        text = _MAVEN_SHORT_QUALIFIERS.get(text, text)
+    return _MAVEN_ALIASES.get(text, text)
+
+
+def _maven_qualifier_key(qualifier: str) -> tuple[int, str]:
+    """A known qualifier by its rank, then any other one in lexical order."""
+
+    if qualifier in _MAVEN_QUALIFIERS:
+        return (_MAVEN_QUALIFIERS.index(qualifier), "")
+    return (len(_MAVEN_QUALIFIERS), qualifier)
+
+
+def _maven_item_compare(x: _MavenItem, y: _MavenItem | None) -> int:
+    """Compare item ``x`` with item ``y``, or with no item when ``y`` is ``None``.
+
+    As ``ComparableVersion``'s items do: a number ranks above a qualifier and a
+    sublist, and a sublist above a qualifier. No item is ``0`` to a number, the
+    release to a qualifier, and to a sublist each of its items in turn against
+    no item. Returns -1/0/1.
+    """
+
+    if isinstance(x, int):
+        if y is None:
+            return 1 if x else 0
+        if isinstance(y, int):
+            return (x > y) - (x < y)
+        return 1
+    if isinstance(x, str):
+        if y is None:
+            y = ""
+        if isinstance(y, str):
+            x_key = _maven_qualifier_key(x)
+            y_key = _maven_qualifier_key(y)
+            return (x_key > y_key) - (x_key < y_key)
+        return -1
+    if y is None:
+        for item in x:
+            result = _maven_item_compare(item, None)
+            if result:
+                return result
+        return 0
+    if isinstance(y, int):
+        return -1
+    if isinstance(y, str):
+        return 1
+    for left, right in zip_longest(x, y):
+        if left is None:
+            result = -_maven_item_compare(right, None)
+        else:
+            result = _maven_item_compare(left, right)
+        if result:
+            return result
+    return 0

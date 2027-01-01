@@ -89,7 +89,7 @@ function signedInAs(
         }),
       );
     if (url.endsWith("/me/permissions"))
-      return Promise.resolve(jsonResponse({}));
+      return Promise.resolve(jsonResponse({ permissions: [], grants: [] }));
     if (url.startsWith("/api/audit"))
       return Promise.resolve(jsonResponse({ records }));
     return Promise.resolve(tokenResponse());
@@ -216,7 +216,7 @@ describe("AdminAuditPage", () => {
           }),
         );
       if (url.endsWith("/me/permissions"))
-        return Promise.resolve(jsonResponse({}));
+        return Promise.resolve(jsonResponse({ permissions: [], grants: [] }));
       if (url.startsWith("/api/audit"))
         return Promise.resolve(jsonResponse({ records: [record()] }));
       return Promise.resolve(tokenResponse());

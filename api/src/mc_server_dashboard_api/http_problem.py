@@ -344,7 +344,7 @@ def _log_database_outage(request: Request, exc: Exception) -> None:
     traceback at DEBUG."""
 
     # The message's first line names the cause; a ``DBAPIError`` renders its
-    # statement and parameters on the lines after it, which stay out.
+    # statement on the lines after it, which stay out.
     cause = (type(exc).__name__, str(exc).partition("\n")[0])
     now = time.monotonic()
     last = _outage_warnings.get(cause)

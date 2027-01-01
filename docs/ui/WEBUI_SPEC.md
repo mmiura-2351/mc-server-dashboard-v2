@@ -1013,7 +1013,9 @@ version catalog refresh, JAR pool stats/GC, global backup statistics.
 ```
 
 Navigation model: **community is the primary scope** (switcher in the top
-bar, like an org switcher). Admin pages appear only for platform admins.
+bar, like an org switcher). Admin pages appear only for platform admins. The
+community nav lists Create server only for a member with `server:create`
+(7.3, #5999).
 
 Page titles: each page names itself in the browser tab as
 `<page>[ · <tab>][ · <community>] — MC Dashboard`, the most specific part
@@ -1098,7 +1100,9 @@ MC Dashboard`).
     through.
   - Several rows can fail at once, so each action's toast names its server
     (7.4).
-- Empty state → CTA to the create wizard.
+- Empty state → CTA to the create wizard, for a member with `server:create`.
+  A member without it sees no CTA, and a hint that servers appear once someone
+  with permission to create them adds one (#5999).
 - A member without `server:read`, whom the API refuses the list (403), sees
   "You do not have permission to view this community's servers." in its place
   (#5469).

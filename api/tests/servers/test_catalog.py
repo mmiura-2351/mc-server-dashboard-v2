@@ -743,7 +743,7 @@ async def test_install_from_catalog_geyser_source_stores_provenance() -> None:
     )
     assert plugin.source is PluginSource.GEYSER
     assert plugin.source_project_id == "geysermc-floodgate"
-    assert plugin.checksum_sha512 is None
+    assert plugin.checksum_sha512 == hashlib.sha512(content).hexdigest()
     assert plugin.sha256 == hashlib.sha256(content).hexdigest()
     assert plugin.rel_path == "plugins/floodgate-spigot.jar"
     assert plugin.size_bytes == len(content)
@@ -1395,9 +1395,8 @@ def _geyser_plugin(
 ) -> ServerPlugin:
     """An installed GeyserMC-sourced Floodgate plugin.
 
-    Paper-only, server-side, ``version-build`` version id, and no SHA-512 (the
-    GeyserMC artifact publishes only a SHA-256), mirroring what InstallFromCatalog
-    stores for a Floodgate install.
+    Paper-only, server-side, ``version-build`` version id, and no SHA-512: the
+    GeyserMC artifact publishes only a SHA-256, and a row can record none.
     """
 
     return ServerPlugin(
@@ -1943,7 +1942,7 @@ async def test_a_catalog_jar_is_hashed_and_parsed_off_the_event_loop(
     # on the event loop it would stall every other request, and
     # on the default executor it would hold a worker the fs Storage calls need.
     # Verifying the jar against its published digest hashes all of it, so that
-    # would stall them too.
+    # would stall them too, as would the SHA-512 a GeyserMC jar is hashed for.
     threads: list[str] = []
     hash_threads: list[int] = []
 
@@ -1951,13 +1950,18 @@ async def test_a_catalog_jar_is_hashed_and_parsed_off_the_event_loop(
         threads.append(threading.current_thread().name)
         return ParsedManifest.empty()
 
-    def digest(content: bytes) -> object:
-        hash_threads.append(threading.get_ident())
-        return hashlib.new(algorithm, content)
+    def digest(name: str) -> Any:
+        def run(content: bytes) -> object:
+            hash_threads.append(threading.get_ident())
+            return hashlib.new(name, content)
+
+        return run
 
     monkeypatch.setattr(catalog_module, "parse_manifest_at_ingest", parse)
     monkeypatch.setattr(
-        catalog_module, "hashlib", SimpleNamespace(**{algorithm: digest})
+        catalog_module,
+        "hashlib",
+        SimpleNamespace(sha256=digest("sha256"), sha512=digest("sha512")),
     )
     uow = FakeUnitOfWork()
     server = _server()
@@ -2006,8 +2010,8 @@ async def test_a_catalog_jar_is_hashed_and_parsed_off_the_event_loop(
     assert catalog.downloads == ([] if cached else [url])
     assert len(threads) == 1
     assert threads[0].startswith("archive-validation")
-    assert len(hash_threads) == 1
-    assert hash_threads[0] != threading.get_ident()
+    assert len(hash_threads) == (2 if algorithm == "sha256" else 1)
+    assert threading.get_ident() not in hash_threads
 
 
 async def test_update_plugin_different_filename() -> None:
@@ -2422,7 +2426,7 @@ async def test_update_plugin_geyser_reresolves_latest() -> None:
     assert result.source_version_id == "2.2.5-139"
     assert result.version_number == "2.2.5"
     assert result.sha256 == hashlib.sha256(new_content).hexdigest()
-    assert result.checksum_sha512 is None
+    assert result.checksum_sha512 == hashlib.sha512(new_content).hexdigest()
     assert "plugins/floodgate-spigot.jar" in fs.files
     assert uow.commits == 2
 
