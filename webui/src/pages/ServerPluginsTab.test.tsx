@@ -3145,3 +3145,189 @@ describe("ServerPluginsTab Source column (issue #1934)", () => {
     expect(screen.queryByText("Local")).not.toBeInTheDocument();
   });
 });
+
+describe("ServerPluginsTab a dialog left while its request is out", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const PLAN = {
+    entries: [
+      {
+        dep_identifier: "fabric-api",
+        required_range: ">=0.90.0",
+        status: "needs_import",
+        will_import: {
+          project_id: "P_FABRICAPI",
+          version_id: "V1",
+          slug: "fabric-api",
+          version_number: "0.92.0",
+        },
+        depth: 0,
+        required_by: null,
+        blocked: false,
+      },
+    ],
+    validation: EMPTY_VALIDATION,
+  };
+
+  function routeGets() {
+    mockApi.get.mockImplementation((url: string) => {
+      if (url.includes("/catalog/projects/")) {
+        return Promise.resolve({
+          project: {
+            project_id: "PROJ1",
+            slug: "sodium",
+            title: "Sodium",
+            description: "Rendering engine",
+            author: "CaffeineMC",
+            downloads: 50000,
+            icon_url: null,
+            categories: [],
+            game_versions: ["1.21"],
+            loaders: ["fabric"],
+            body: "",
+          },
+          versions: [
+            {
+              version_id: "V1",
+              version_number: "0.5.0",
+              name: "Sodium 0.5.0",
+              game_versions: ["1.21"],
+              date_published: "2026-06-20T00:00:00Z",
+              dependencies: [],
+              files: [],
+              loaders: ["fabric"],
+            },
+          ],
+        });
+      }
+      if (url.includes("/catalog/search")) {
+        return Promise.resolve({
+          hits: [
+            {
+              project_id: "PROJ1",
+              slug: "sodium",
+              title: "Sodium",
+              description: "Rendering engine",
+              author: "CaffeineMC",
+              downloads: 50000,
+              icon_url: null,
+              categories: [],
+              latest_game_versions: ["1.21"],
+            },
+          ],
+          limit: 20,
+          offset: 0,
+          total_hits: 1,
+        });
+      }
+      if (url.endsWith("/plugins/validate")) {
+        return Promise.resolve(EMPTY_VALIDATION);
+      }
+      if (url.endsWith("/plugins/updates")) {
+        return Promise.resolve({ updates: [] });
+      }
+      if (url.endsWith("/plugins")) {
+        return Promise.resolve({ plugins: [] });
+      }
+      return Promise.resolve({});
+    });
+  }
+
+  const listReads = () =>
+    mockApi.get.mock.calls.filter(([url]) => String(url).endsWith("/plugins"))
+      .length;
+
+  it.each(["back", "escape"] as const)(
+    "leaves the browser opened next, and its search, as they were at an install left by %s",
+    async (leave) => {
+      routeGets();
+      let answer = () => {};
+      mockApi.post.mockReturnValue(
+        new Promise((resolve) => {
+          answer = () => resolve(plugin());
+        }),
+      );
+      renderTab();
+      const browse = await screen.findByRole("button", {
+        name: t("plugins.browse"),
+      });
+      const search = () =>
+        screen.getByPlaceholderText(t("plugins.search.placeholder"));
+      fireEvent.click(browse);
+      fireEvent.change(search(), { target: { value: "sodium" } });
+      fireEvent.click(
+        (await screen.findByText("Rendering engine")).closest(
+          "button",
+        ) as HTMLElement,
+      );
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t("plugins.search.install"),
+        }),
+      );
+      await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+      if (leave === "back") {
+        fireEvent.click(
+          screen.getByRole("button", { name: t("plugins.search.back") }),
+        );
+      } else {
+        fireEvent.keyDown(document, { key: "Escape" });
+        fireEvent.click(browse);
+      }
+      fireEvent.change(search(), { target: { value: "lithium" } });
+      const reads = listReads();
+
+      await act(async () => answer());
+      expect(
+        await screen.findByText(
+          t("plugins.catalogInstalled").replace(
+            "{Noun}",
+            t("plugins.contentNoun.singularCap.mods"),
+          ),
+        ),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(listReads()).toBeGreaterThan(reads));
+      expect(search()).toHaveValue("lithium");
+    },
+  );
+
+  it("leaves the resolve dialog opened next as it was at the answer to an apply left by Escape", async () => {
+    routeGets();
+    let answer = () => {};
+    mockApi.post.mockImplementation((url: string) =>
+      url.endsWith("/plugins/resolve/apply")
+        ? new Promise((resolve) => {
+            answer = () => resolve({ plan: PLAN, installed: [], failed: [] });
+          })
+        : Promise.resolve(PLAN),
+    );
+    renderTab();
+    const resolve = await screen.findByRole("button", {
+      name: t("plugins.resolve.action"),
+    });
+    fireEvent.click(resolve);
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("plugins.resolve.apply") }),
+    );
+    await waitFor(() =>
+      expect(mockApi.post).toHaveBeenCalledWith(
+        expect.stringContaining("/plugins/resolve/apply"),
+      ),
+    );
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(resolve);
+    await screen.findByRole("button", { name: t("plugins.resolve.apply") });
+    const reads = listReads();
+
+    await act(async () => answer());
+    expect(
+      await screen.findByText(t("plugins.resolve.applied")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(listReads()).toBeGreaterThan(reads));
+    expect(
+      screen.getByRole("dialog", { name: t("plugins.resolve.title") }),
+    ).toBeInTheDocument();
+  });
+});

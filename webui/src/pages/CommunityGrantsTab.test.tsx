@@ -125,6 +125,12 @@ async function openGrants() {
   );
 }
 
+function grantReads() {
+  return mockApi.get.mock.calls.filter(([path]) =>
+    String(path).startsWith(`/api/communities/${CID}/grants`),
+  ).length;
+}
+
 describe("CommunityGrantsTab", () => {
   beforeEach(() => {
     setAccessToken("tok-1");
@@ -478,6 +484,95 @@ describe("CommunityGrantsTab", () => {
         `/api/communities/${CID}/grants/g1`,
       );
     });
+  });
+
+  it("leaves the create dialog opened next, and its picks, as they were at a cancelled create's answer", async () => {
+    routeGet({
+      members: [
+        member({ user_id: "u1", username: "alice" }),
+        member({ membership_id: "m2", user_id: "u2", username: "bob" }),
+      ],
+      servers: [server({ id: "s1", name: "survival" })],
+      grants: [],
+    });
+    let answer = () => {};
+    mockApi.post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = () => resolve(grant());
+      }),
+    );
+    renderPage();
+    await openGrants();
+    const open = async () =>
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t("communitySettings.grants.create"),
+        }),
+      );
+    const memberPick = () =>
+      screen.getByLabelText(t("communitySettings.grants.memberLabel"));
+    await open();
+    fireEvent.change(memberPick(), { target: { value: "u1" } });
+    fireEvent.change(
+      screen.getByLabelText(t("communitySettings.grants.serverLabel")),
+      { target: { value: "s1" } },
+    );
+    fireEvent.click(screen.getByLabelText("server:start"));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.grants.createSubmit"),
+      }),
+    );
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    await open();
+    fireEvent.change(memberPick(), { target: { value: "u2" } });
+    const reads = grantReads();
+
+    await act(async () => answer());
+    expect(
+      await screen.findByText(t("communitySettings.grants.created")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(grantReads()).toBeGreaterThan(reads));
+    expect(memberPick()).toHaveValue("u2");
+  });
+
+  it("leaves the revoke dialog opened next as it was at a cancelled revoke's answer", async () => {
+    routeGet({
+      members: [member()],
+      servers: [server()],
+      grants: [grant({ id: "g1" }), grant({ id: "g2", resource_id: "s2" })],
+    });
+    let answer = () => {};
+    mockApi.delete.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = () => resolve(undefined);
+      }),
+    );
+    renderPage();
+    await openGrants();
+    const revokes = await screen.findAllByRole("button", {
+      name: t("communitySettings.grants.revoke"),
+    });
+    fireEvent.click(revokes[0]);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.grants.revokeConfirm"),
+      }),
+    );
+    await waitFor(() => expect(mockApi.delete).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    fireEvent.click(revokes[1]);
+    const reads = grantReads();
+
+    await act(async () => answer());
+    expect(
+      await screen.findByText(t("communitySettings.grants.revoked")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(grantReads()).toBeGreaterThan(reads));
+    expect(
+      screen.getByText(t("communitySettings.grants.revokeDialogBody")),
+    ).toBeInTheDocument();
   });
 
   it("says that a grant someone else revoked is gone, and drops its row (#5670)", async () => {
