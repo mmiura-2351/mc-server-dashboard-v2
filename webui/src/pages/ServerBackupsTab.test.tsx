@@ -25,8 +25,9 @@ import {
   _resetForTesting as resetUploadProgress,
   startUpload,
 } from "../components/useUploadProgress.ts";
-import { t } from "../i18n/index.ts";
+import { setLanguage, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
+import { apiEnumValues } from "../test/apiEnum.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
 import { ServerDetailPage } from "./ServerDetailPage.tsx";
 
@@ -214,7 +215,7 @@ describe("ServerBackupsTab stats + table", () => {
 
     // "1.5 GiB" appears for both the total-size stat and the single row.
     expect((await screen.findAllByText("1.5 GiB")).length).toBe(2);
-    expect(screen.getByText("manual")).toBeInTheDocument();
+    expect(screen.getByText(t("backups.source.manual"))).toBeInTheDocument();
     // The creator cell carries the full value as a hover title.
     expect(screen.getByText("miura").closest("td")).toHaveAttribute(
       "title",
@@ -299,6 +300,39 @@ describe("ServerBackupsTab stats + table", () => {
 
     expect(await screen.findByText(t("backups.empty"))).toBeInTheDocument();
   });
+
+  it("names each origin the API defines in Japanese, and an unknown one as sent", async () => {
+    const known = apiEnumValues("servers/domain/backup.py", "BackupSource");
+    routeGet({
+      backups: [...known, "imported"].map((source) =>
+        backup({ id: source, source, created_by_username: `user-${source}` }),
+      ),
+    });
+    setLanguage("ja");
+    try {
+      await openBackups();
+
+      await screen.findByText("user-imported");
+      const column = (
+        screen
+          .getAllByRole("columnheader")
+          .find(
+            (th) => th.textContent === t("backups.col.source"),
+          ) as HTMLTableCellElement
+      ).cellIndex;
+      const originOf = (source: string) =>
+        screen.getByText(`user-${source}`).closest("tr")?.children[column]
+          ?.textContent;
+      for (const source of known) {
+        expect(originOf(source)).toMatch(
+          /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u,
+        );
+      }
+      expect(originOf("imported")).toBe("imported");
+    } finally {
+      setLanguage("en");
+    }
+  });
 });
 
 describe("ServerBackupsTab condition badge (#745)", () => {
@@ -339,7 +373,7 @@ describe("ServerBackupsTab condition badge (#745)", () => {
     routeGet({ backups: [backup({ health: "healthy" })] });
     await openBackups();
 
-    await screen.findByText("manual");
+    await screen.findByText(t("backups.source.manual"));
     expect(
       screen.queryByText(t("backups.health.quarantined")),
     ).not.toBeInTheDocument();
@@ -1323,7 +1357,7 @@ describe("ServerBackupsTab permission gating", () => {
     routeGet();
     await openBackups();
 
-    await screen.findByText("manual");
+    await screen.findByText(t("backups.source.manual"));
     expect(
       screen.queryByRole("button", { name: t("backups.create") }),
     ).not.toBeInTheDocument();
@@ -1337,7 +1371,9 @@ describe("ServerBackupsTab permission gating", () => {
     routeGet();
     await openBackups();
 
-    const row = (await screen.findByText("manual")).closest("tr");
+    const row = (await screen.findByText(t("backups.source.manual"))).closest(
+      "tr",
+    );
     expect(row).not.toBeNull();
     const cell = within(row as HTMLElement);
     expect(
@@ -1533,7 +1569,9 @@ describe("ServerBackupsTab query error surfacing (#2554)", () => {
     });
     await openBackups();
 
-    expect(await screen.findByText("manual")).toBeInTheDocument();
+    expect(
+      await screen.findByText(t("backups.source.manual")),
+    ).toBeInTheDocument();
     expect(
       screen.getByText(t("backups.error.storageUnavailable")),
     ).toBeInTheDocument();

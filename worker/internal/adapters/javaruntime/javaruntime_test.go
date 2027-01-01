@@ -1,6 +1,10 @@
 package javaruntime
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -73,5 +77,56 @@ func TestMajorsForUnparseableVersion(t *testing.T) {
 				t.Fatalf("MajorsFor(%q) = %v, want an error", version, majors)
 			}
 		})
+	}
+}
+
+// The table and the version parser are the ones the API holds, pinned to the
+// shared contract file.
+func TestTableIsTheContract(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "proto", "contract", "java_runtime.json"))
+	if err != nil {
+		t.Fatalf("read the Java runtime contract: %v", err)
+	}
+	var contract struct {
+		Brackets []struct {
+			NewestMinecraftVersion string `json:"newest_minecraft_version"`
+			JavaMajors             []int  `json:"java_majors"`
+		} `json:"brackets"`
+		NewerJavaMajors []int `json:"newer_java_majors"`
+		Vectors         []struct {
+			MinecraftVersion string `json:"minecraft_version"`
+			JavaMajors       []int  `json:"java_majors"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(data, &contract); err != nil {
+		t.Fatalf("parse the Java runtime contract: %v", err)
+	}
+	if len(brackets) != len(contract.Brackets) {
+		t.Fatalf("%d brackets, the contract says %d", len(brackets), len(contract.Brackets))
+	}
+	for i, want := range contract.Brackets {
+		newest, err := parseVersion(want.NewestMinecraftVersion)
+		if err != nil {
+			t.Fatalf("contract bracket %d: %v", i, err)
+		}
+		if brackets[i].newest != newest || !slices.Equal(brackets[i].majors, want.JavaMajors) {
+			t.Fatalf("bracket %d = %v %v, the contract says %s %v",
+				i, brackets[i].newest, brackets[i].majors, want.NewestMinecraftVersion, want.JavaMajors)
+		}
+	}
+	if !slices.Equal(newerMajors, contract.NewerJavaMajors) {
+		t.Fatalf("newerMajors = %v, the contract says %v", newerMajors, contract.NewerJavaMajors)
+	}
+	for _, vector := range contract.Vectors {
+		majors, err := MajorsFor(vector.MinecraftVersion)
+		if vector.JavaMajors == nil {
+			if err == nil {
+				t.Fatalf("MajorsFor(%q) = %v, the contract says it is not a version", vector.MinecraftVersion, majors)
+			}
+			continue
+		}
+		if err != nil || !slices.Equal(majors, vector.JavaMajors) {
+			t.Fatalf("MajorsFor(%q) = %v, %v, the contract says %v", vector.MinecraftVersion, majors, err, vector.JavaMajors)
+		}
 	}
 }
