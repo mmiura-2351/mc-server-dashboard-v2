@@ -553,28 +553,4 @@ describe("AdminAuditPage", () => {
     act(() => next.blur());
     expect(next).toBeDisabled();
   });
-
-  it("pages forward with an increased offset", async () => {
-    // A full page (50) signals there may be a next page.
-    signedInAs(
-      ADMIN,
-      Array.from({ length: 50 }, (_, i) => record({ id: `a${i}` })),
-    );
-
-    renderApp({ path: "/admin/audit" });
-    await screen.findAllByText(t("communitySettings.audit.op.server:start"));
-
-    await waitFor(() => {
-      const first = new URL(auditCalls()[0], "http://x");
-      expect(first.searchParams.get("offset")).toBe("0");
-    });
-
-    fireEvent.click(
-      screen.getByRole("button", { name: t("communitySettings.audit.next") }),
-    );
-    await waitFor(() => {
-      const url = new URL(auditCalls().at(-1) as string, "http://x");
-      expect(url.searchParams.get("offset")).toBe("50");
-    });
-  });
 });

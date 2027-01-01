@@ -760,6 +760,12 @@ class StorageFileStoreAdapter(FileStore):
                                 yield out
                     for out in sink.drain():
                         yield out
+                # A delete prunes the pinned snapshot despite the lease, and the walk
+                # skipped each file it removed as if deleted on its own. Asked after
+                # the last read and before the central directory, so a zip that lost
+                # files to the prune fails rather than ending as a whole one.
+                if await view.pruned():
+                    raise ServerFileNotFoundError(str(server_id.value))
                 for arcname, content in extra or ():
                     if isinstance(content, StreamedContent):
                         entry_stream = content.open()
