@@ -100,7 +100,9 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
     communities: [{ id: CID, name: "Sakura" }],
   }),
 }));
-vi.mock("../permissions/useCan.ts", () => ({ useCan: () => mockCan }));
+vi.mock("../permissions/useCan.ts", () => ({
+  usePermissions: () => ({ status: "loaded", can: mockCan }),
+}));
 
 // The router is the real one: switching to the Files tab drives the URL hash,
 // so navigate must update the location.

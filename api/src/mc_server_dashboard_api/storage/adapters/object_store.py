@@ -107,6 +107,7 @@ from mc_server_dashboard_api.storage.domain.errors import (
     MissingRegionsError,
     NotFoundError,
     ObjectStoreUnavailableError,
+    ObjectStoreUnreachableError,
     PathIsADirectoryError,
     PathOccupiedError,
     PathTraversalError,
@@ -633,13 +634,19 @@ class ObjectStorage(Storage):
             return snapshot_prefix in self._publishing
 
     async def _read_pointer(self, client: S3Client, server_prefix: str) -> str | None:
-        """Return the live snapshot prefix named by ``current.json``, or ``None``."""
+        """Return the live snapshot prefix named by ``current.json``, or ``None``.
+
+        A body that is not a pointer -- not JSON, not a JSON object, or one whose
+        ``snapshot`` is missing or not a string -- raises ``ValueError``.
+        """
 
         key = server_prefix + _POINTER
         if await client.head_object(key) is None:
             return None
-        raw = await _read_all(client, key)
-        value: str = upstream_json.loads(raw)["snapshot"]
+        body = upstream_json.loads(await _read_all(client, key))
+        value = body.get("snapshot") if isinstance(body, dict) else None
+        if not isinstance(value, str):
+            raise ValueError(f"pointer {key!r} names no snapshot")
         return value
 
     async def _read_marker(
@@ -768,6 +775,13 @@ class ObjectStorage(Storage):
         (``storage_sweep.interval_seconds``, daily by default); a pass that
         overlaps a publish keeps the prefix that publish is filling.
 
+        Unreadable pointer: a server whose pointer the store answers with a
+        fault, or whose body is not a pointer, is logged at ERROR and keeps
+        every snapshot, and the pass goes on with the next server. Its
+        ``incoming/`` objects, which the listing returns before its snapshots,
+        are reclaimed as usual. A store that gives no answer at all
+        (``ObjectStoreUnreachableError``) ends the pass.
+
         In-flight staging: a transfer staged but not yet committed has
         no live pointer to re-read against, so it is pinned instead by an in-process
         active-staging lease taken at ``begin_snapshot`` and released at
@@ -873,7 +887,21 @@ class ObjectStorage(Storage):
                     # kept too (Section 4.3), checked after the pointer because the
                     # lease outlives the flip.
                     filling = self._is_publishing(snap_prefix)
-                    live = await self._read_pointer(client, server_prefix)
+                    try:
+                        live = await self._read_pointer(client, server_prefix)
+                    except ObjectStoreUnreachableError:
+                        raise
+                    except (ObjectStoreUnavailableError, ValueError):
+                        # A pointer the store answers with a fault, or a body that
+                        # is not a pointer (``ValueError``), names no live
+                        # snapshot, so none of this server's snapshots can be told
+                        # an orphan. The pass goes on with the next server.
+                        _LOG.exception(
+                            "storage sweep skipped %r: its pointer could not be "
+                            "read, so none of its snapshots was reclaimed",
+                            server_prefix,
+                        )
+                        return
                     delete_prefix[snap_prefix] = (
                         not filling
                         and snap_prefix != live

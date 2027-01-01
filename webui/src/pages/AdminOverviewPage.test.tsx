@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken } from "../auth/tokenStore.ts";
 import { t } from "../i18n/index.ts";
@@ -150,6 +150,37 @@ describe("admin gating", () => {
     expect(
       screen.queryByRole("link", { name: t("nav.adminOverview") }),
     ).not.toBeInTheDocument();
+  });
+
+  it("says a failed read of the user with a retry, not the denial, to an admin", async () => {
+    signedInAs(ADMIN);
+    const answer = fetchMock.getMockImplementation();
+    let userDown = true;
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      if (userDown && String(input) === "/api/users/me") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ type: "about:blank", title: "Down", status: 503 }),
+            { status: 503, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      return answer?.(input);
+    });
+
+    renderApp({ path: "/admin" });
+
+    expect(await screen.findByText(t("account.loadError"))).toBeInTheDocument();
+    expect(screen.queryByText(t("admin.denied.title"))).not.toBeInTheDocument();
+
+    userDown = false;
+    fireEvent.click(
+      screen.getByRole("button", { name: t("shell.communitiesRetry") }),
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: t("page.adminOverview") }),
+    ).toBeInTheDocument();
   });
 
   it("shows the admin nav group and renders the Overview for an admin", async () => {
