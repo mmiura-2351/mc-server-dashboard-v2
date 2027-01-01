@@ -45,6 +45,7 @@ from mc_server_dashboard_api.servers.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as ServersUnitOfWork,
 )
 from mc_server_dashboard_api.servers.application.backups import RestoreBackup
+from mc_server_dashboard_api.servers.application.files import WriteFile
 from mc_server_dashboard_api.servers.application.groups import (
     AddPlayer,
     AttachGroup,
@@ -357,6 +358,48 @@ async def test_start_after_an_at_rest_edit_writes_nothing_more(world: _World) ->
     assert cp.dispatched == [("start", _WORKER, world.server_id)]
     async with world.uow() as uow:
         assert await uow.groups.list_sync_pending(world.server_id) == []
+
+
+# 24 fsyncs on the fs backend, at 10 s each plus 30 s.
+@pytest.mark.timeout(24 * 10 + 30)
+@pytest.mark.parametrize("by", ["detach_group", "delete_group"])
+async def test_a_file_saved_after_the_last_group_was_removed_at_rest_is_launched(
+    world: _World, by: str
+) -> None:
+    # The removal wrote the empty list at rest, so nothing is owed any more. The file
+    # the operator then saves is the one the next start launches.
+    group_id = await _attached_op_group(world, uuid.uuid4())
+    if by == "detach_group":
+        await DetachGroup(uow=world.uow(), file_store=world.files)(
+            community_id=world.community_id,
+            group_id=group_id,
+            server_id=world.server_id,
+        )
+    else:
+        await DeleteGroup(uow=world.uow(), file_store=world.files)(
+            community_id=world.community_id,
+            group_id=group_id,
+        )
+    saved = [
+        {
+            "uuid": str(uuid.uuid4()),
+            "name": "hand_added",
+            "level": 2,
+            "bypassesPlayerLimit": False,
+        }
+    ]
+    await WriteFile(
+        uow=world.uow(), control_plane=FakeControlPlane(), file_store=world.files
+    )(
+        community_id=world.community_id,
+        server_id=world.server_id,
+        rel_path="ops.json",
+        content=json.dumps(saved).encode(),
+    )
+
+    await world.start()
+
+    assert json.loads((await world.hydrated())["ops.json"]) == saved
 
 
 async def _operator_removed_while_running(world: _World, by: str) -> None:

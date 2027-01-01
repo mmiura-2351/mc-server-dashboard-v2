@@ -492,8 +492,14 @@ async def _sync_server_file(
     group of ``kind``, ordered by uuid. A file whose bytes already equal it is not
     rewritten.
 
-    A successful write leaves the mark standing: a launch is the one place that
-    clears it, and a start writes nothing when it finds the file already current.
+    While a group of ``kind`` is still attached, a successful write leaves the mark
+    standing: a launch is the one place that clears it, and a start writes nothing
+    when it finds the file already current. Once none is, the file holds the empty
+    list it is owed and no group manages it any more, so the write clears the mark,
+    and a file saved after it is the one the next start launches. The mark is read
+    BEFORE the groups and cleared only while it carries the token read, as
+    :func:`render_pending_group_files` does, so an attach committed meanwhile keeps
+    its own.
 
     The per-server lifecycle lock is held across the at-rest check and the Storage
     write, so a concurrent ``StartServer`` cannot flip desired=running between
@@ -506,6 +512,11 @@ async def _sync_server_file(
             if server is None or server.community_id != community_id:
                 return
             quiescent = server.is_quiescent()
+            marks = [
+                mark
+                for mark in await uow.groups.list_sync_pending(server_id)
+                if mark.kind is kind
+            ]
             groups = await uow.groups.list_groups_for_server_kind(server_id, kind)
         if not quiescent:
             return
@@ -518,18 +529,21 @@ async def _sync_server_file(
             )
         except ServerFileNotFoundError:
             current = None
-        if current == content:
-            return
-        # The at-rest write relies on the lifecycle lock.
-        await lock.ensure_held()
-        # ops.json or whitelist.json: a fixed root name the member-name rule admits, so
-        # this write does not ask it.
-        await file_store.write_file(
-            community_id=community_id,
-            server_id=server_id,
-            rel_path=kind.target_file,
-            content=content,
-        )
+        if current != content:
+            # The at-rest write relies on the lifecycle lock.
+            await lock.ensure_held()
+            # ops.json or whitelist.json: a fixed root name the member-name rule
+            # admits, so this write does not ask it.
+            await file_store.write_file(
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=kind.target_file,
+                content=content,
+            )
+        if not groups and marks:
+            async with uow:
+                await uow.groups.clear_sync_pending(server_id, marks)
+                await uow.commit()
 
 
 async def render_pending_group_files(
