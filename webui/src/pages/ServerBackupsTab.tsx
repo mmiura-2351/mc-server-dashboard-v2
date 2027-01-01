@@ -40,6 +40,7 @@ import {
 } from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
+import { revealFocused } from "../components/revealFocused.ts";
 import { useToast } from "../components/Toast.tsx";
 import { UploadProgressList } from "../components/UploadProgress.tsx";
 import { useServerToast } from "../components/useServerToast.ts";
@@ -443,7 +444,7 @@ export function ServerBackupsTab({
 
       <UploadProgressList />
 
-      <div className="card backups-table">
+      <div className="card backups-table" ref={revealFocused}>
         <ResizableTable storageKey="mcsd.colw.backups" className="data">
           <thead>
             <tr>
