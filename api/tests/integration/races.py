@@ -35,7 +35,6 @@ from mc_server_dashboard_api.fleet.adapters.real_time_events import (
 )
 from mc_server_dashboard_api.servers.adapters.unit_of_work import SqlAlchemyUnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId
-from tests.integration.migrate import downgrade_base, upgrade_head
 
 # Upper bound on how long a transaction may take to reach its pause point, or a
 # competitor to settle (commit, or block on a lock), before the test fails
@@ -45,39 +44,20 @@ SETTLE_TIMEOUT = 10.0
 
 @asynccontextmanager
 async def race_database(url: str) -> AsyncIterator[AsyncEngine]:
-    """Yield the race engine on a freshly migrated database; downgrade on exit."""
+    """Yield the race engine on the database ``url`` names.
 
-    await downgrade_base(url)
-    await upgrade_head(url)
+    A transaction that a failed test left paused, its locks held, needs no cleanup
+    here: the ``migrated_database`` reset drops the database ``WITH (FORCE)``, which
+    ends it.
+    """
+
     engine = create_async_engine(
         url, connect_args={"server_settings": {"synchronous_commit": "off"}}
     )
     try:
         yield engine
     finally:
-        await _end_leftover_transactions(engine)
         await engine.dispose()
-        await downgrade_base(url)
-
-
-async def _end_leftover_transactions(engine: AsyncEngine) -> None:
-    """Terminate every other transaction open on the engine's database.
-
-    A test that fails before resuming its paused transaction leaves it open with
-    its locks held, and the downgrade would wait for them forever instead of
-    letting the failure be reported. Each termination is waited for, so no lock
-    of a leftover is still held when the downgrade starts.
-    """
-
-    async with engine.connect() as conn:
-        await conn.execute(
-            text(
-                "SELECT pg_terminate_backend(pid, :wait_ms) FROM pg_stat_activity"
-                " WHERE datname = current_database()"
-                " AND pid <> pg_backend_pid() AND xact_start IS NOT NULL"
-            ),
-            {"wait_ms": int(SETTLE_TIMEOUT * 1000)},
-        )
 
 
 async def await_settled(

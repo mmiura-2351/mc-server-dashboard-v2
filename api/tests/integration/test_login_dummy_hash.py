@@ -19,7 +19,7 @@ import datetime as dt
 import os
 import threading
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
@@ -27,7 +27,7 @@ import argon2
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api import dependencies
 from mc_server_dashboard_api.app import create_app
@@ -46,7 +46,6 @@ from mc_server_dashboard_api.identity.domain.value_objects import (
 )
 from tests.argon2_diagnostics import argon2_mismatch_report
 from tests.audit.fakes import RecordingAuditRecorder
-from tests.integration.migrate import downgrade_base, upgrade_head
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -55,19 +54,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 _PASSWORD = "Wm7!qz#Lp2vT"
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 @pytest.fixture

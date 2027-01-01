@@ -19,7 +19,7 @@ import datetime as dt
 import os
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 import pytest
@@ -34,7 +34,6 @@ from mc_server_dashboard_api.fleet.adapters import grpc_server
 from mc_server_dashboard_api.fleet.adapters.registry import InMemoryWorkerRegistry
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from mcsd.controlplane.v1.control_plane_pb2_grpc import WorkerServiceStub
-from tests.integration.migrate import downgrade_base, upgrade_head
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -46,20 +45,8 @@ _CREDENTIAL = "shared-worker-secret"
 
 
 @pytest.fixture
-async def database() -> AsyncIterator[None]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    try:
-        yield
-    finally:
-        await downgrade_base(_DB_URL)
-
-
-@pytest.fixture
-def control_plane_env(monkeypatch: pytest.MonkeyPatch, database: None) -> None:
-    assert _DB_URL is not None
-    monkeypatch.setenv("MCD_API_DATABASE__URL", _DB_URL)
+def control_plane_env(monkeypatch: pytest.MonkeyPatch, migrated_database: str) -> None:
+    monkeypatch.setenv("MCD_API_DATABASE__URL", migrated_database)
     monkeypatch.setenv("MCD_API_CONTROL__ENABLED", "true")
     monkeypatch.setenv("MCD_API_CONTROL__WORKER_CREDENTIAL", _CREDENTIAL)
     monkeypatch.setenv("MCD_API_CONTROL__TLS__INSECURE", "true")

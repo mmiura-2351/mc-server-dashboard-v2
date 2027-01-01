@@ -1,11 +1,11 @@
 """Integration tests for the servers repository + UnitOfWork on PostgreSQL.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
-otherwise (TESTING.md Section 5). The schema is created and torn down per test via the
-real migrations so the adapters run against the documented shape (DATABASE.md Section 7,
-10). A community (and, for the cascade test, a membership + resource grant) are seeded
-through the community adapters; the server-delete grant cascade is exercised end to end
-via :class:`DeleteServer`.
+otherwise (TESTING.md Section 5). Each test gets a copy of a database the real
+migrations built, so the adapters run against the documented shape (DATABASE.md
+Sections 7, 10). A community (and, for the cascade test, a membership + resource grant)
+are seeded through the community adapters; the server-delete grant cascade is exercised
+end to end via :class:`DeleteServer`.
 """
 
 from __future__ import annotations
@@ -17,11 +17,10 @@ import os
 import random
 import uuid
 import zipfile
-from collections.abc import AsyncIterator
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as CommunityUnitOfWork,
@@ -85,7 +84,6 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
 )
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import (
     FakeBackupArchiveStore,
     FakeClock,
@@ -100,19 +98,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _insert_user(engine: AsyncEngine, user_id: uuid.UUID, username: str) -> None:

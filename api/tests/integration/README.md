@@ -17,13 +17,23 @@ run against. At session start (`tests/conftest.py:pytest_configure`) the suite:
 
 This makes parallel runs that share one base URL — e.g. two agent worktrees
 pointed at the same local Postgres — collide-proof: each session owns a disjoint
-database, so the `downgrade base` / `upgrade head` dance in the fixtures can no
-longer race or leave orphan tables behind (issue #379). The base user must be
-able to `CREATE DATABASE`, and `CREATE ROLE` for
-`test_transient_database_error.py`, which makes a role with no connection slot.
+database, so the migrations and resets of one can no longer race another's or
+leave it orphan tables (issue #379). The base user must be able to
+`CREATE DATABASE`, and `CREATE ROLE` for `test_transient_database_error.py`,
+which makes a role with no connection slot.
 
 CI is unaffected: it provisions a fresh Postgres service per run, and the per-run
 database derived from that service's URL is just as fresh.
+
+## The schema at head is copied, not migrated, per test
+
+Each test process migrates one more database, `<dbname>_<short-uuid>_template`,
+to head the first time a test needs it, and drops it when the session ends. A
+test that takes the `migrated_database` or `engine` fixture
+(`tests/integration/conftest.py`) gets the per-run database dropped and created
+again as a copy of that template, and dropped and created empty again after it.
+The tests of a migration, and the others that call `upgrade_to`, run the real
+Alembic chain on the per-run database instead.
 
 ## Known limitation: cluster-level contention under concurrent runs
 
@@ -71,16 +81,16 @@ host's external interfaces.
 
 The three durability settings are off because nothing in a scratch cluster has
 to survive a crash, and durability is what makes the suite's speed depend on the
-host's disk (issue #3257). Every DB-gated fixture runs the Alembic chain in its
-setup, and with `synchronous_commit` on each COMMIT waits for its WAL fsync. On a
-host under writeback pressure -- several gates running at once -- that fsync
-queues behind every other process's dirty pages: single commits were measured
-waiting 11-22 s, so one fixture's setup could approach the 120 s per-test
-timeout. `synchronous_commit=off` stops a commit waiting for the flush,
-`fsync=off` stops the cluster forcing its writes (WAL, checkpoints,
-`CREATE` / `DROP DATABASE`) to disk at all, and `full_page_writes=off` drops the
-torn-page protection that only matters for crash recovery. **Never** copy these
-flags to a database whose data matters; a crash can corrupt the cluster.
+host's disk (issue #3257). The migration tests run the Alembic chain, and with
+`synchronous_commit` on each COMMIT waits for its WAL fsync. On a host under
+writeback pressure -- several gates running at once -- that fsync queues behind
+every other process's dirty pages: single commits were measured waiting 11-22 s,
+so one test's chain could approach the 120 s per-test timeout.
+`synchronous_commit=off` stops a commit waiting for the flush, `fsync=off` stops
+the cluster forcing its writes (WAL, checkpoints, `CREATE` / `DROP DATABASE`) to
+disk at all, and `full_page_writes=off` drops the torn-page protection that only
+matters for crash recovery. **Never** copy these flags to a database whose data
+matters; a crash can corrupt the cluster.
 
 The suite also turns `synchronous_commit` off on the per-run database it creates
 (`scratch_db.py`), which helps a cluster started without these flags but does

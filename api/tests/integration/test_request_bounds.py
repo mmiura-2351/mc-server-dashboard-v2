@@ -15,7 +15,6 @@ skipped otherwise (TESTING.md Section 5).
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -37,7 +36,6 @@ from mc_server_dashboard_api.versions.domain.value_objects import (
 )
 from tests.client_utils import enter_client
 from tests.identity.fakes import make_user
-from tests.integration.migrate import downgrade_base, upgrade_head
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -86,28 +84,22 @@ class _Seeded:
 
 @pytest.fixture
 async def _admin(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> AsyncIterator[User]:
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, migrated_database: str
+) -> User:
     """The real test DB at head, holding one platform admin."""
 
-    assert _DB_URL is not None
-    monkeypatch.setenv("MCD_API_DATABASE__URL", _DB_URL)
+    monkeypatch.setenv("MCD_API_DATABASE__URL", migrated_database)
     monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "fs")
     monkeypatch.setenv("MCD_API_STORAGE__FS__ROOT", str(tmp_path / "store"))
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
     admin = make_user(is_platform_admin=True)
-    engine = create_async_engine(_DB_URL)
+    engine = create_async_engine(migrated_database)
     try:
         async with SqlAlchemyUnitOfWork(create_session_factory(engine)) as uow:
             await uow.users.add(admin)
             await uow.commit()
     finally:
         await engine.dispose()
-    try:
-        yield admin
-    finally:
-        await downgrade_base(_DB_URL)
+    return admin
 
 
 @pytest.fixture

@@ -71,7 +71,6 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
 from tests.identity.fakes import make_user
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import FakeClock, FakeFileStore, FakeVersionValidator
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.storage.helpers import publish
@@ -88,17 +87,15 @@ _WORLD = {"server.properties": b"motd=x\n", _UNREADABLE: b"L" * 5000}
 
 
 @pytest.fixture
-async def engine(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    monkeypatch.setenv("MCD_API_DATABASE__URL", _DB_URL)
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
+async def engine(
+    monkeypatch: pytest.MonkeyPatch, migrated_database: str
+) -> AsyncIterator[AsyncEngine]:
+    monkeypatch.setenv("MCD_API_DATABASE__URL", migrated_database)
+    eng = create_async_engine(migrated_database)
     try:
         yield eng
     finally:
         await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 class _BadBlock:

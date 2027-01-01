@@ -52,11 +52,10 @@ from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, Se
 from mc_server_dashboard_api.storage.adapters import ownership
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from tests.audit.fakes import RecordingAuditRecorder
-from tests.integration.test_integrity_sweep import (  # noqa: F401
+from tests.integration.test_integrity_sweep import (
     _ParkedDeleteStore,
     _put_backup,
     _seed_server,
-    engine,
 )
 from tests.storage.helpers import healthy_region_bytes
 from tests.store_ownership import FakeStoreOwnership
@@ -85,7 +84,7 @@ def _row(server: ServerId, ref: str) -> Backup:
 
 
 async def _seed(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     tmp_path: Path,
 ) -> tuple[CommunityId, ServerId, Backup, Backup]:
     """A server with a row whose archive exists and a row whose archive does not."""
@@ -100,7 +99,7 @@ async def _seed(
     return community, server, sound, dangling
 
 
-async def _row_ids(engine: AsyncEngine) -> set[BackupId]:  # noqa: F811
+async def _row_ids(engine: AsyncEngine) -> set[BackupId]:
     async with engine.connect() as conn:
         result = await conn.execute(text("SELECT id FROM backup"))
         return {BackupId(row_id) for (row_id,) in result}
@@ -120,7 +119,7 @@ def _point_the_command_at(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
 # The archive write fsyncs on the fs backend: a budget of 6 at 10 s each plus 30 s.
 @pytest.mark.timeout(6 * 10 + 30)
 async def test_a_dry_run_lists_the_dangling_row_and_deletes_nothing(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -138,7 +137,7 @@ async def test_a_dry_run_lists_the_dangling_row_and_deletes_nothing(
 
 @pytest.mark.timeout(6 * 10 + 30)
 async def test_apply_deletes_the_dangling_row_and_audits_it(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -177,7 +176,7 @@ async def test_apply_deletes_the_dangling_row_and_audits_it(
 
 @pytest.mark.timeout(6 * 10 + 30)
 async def test_apply_refuses_a_store_this_database_has_not_marked(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -195,7 +194,7 @@ async def test_apply_refuses_a_store_this_database_has_not_marked(
 @pytest.mark.timeout(6 * 10 + 30)
 @pytest.mark.usefixtures("app_log_handler_restored")
 async def test_apply_stops_when_the_store_stops_being_this_databases_mid_pass(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -259,7 +258,7 @@ async def test_apply_stops_when_the_store_stops_being_this_databases_mid_pass(
 @pytest.mark.timeout(6 * 10 + 30)
 @pytest.mark.usefixtures("app_log_handler_restored")
 async def test_an_outage_reading_the_marker_before_a_deletion_stops_the_pass(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -314,7 +313,7 @@ async def test_an_outage_reading_the_marker_before_a_deletion_stops_the_pass(
 
 
 async def test_a_backup_whose_delete_is_between_its_removals_is_skipped_busy(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

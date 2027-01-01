@@ -1,8 +1,8 @@
 """Integration tests for the player-group repository on PostgreSQL.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
-skipped otherwise (TESTING.md Section 5). The schema is created and torn down per
-test via the real migrations so the adapter runs against the documented shape.
+skipped otherwise (TESTING.md Section 5). Each test gets a copy of a database the
+real migrations built, so the adapter runs against the documented shape.
 A community and a server are seeded; the repository's CRUD, player upsert,
 attach/detach, and the cross-direction listings are exercised end to end, plus the
 ``ON DELETE CASCADE`` from server and group deletion.
@@ -32,7 +32,6 @@ from __future__ import annotations
 import datetime as dt
 import os
 import uuid
-from collections.abc import AsyncIterator
 
 import pytest
 from sqlalchemy import text
@@ -41,7 +40,6 @@ from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
-    create_async_engine,
 )
 
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
@@ -79,7 +77,6 @@ from mc_server_dashboard_api.servers.domain.groups import (
     PlayerGroup,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import FakeFileStore
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
@@ -89,19 +86,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 _NOW = dt.datetime(2026, 6, 5, 12, 0, tzinfo=dt.timezone.utc)
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _seed_community(engine: AsyncEngine) -> uuid.UUID:
