@@ -770,8 +770,10 @@ async def rollback_file(
     ``server.properties`` is a write of those bytes, so a version that differs from the
     file's current content in a platform-owned key — a stale ``server-port`` — is 422
     ``platform_managed_key`` with the offending key in the ``key`` member. A version
-    differing only in the user's own keys, or in ``rcon.password``, which each start of
-    a server with a port writes afresh, rolls back normally.
+    differing only in the user's own keys rolls back normally. So does one differing in
+    ``rcon.password``, which each start of a server with a port writes afresh, unless
+    the Java 7, 8 or 11 of an older Minecraft would read the version's password over
+    the fresh one.
 
     **Size.** For a server with a port, a version of the root
     ``server.properties`` that the server's next start would take past 4 MiB is
@@ -1551,9 +1553,10 @@ async def delete_file(
     **Platform-managed keys.** Deleting the root ``server.properties`` removes every key
     in it, so a delete that would change a platform-owned key, such as ``server-port``,
     is 422 ``platform_managed_key`` with that key in the ``key`` member.
-    ``rcon.password`` does not count: each start of a server with a port writes it
-    afresh. A root ``server.properties`` carrying no other platform-owned key still
-    deletes.
+    ``rcon.password`` does not count, as each start of a server with a port writes it
+    afresh, unless the Java 7, 8 or 11 of an older Minecraft would read the file's
+    password over the fresh one. A root ``server.properties`` carrying no other
+    platform-owned key still deletes.
 
     **A store outage is 503 ``storage_unavailable``**. The delete may have been applied,
     in part or in whole: a directory goes entry by entry. A repeat deletes what is left,

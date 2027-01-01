@@ -1034,13 +1034,13 @@ async def import_server(
         #
         # The typed errors of the composed CreateServer that have no arm here are
         # unreachable. Import supplies the archive's config with
-        # ``drop_refused_config``, so CreateServer drops a retired key, a snapshot
-        # interval, a memory limit or a CPU allocation it would refuse instead of
-        # raising -- the operator-configured memory default it then applies is bounded
-        # at startup by MemoryLimitSettings to the very range memory_limit_from_config
-        # re-checks, so it cannot fail that re-check -- and it supplies neither an
-        # explicit port nor an explicit slug, so PortOutOfRange and InvalidSlug cannot
-        # fire. A config or a backup retention no row can hold is
+        # ``drop_refused_config``, so CreateServer drops a retired key, a
+        # platform-managed key, a snapshot interval, a memory limit or a CPU allocation
+        # it would refuse instead of raising -- the operator-configured memory default
+        # it then applies is bounded at startup by MemoryLimitSettings to the very range
+        # memory_limit_from_config re-checks, so it cannot fail that re-check -- and it
+        # supplies neither an explicit port nor an explicit slug, so PortOutOfRange and
+        # InvalidSlug cannot fire. A config or a backup retention no row can hold is
         # InvalidExportMetadataError, above. A new CreateServer error needs an arm here
         # as well as on create.
         raise _service_unavailable("slug_exhausted") from exc

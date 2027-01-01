@@ -148,9 +148,9 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		instancemanager.ReclaimHydrateLeftovers(cfg.Worker.ScratchDir)
 	} else {
 		logger.Warn("skipping the boot scratch reclaims: the container orphan sweep did not "+
-			"establish that no container is still writing, so a .sweeping-<id>-* or "+
-			"a .hydrate-<id>-* tree here may be a running orphan's live world; the next boot "+
-			"whose sweep succeeds reclaims them (issues #2799/#3167)",
+			"establish that no container is still writing into a .sweeping-<id>-* or "+
+			"a .hydrate-<id>-* tree here; the next boot whose sweep succeeds reclaims them "+
+			"(issues #2799/#3167)",
 			"scratch_dir", cfg.Worker.ScratchDir)
 	}
 	// Advertise the working sets already on the persistent scratch, each tagged

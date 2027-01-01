@@ -1787,10 +1787,10 @@ login, so the threshold is lower and the window wider.
 
 The cap counts by source IP, so legitimate registrants sharing one egress IP (a
 NAT or corporate gateway) draw from the same window: once `ip_threshold` attempts
-from that IP are accepted within the window, the next is `429`'d even when each is
+from that IP are counted within the window, the next is `429`'d even when each is
 genuine. Only attempts that pass the gate count toward the window; a throttled
 (`429`) attempt is **not** recorded, so a stream of rejected retries does not
-re-arm the window. The block lifts once the `ip_threshold`-th accepted attempt
+re-arm the window. The block lifts once the `ip_threshold`-th counted attempt
 ages out of the window — `ip_window_seconds` after it, not after the last `429`.
 Raise `ip_threshold` or widen who is trusted (Section 7.3) where a deployment
 expects shared egress.

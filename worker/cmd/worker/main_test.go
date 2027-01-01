@@ -289,8 +289,8 @@ func TestBootReclaimsScratchLeftovers(t *testing.T) {
 }
 
 // The reclaims run AFTER the container orphan sweep, and that order is the load-bearing
-// one: the sweep is what stops a container from still writing into a tree it holds under
-// its pre-park-aside name, and both reclaims rest on "no writer is left". The sweep
+// one: the sweep is what establishes that no container is still writing into a tree,
+// and both reclaims rest on "no writer is left". The sweep
 // lives inside buildInstanceManager, so this test fails the manager build outright — an
 // unsupported docker host, which NewEngineClient refuses without contacting Docker — and
 // asserts the trees are untouched. Hoisting either reclaim above buildInstanceManager
@@ -324,8 +324,8 @@ func TestBootReclaimsWaitForTheContainerOrphanSweep(t *testing.T) {
 	for _, dir := range leftovers {
 		if _, statErr := os.Stat(dir); statErr != nil {
 			t.Errorf("%s was reclaimed although the instance-manager build failed (%v): the boot "+
-				"reclaims must run after the container orphan sweep, which that build owns — a "+
-				"container still writing into the tree would otherwise be swept out from under "+
+				"reclaims must run after the container orphan sweep, which that build owns and "+
+				"which establishes that no container is still writing into the tree "+
 				"(issues #3167 / #2799); stat err = %v", filepath.Base(dir), err, statErr)
 		}
 	}
@@ -369,8 +369,7 @@ func TestBootLeavesScratchLeftoversWhenTheOrphanSweepFails(t *testing.T) {
 	for _, dir := range leftovers {
 		if _, err := os.Stat(dir); err != nil {
 			t.Errorf("%s was reclaimed although the container orphan sweep failed: the sweep is "+
-				"what proves no orphan is still writing into that tree, and without it this can "+
-				"be a running server's live world (%v)", filepath.Base(dir), err)
+				"what proves no orphan is still writing into that tree (%v)", filepath.Base(dir), err)
 		}
 	}
 }

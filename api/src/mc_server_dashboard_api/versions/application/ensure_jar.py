@@ -10,10 +10,10 @@ used for update detection.
 
 On each start the catalog is resolved to obtain the latest build's fingerprint. With the
 ``known_key`` JAR still pooled, the download is skipped when ``known_key`` equals the
-published SHA-256 (Paper) or, for a source that publishes no SHA-256, when the recorded
-``known_source`` fingerprint matches. When the resolve, the download or its verification
-fails and ``known_key`` is still pooled, the existing JAR is reused with a warning so
-the server still starts.
+published SHA-256 (Paper, NeoForge) or, for a source that publishes no SHA-256, when the
+recorded ``known_source`` fingerprint matches. When the resolve, the download or its
+verification fails and ``known_key`` is still pooled, the existing JAR is reused with a
+warning so the server still starts.
 """
 
 from __future__ import annotations
@@ -109,10 +109,10 @@ class EnsureJar:
         if known_key is not None and await self.pool.has(known_key):
             # The existing JAR is still pooled. Skip the download when the source
             # fingerprint matches (same build) OR when the pool key IS the published
-            # SHA-256 (Paper), which needs no recorded fingerprint. Defense-in-depth:
-            # when the source publishes a SHA-256 digest, a matching fingerprint also
-            # needs known_key to match the expected hash, so a tampered key cannot
-            # hijack the fingerprint fast path.
+            # SHA-256 (Paper, NeoForge), which needs no recorded fingerprint.
+            # Defense-in-depth: when the source publishes a SHA-256 digest, a matching
+            # fingerprint also needs known_key to match the expected hash, so a
+            # tampered key cannot hijack the fingerprint fast path.
             if known_source == fingerprint and not (
                 source.hash_algorithm is HashAlgorithm.SHA256
                 and source.expected_hash is not None
