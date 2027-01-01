@@ -154,7 +154,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
 from tests.audit.fakes import RecordingAuditRecorder
-from tests.client_utils import enter_client
+from tests.client_utils import app_lifespan, enter_client
 from tests.identity.fakes import make_user
 from tests.servers.fakes import (
     FakeCatalogProvider,
@@ -2439,7 +2439,7 @@ async def test_an_install_is_parsed_cached_and_written_from_its_spool(
         payload, filename="big.jar", fields={"display_name": "Big"}
     )
 
-    async with shared_app.router.lifespan_context(shared_app):
+    async with app_lifespan(shared_app):
         result, peak = await traced_peak(
             _request(
                 app,

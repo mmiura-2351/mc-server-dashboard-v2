@@ -166,7 +166,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
 from tests.audit.fakes import RecordingAuditRecorder
-from tests.client_utils import enter_client
+from tests.client_utils import app_lifespan, enter_client
 from tests.community.fakes import FakeAuthzUnitOfWork
 from tests.identity.fakes import FakeClock, make_user
 from tests.identity.fakes import FakeUnitOfWork as IdentityFakeUnitOfWork
@@ -757,7 +757,7 @@ async def test_a_stopped_read_past_the_edit_cap_is_refused_before_it_is_read(
     )
     url = _url(community, server, "/version" if route == "version" else "")
 
-    async with shared_app.router.lifespan_context(shared_app):
+    async with app_lifespan(shared_app):
         # The app's first request builds what later ones reuse: an untraced one first,
         # so the peak is this request's own.
         await _request(app, "GET", url, iter(()), query="path=absent&version_id=1")
@@ -4766,7 +4766,7 @@ async def test_an_upload_is_written_from_its_spool(
     build(payload, data)
     headers, body = multipart_from(payload, filename=filename)
 
-    async with shared_app.router.lifespan_context(shared_app):
+    async with app_lifespan(shared_app):
         result, peak = await traced_peak(
             _request(
                 app,
