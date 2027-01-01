@@ -2157,7 +2157,8 @@ MC Dashboard`).
   **Clear hold**, which sends `POST …/clear-torn-working-set` and says so in a
   toast, or that the clear failed (#3204). The dialog
   subscribes to no live stream (the community stream is membership-scoped): it
-  refetches after each stop, delete or clear, and the counts on the page with it. The
+  refetches its list after each stop, delete or clear, and after a delete the
+  counts on the page too. The
   cleanup procedure and what a deletion leaves in storage are in SECURITY.md
   Section 7.
 - **Workers**: table (id, version, status incl. draining, drivers,
