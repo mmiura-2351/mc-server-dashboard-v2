@@ -394,8 +394,12 @@ protection is enforced on the Worker side as well as in the `Storage` adapter
 - **Java runtime selection is Worker-side.** The Worker (its `ExecutionDriver`)
   chooses the correct Java major for the server's MC version at launch (FR-EXE-5):
   the container driver's `ImageSelector` resolves the major to a configured base
-  image (`driver.container.images`). The API does not know or care which `java`
-  runs.
+  image (`driver.container.images`). The API does not know which image or
+  `java` a server runs. It holds the same version-to-Java table, pinned with the
+  Worker's to `proto/contract/java_runtime.json`, and refuses a Paper plugin jar
+  whose descriptor names a class compiled for a newer Java than every major the
+  table lists for the server's version
+  ([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.7).
 
 **Alternatives considered.**
 1. *Worker fetches JARs directly* — Worker talks to external sources.
@@ -409,7 +413,7 @@ specific Worker*) into the authoritative service; the installed runtimes are a
 property of the Worker host, so the choice belongs where that knowledge lives —
 the Worker — consistent with REQUIREMENTS.md FR-EXE-5 ("this selection is the
 driver's/Worker's concern, not the API's"). The Worker's version-to-Java mapping
-(`javaruntime.MajorsFor`):
+(`javaruntime.MajorsFor`, pinned to `proto/contract/java_runtime.json`):
 
 | Minecraft version | Java major |
 |---|---|

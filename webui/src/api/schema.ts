@@ -1515,6 +1515,9 @@ export interface paths {
          *
          *     A ``project_id`` over 64 characters is a 422 before Modrinth is asked.
          *
+         *     On a Paper server, a jar that needs a newer Java than the server may run on is
+         *     422 ``plugin_java_incompatible``, as on the upload.
+         *
          *     The steps an interrupted backup restore or plugin change left are finished first.
          *     When they cannot be, the answer is 503 ``seed_failed``, or 503
          *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
@@ -2534,6 +2537,10 @@ export interface paths {
          *     or a lone surrogate is 422 ``invalid_display_name``. Both are refused before the
          *     upload is read (the API has spooled it by then), the filename first.
          *
+         *     On a Paper server, a jar whose descriptor names a class compiled for a newer Java
+         *     than every Java the platform may run the server's Minecraft version on is 422
+         *     ``plugin_java_incompatible``, with ``required_java`` and ``server_java``.
+         *
          *     **Only a few at a time.** The jar's manifest is read on the small pool the archive
          *     uploads validate on. This route and the resource-pack upload admit at most four
          *     uploads at a time between them, apart from the archive uploads' four. One past that
@@ -2871,6 +2878,9 @@ export interface paths {
         /**
          * Update Plugin
          * @description Execute a plugin update to a specific version (plugin:manage).
+         *
+         *     On a Paper server, a jar that needs a newer Java than the server may run on is
+         *     422 ``plugin_java_incompatible``, as on the upload.
          *
          *     The steps an interrupted backup restore or plugin change left are finished first.
          *     When they cannot be, the answer is 503 ``seed_failed``, or 503

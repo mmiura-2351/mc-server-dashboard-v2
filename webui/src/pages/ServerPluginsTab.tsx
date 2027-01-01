@@ -46,6 +46,7 @@ import { classifyQueryResult } from "../queryState.ts";
 import { serverKey } from "./serverKey.ts";
 import {
   type PluginJarOperation,
+  pluginErrorParams,
   pluginErrorPresentation,
 } from "./serverPluginsErrorPresentation.ts";
 import {
@@ -158,7 +159,8 @@ export function ServerPluginsTab({
   const serverId = server.id;
   // Loader-aware content noun (Plugins vs Mods) for this server.
   const noun = contentNoun(server.server_type);
-  const tn = (key: TranslationKey) => applyNoun(t(key), noun);
+  const tn = (key: TranslationKey, params?: Record<string, string | number>) =>
+    applyNoun(t(key, params), noun);
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
@@ -204,7 +206,10 @@ export function ServerPluginsTab({
     ) {
       refresh();
     }
-    showToast(tn(pluginErrorPresentation(error, operation)), "error");
+    showToast(
+      tn(pluginErrorPresentation(error, operation), pluginErrorParams(error)),
+      "error",
+    );
   };
   // Every operation but the upload, enable, disable and the client-mods
   // downloads installs a catalog's jar or none.

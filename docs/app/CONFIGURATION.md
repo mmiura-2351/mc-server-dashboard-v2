@@ -1301,7 +1301,10 @@ maps a Java major version to a base image that provides that JRE (the server JAR
 is bind-mounted from the scratch dir and run with the image's `java`). The Worker
 maps a server's Minecraft version to a required Java major
 (`javaruntime.MajorsFor`, ARCHITECTURE.md Section 7.3) and selects the image for
-it; a version with no configured image fails the launch. The brackets:
+it; a version with no configured image fails the launch. The API holds the same
+table, pinned with the Worker's to `proto/contract/java_runtime.json`, and refuses
+a Paper plugin jar that needs a newer Java than every major of the server's
+bracket; it reads the table, not this setting. The brackets:
 
 | Minecraft version | Java major |
 |---|---|

@@ -2787,6 +2787,8 @@ export const en = {
   "plugins.error.catalogNotFound": "Project or version not found on Modrinth.",
   "plugins.error.checksumMismatch":
     "Download integrity check failed. Please try again.",
+  "plugins.error.javaIncompatible":
+    "This {noun} needs Java {required}, but this server's Minecraft version runs on Java {server} at most. Choose a version of the {noun} built for Java {server} or older.",
   "plugins.error.unsupportedServerType":
     "This server type does not support {nouns}.",
   "plugins.error.invalidSide": "Invalid side for this server type.",
