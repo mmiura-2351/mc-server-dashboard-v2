@@ -156,7 +156,10 @@ class PluginRepository(abc.ABC):
         installed anywhere, using the ``ix_server_plugin_checksum_sha512`` index.
         ``source_version_id`` and ``version_number`` are recovered alongside
         so that the update check does not report a spurious update. On ``None`` the
-        caller marks the row provenance-unknown instead of asserting ``local``.
+        ghost is marked provenance-unknown instead of asserting ``local``. The same
+        reconcile reads it for a row whose jar came back with other bytes: a match of
+        the row's own project gives the row its version, and with none the row names
+        no version.
         """
 
     @abc.abstractmethod
