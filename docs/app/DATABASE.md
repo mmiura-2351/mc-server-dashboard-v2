@@ -1555,12 +1555,17 @@ That covers 503 `seed_failed`, 503 `plugin_reconcile_incomplete`, 503
 Geyser that found no Bedrock port (#4823), and an unmapped 500. When the published backup was a forced corrupt one, that `error`
 is recorded as `backup:force_restore`, not `backup:restore` (#3269).
 Server delete is the other exception: its working-set prune and archive deletes
-come before the row delete's commit. A failure after the prune passed its
-lifecycle-lock check and before that commit records `error` as `server:delete`,
-or `server:admin_delete` on the admin route, and answers as the same failure
-does before the prune (#3961). The row stays, but the server's Storage changed.
-The row has no detail column, so the steps the delete completed are logged at
-`WARNING`.
+come before the row delete's commit. It records `error` as `server:delete`, or
+`server:admin_delete` on the admin route, in two cases and no other. A failure
+after the prune passed its lifecycle-lock check and before that commit leaves
+the delete incomplete: the row stays, marked `deletion_incomplete` (Section 7),
+but the server's Storage changed. It answers as the same failure does before
+the prune (#3961). A store failure before the prune passed that check answers
+503 `storage_unavailable`: the prune removed nothing, so the row and the
+working set are as they were. A final pack that cannot read a file of the world
+fails this way on every try, until a backup is restored (#6194). The row has no
+detail column, so the steps an incomplete delete completed, and the file a
+failed pack stopped at, are logged at `WARNING`.
 
 **A process killed between a commit and its audit records no event.** The
 event is written after the commit, so an API process killed in between leaves a

@@ -27,12 +27,14 @@ import { setAccessToken } from "../auth/tokenStore.ts";
 import { Modal } from "../components/Modal.tsx";
 import { ToastProvider } from "../components/Toast.tsx";
 import { shortId } from "../format.ts";
+import { en } from "../i18n/en.ts";
 import {
   getLanguage,
   setLanguage,
   subscribeLanguage,
   t,
 } from "../i18n/index.ts";
+import { ja } from "../i18n/ja.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { apiEnumValues } from "../test/apiEnum.ts";
 import { meta } from "../test/meta.ts";
@@ -5064,6 +5066,45 @@ describe("ServerDetailPage delete (typed confirm)", () => {
       (await screen.findByText(t("common.serverAssigned"))).closest(".toast"),
     ).not.toBeNull();
     expect(navigateMock).not.toHaveBeenCalledWith(`/communities/${CID}`);
+  });
+
+  // The delete packs the world first, and refuses while the store cannot
+  // read a file of it: an outage, or one damaged file that no retry clears.
+  it("toasts its own text, which names a backup restore, when the delete answers 503 storage_unavailable", async () => {
+    routeGet({
+      srv: {
+        observed_state: "stopped",
+        desired_state: "stopped",
+        assigned_worker_id: null,
+      },
+    });
+    mockApi.delete.mockRejectedValue(
+      new ApiError(503, { reason: "storage_unavailable" }),
+    );
+    renderPage();
+
+    await screen.findByText("survival");
+    openSettings();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("serverDetail.danger.deleteButton"),
+      }),
+    );
+    fireEvent.change(screen.getByPlaceholderText("survival"), {
+      target: { value: "survival" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.delete.confirm") }),
+    );
+
+    const text = t("serverDetail.deleteStorageUnavailable");
+    expect((await screen.findByText(text)).closest(".toast")).not.toBeNull();
+    expect(en["serverDetail.deleteStorageUnavailable"]).toMatch(
+      /restore a backup/,
+    );
+    expect(ja["serverDetail.deleteStorageUnavailable"]).toMatch(
+      /バックアップを復元/,
+    );
   });
 
   describe("the release frame (#3852)", () => {
