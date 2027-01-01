@@ -4,8 +4,8 @@ The export and the folder download read the working set through a view whose lea
 holds it against a publish, a restore and the sweep, but not against the delete's
 prune, which removes it file by file. The walk skips a file that is gone, as it must
 for one file a user deleted. Each test opens the zip through the servers seam over the
-real store, runs the real prune or a delete of one file, either before the zip pins
-its snapshot or once its first member is sent, and then reads the rest.
+real store, runs the real prune or a delete of one file while the zip is being sent or
+before it pins its snapshot, and then reads the rest.
 
 A zip stream that fails once its response has started ends the transfer unfinished
 (``test_download_mid_body_abort``). One that fails before its first chunk answers a
@@ -111,13 +111,17 @@ async def test_an_export_of_which_one_file_is_deleted_midway_is_a_whole_zip(
 ) -> None:
     subject = await _published(harness)
     stream = subject.zip("export")
-    # The first member is a root file, so the world's files are unread.
-    received = await anext(stream)
+    received = b""
+    # Until the first world file's entry starts: the world is listed, and the
+    # others in it are unread, so the delete makes one listed file miss.
+    while b"world/" not in received:
+        received += await anext(stream)
+    gone = next(name for name in _FILES if name.encode() not in received)
 
     await subject.seam.delete_file(
         community_id=CommunityId(subject.community.value),
         server_id=ServerId(subject.server.value),
-        rel_path="world/b.dat",
+        rel_path=gone,
     )
 
     async for chunk in stream:
@@ -125,5 +129,5 @@ async def test_an_export_of_which_one_file_is_deleted_midway_is_a_whole_zip(
     with zipfile.ZipFile(io.BytesIO(received)) as zf:
         assert zf.testzip() is None
         contents = {name: zf.read(name) for name in zf.namelist()}
-    expected = {k: v for k, v in _FILES.items() if k != "world/b.dat"}
+    expected = {name: data for name, data in _FILES.items() if name != gone}
     assert contents == {**expected, EXPORT_METADATA_FILENAME: _DESCRIPTOR}
