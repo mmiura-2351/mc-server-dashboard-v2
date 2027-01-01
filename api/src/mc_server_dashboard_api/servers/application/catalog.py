@@ -202,21 +202,27 @@ async def _resolve_catalog_content(
     catalog: CatalogProvider,
     cache: PluginCacheStore,
     file: CatalogFile,
-) -> tuple[bytes, str]:
-    """Return ``(jar bytes, sha256)`` for a catalog ``file``, using the cache.
+) -> tuple[bytes, str, str]:
+    """Return ``(jar bytes, sha256, sha512)`` for a catalog ``file``, using the cache.
 
     Verifies the downloaded bytes against whichever integrity hash the source
     catalog publishes: Modrinth's SHA-512 or GeyserMC's SHA-256. Both paths reuse
     the content-addressed cache when the blob is present, and both hash the jar
     off the event loop, since that takes over half a second for one near the
-    512 MiB cap.
+    512 MiB cap. The SHA-512 is the jar's for both: GeyserMC publishes none, so it
+    is computed from the bytes.
     """
 
     if file.sha256:
-        return await _resolve_sha256_content(catalog=catalog, cache=cache, file=file)
-    return await _resolve_sha512_content(
+        content, sha256 = await _resolve_sha256_content(
+            catalog=catalog, cache=cache, file=file
+        )
+        sha512 = (await asyncio.to_thread(hashlib.sha512, content)).hexdigest()
+        return content, sha256, sha512
+    content, sha256 = await _resolve_sha512_content(
         uow=uow, catalog=catalog, cache=cache, file=file
     )
+    return content, sha256, file.sha512
 
 
 async def _read_cached(cache: PluginCacheStore, sha256: str) -> bytes | None:
@@ -448,7 +454,7 @@ class InstallFromCatalog:
         project = await self.catalog.get_project(project_id)
 
         # Phase 3: Resolve bytes from the cache or download + verify (no lock).
-        content, sha256 = await _resolve_catalog_content(
+        content, sha256, sha512 = await _resolve_catalog_content(
             uow=self.uow,
             catalog=self.catalog,
             cache=self.cache,
@@ -546,7 +552,7 @@ class InstallFromCatalog:
                     source_project_id=project.project_id,
                     source_version_id=version_id,
                     version_number=version.version_number,
-                    checksum_sha512=file.sha512 or None,
+                    checksum_sha512=sha512,
                     sha256=sha256,
                     size_bytes=len(content),
                     enabled=True,
@@ -840,7 +846,7 @@ class UpdatePlugin:
         safe_filename = _catalog_filename(file)
 
         # Phase 3: Resolve bytes from the cache or download + verify (no lock).
-        content, sha256 = await _resolve_catalog_content(
+        content, sha256, sha512 = await _resolve_catalog_content(
             uow=self.uow,
             catalog=self.catalog,
             cache=self.cache,
@@ -913,8 +919,7 @@ class UpdatePlugin:
                     source_project_id=plugin.source_project_id,
                     source_version_id=version_id,
                     version_number=version.version_number,
-                    # GeyserMC files publish no SHA-512 (empty string).
-                    checksum_sha512=file.sha512 or None,
+                    checksum_sha512=sha512,
                     sha256=sha256,
                     size_bytes=len(content),
                     enabled=plugin.enabled,

@@ -24,16 +24,25 @@ import threading
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from mc_server_dashboard_api.servers.adapters.backup_store import (
+    StorageBackupStoreAdapter,
+)
 from mc_server_dashboard_api.servers.adapters.file_store import (
     StorageFileStoreAdapter,
 )
 from mc_server_dashboard_api.servers.application import backups as backups_module
 from mc_server_dashboard_api.servers.application.backups import RestoreBackup
+from mc_server_dashboard_api.servers.application.catalog import (
+    CheckUpdates,
+    InstallFromCatalog,
+    UpdatePlugin,
+)
 from mc_server_dashboard_api.servers.application.plugin_manifest import ParsedManifest
 from mc_server_dashboard_api.servers.application.plugins import SetPluginSide
 from mc_server_dashboard_api.servers.domain.backup import (
@@ -41,6 +50,10 @@ from mc_server_dashboard_api.servers.domain.backup import (
     BackupHealth,
     BackupId,
     BackupSource,
+)
+from mc_server_dashboard_api.servers.domain.catalog_provider import (
+    CatalogProject,
+    CatalogVersion,
 )
 from mc_server_dashboard_api.servers.domain.display_name import checked_display_name
 from mc_server_dashboard_api.servers.domain.entities import Server
@@ -73,15 +86,18 @@ from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.domain.errors import ObjectStoreUnavailableError
 from mc_server_dashboard_api.storage.domain.port import Storage
+from mc_server_dashboard_api.storage.domain.value_objects import BackupKey
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
 )
 from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
+from tests.servers import test_catalog as catalog_tests
 from tests.servers.fakes import (
     FakeBackupArchiveStore,
     FakeBackupRepository,
+    FakeCatalogProvider,
     FakeClock,
     FakeFileStore,
     FakePluginCacheStore,
@@ -1103,6 +1119,199 @@ async def test_an_absent_content_dir_still_removes_orphan_rows(
     )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
 
     assert await plugins.list_for_server(server.id) == []
+
+
+def _release_pair(
+    source: str, server: Server, old: bytes, new: bytes
+) -> tuple[ServerPlugin, CatalogProject, CatalogVersion, CatalogVersion]:
+    """A row installed at the older of two releases whose jars have one file name.
+
+    The row records its jar's SHA-512, as an install does.
+    """
+
+    if source == "modrinth":
+        row = catalog_tests._plugin(
+            server_id=server.id,
+            rel_path="mods/fabric-api.jar",
+            filename="fabric-api.jar",
+        )
+        project = catalog_tests._project()
+        v1, _ = catalog_tests._version(file_content=old)
+        v2, _ = catalog_tests._version(
+            version_id="ver-2",
+            version_number="0.93.0",
+            filename="fabric-api.jar",
+            file_content=new,
+        )
+    else:
+        row = catalog_tests._geyser_plugin(server_id=server.id, content=old)
+        project = catalog_tests._geyser_project()
+        v1, _ = catalog_tests._geyser_version(content=old)
+        v2, _ = catalog_tests._geyser_version(
+            version_id="2.2.5-139", build="139", content=new
+        )
+    row = replace(
+        row,
+        checksum_sha512=hashlib.sha512(old).hexdigest(),
+        sha256=hashlib.sha256(old).hexdigest(),
+    )
+    return row, project, v1, v2
+
+
+def _servers_and_backups(
+    server: Server,
+) -> tuple[FakeServerRepository, FakeBackupRepository, Backup]:
+    repo = FakeServerRepository()
+    repo.seed(server)
+    backups = FakeBackupRepository()
+    backup = _backup(server.id)
+    backups.seed(backup)
+    return repo, backups, backup
+
+
+async def _back_up(storage: Storage, server: Server, backup: Backup) -> None:
+    await storage.create_backup_from_current(
+        StorageCommunityId(_COMMUNITY.value),
+        StorageServerId(server.id.value),
+        key=BackupKey(backup.storage_ref),
+    )
+
+
+# 24 fsyncs on the fs backend, at 10 s each plus 30 s.
+@pytest.mark.timeout(24 * 10 + 30)
+@_REAL_BACKENDS
+@pytest.mark.parametrize("source", ["modrinth", "geyser"])
+@pytest.mark.parametrize(
+    "elsewhere", [False, True], ids=["no-other-record", "another-server-has-it"]
+)
+async def test_a_restore_of_an_older_jar_under_the_same_name_offers_the_update(
+    build: _BuildStorage,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    elsewhere: bool,
+) -> None:
+    # Back up at the older release, update to the newer under the same file name,
+    # restore. The row names the version a plugin of its project records for the
+    # restored bytes, or none, and the update check offers the newer release.
+    server = _server(
+        server_type=ServerType.FABRIC if source == "modrinth" else ServerType.PAPER
+    )
+    storage, _ = build(tmp_path, monkeypatch)
+    file_store = StorageFileStoreAdapter(storage=storage)
+    old, new = _minimal_jar(b"older"), _minimal_jar(b"newer")
+    row, project, v1, v2 = _release_pair(source, server, old, new)
+    await _publish(storage, server, {row.rel_path: old})
+    plugins = FakePluginRepository()
+    plugins.seed(row)
+    if elsewhere:
+        plugins.seed(replace(row, id=PluginId.new(), server_id=ServerId.new()))
+    cache = FakePluginCacheStore()
+    cache.blobs[hashlib.sha256(old).hexdigest()] = old
+    repo, backups, backup = _servers_and_backups(server)
+    await _back_up(storage, server, backup)
+    catalog = FakeCatalogProvider()
+    catalog.seed_project(project, [v2, v1])
+    catalog.seed_file(v2.files[0].url, new)
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    await UpdatePlugin(
+        uow=uow,
+        catalog=catalog,
+        file_store=file_store,
+        cache=cache,
+        clock=FakeClock(_NOW),
+    )(
+        community_id=_COMMUNITY,
+        server_id=server.id,
+        plugin_id=row.id,
+        version_id=v2.version_id,
+    )
+    await RestoreBackup(
+        uow=uow,
+        backup_store=StorageBackupStoreAdapter(storage=storage),
+        file_store=file_store,
+        cache=cache,
+        clock=FakeClock(_NOW),
+    )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
+
+    restored = await plugins.get_by_id(server.id, row.id)
+    assert restored is not None
+    assert (
+        await file_store.read_file(
+            community_id=_COMMUNITY, server_id=server.id, rel_path=restored.rel_path
+        )
+        == old
+    )
+    assert (restored.source_version_id, restored.version_number) == (
+        (v1.version_id, v1.version_number) if elsewhere else (None, None)
+    )
+    [update] = await CheckUpdates(uow=uow, catalog=catalog)(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+    assert update.latest_version is not None
+    assert update.latest_version.version_id == v2.version_id
+
+
+# 26 fsyncs on the fs backend, at 10 s each plus 30 s.
+@pytest.mark.timeout(26 * 10 + 30)
+@_REAL_BACKENDS
+@pytest.mark.parametrize("row", ["installed", "from-before-the-sha512"])
+async def test_a_restore_of_the_same_floodgate_jar_keeps_its_version(
+    build: _BuildStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row: str
+) -> None:
+    # GeyserMC publishes no SHA-512. An install records the jar's, and a row written
+    # before that records none, so a restore cannot tell whether its jar changed.
+    # Either way, a restore of the same jar keeps the version and offers no update.
+    server = _server(server_type=ServerType.PAPER)
+    storage, _ = build(tmp_path, monkeypatch)
+    file_store = StorageFileStoreAdapter(storage=storage)
+    version, jar = catalog_tests._geyser_version()
+    catalog = FakeCatalogProvider()
+    catalog.seed_project(catalog_tests._geyser_project(), [version])
+    catalog.seed_file(version.files[0].url, jar)
+    plugins = FakePluginRepository()
+    repo, backups, backup = _servers_and_backups(server)
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+    cache = FakePluginCacheStore()
+    if row == "installed":
+        await _publish(storage, server, {"server.properties": b""})
+        installed = await InstallFromCatalog(
+            uow=uow,
+            catalog=catalog,
+            file_store=file_store,
+            cache=cache,
+            clock=FakeClock(_NOW),
+        )(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            project_id="geysermc-floodgate",
+            version_id=version.version_id,
+        )
+    else:
+        installed = catalog_tests._geyser_plugin(server_id=server.id, content=jar)
+        await _publish(storage, server, {installed.rel_path: jar})
+        plugins.seed(installed)
+    await _back_up(storage, server, backup)
+
+    await RestoreBackup(
+        uow=uow,
+        backup_store=StorageBackupStoreAdapter(storage=storage),
+        file_store=file_store,
+        cache=cache,
+        clock=FakeClock(_NOW),
+    )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
+
+    restored = await plugins.get_by_id(server.id, installed.id)
+    assert restored is not None
+    assert (restored.source_version_id, restored.version_number) == (
+        "2.2.5-138",
+        "2.2.5",
+    )
+    [update] = await CheckUpdates(uow=uow, catalog=catalog)(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+    assert update.latest_version is None
 
 
 async def test_forced_corrupt_restore_reconciles_plugins() -> None:
