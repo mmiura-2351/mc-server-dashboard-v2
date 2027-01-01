@@ -1,6 +1,7 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { t } from "../i18n/index.ts";
 import { isComposing } from "./isComposing.ts";
+import { scrollWithin } from "./scrollWithin.ts";
 
 // Self-built modal primitive (WEBUI_SPEC.md Section 7.4 / 7.6 — no UI kit). The
 // backdrop is a sibling button behind the dialog so clicking it closes the
@@ -138,10 +139,23 @@ interface ModalProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  /** A value that changes each time the dialog refuses a submit. After each
+   *  change the body scrolls, only as far as it takes, to show the first alert
+   *  in it, so an error raised out of view comes into view wherever the user
+   *  had scrolled to. */
+  revealAlert?: unknown;
 }
 
-export function Modal({ open, title, onClose, children, footer }: ModalProps) {
+export function Modal({
+  open,
+  title,
+  onClose,
+  children,
+  footer,
+  revealAlert,
+}: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   // Hold the latest onClose so the once-per-open effect's keydown handler never
   // goes stale, without re-running the effect (and stealing focus back into the
   // dialog) on every render — callers pass a fresh onClose each render.
@@ -323,6 +337,14 @@ export function Modal({ open, title, onClose, children, footer }: ModalProps) {
     };
   }, [open]);
 
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const alert = body?.querySelector<HTMLElement>('[role="alert"]');
+    if (revealAlert !== undefined && body && alert) {
+      scrollWithin(body, alert);
+    }
+  }, [revealAlert]);
+
   if (!open) {
     return null;
   }
@@ -345,7 +367,9 @@ export function Modal({ open, title, onClose, children, footer }: ModalProps) {
         tabIndex={-1}
       >
         <h2>{title}</h2>
-        <div className="modal-body">{children}</div>
+        <div ref={bodyRef} className="modal-body">
+          {children}
+        </div>
         {footer !== undefined && <div className="modal-foot">{footer}</div>}
       </div>
     </div>

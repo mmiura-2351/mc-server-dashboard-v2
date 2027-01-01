@@ -418,6 +418,7 @@ function CreateGrantDialog({
       open
       title={t("communitySettings.grants.createDialogTitle")}
       onClose={onClose}
+      revealAlert={error}
       footer={
         <>
           <button type="button" className="btn ghost" onClick={onClose}>

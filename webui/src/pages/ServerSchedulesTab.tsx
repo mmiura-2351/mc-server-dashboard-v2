@@ -768,6 +768,9 @@ function ScheduleDialog({
   const [commandError, setCommandError] = useState<string | null>(null);
   const [warningError, setWarningError] = useState<string | null>(null);
   const [retentionError, setRetentionError] = useState<string | null>(null);
+  // Counts each Save and each answer that refuses one, for the dialog to bring
+  // the error either raises into view.
+  const [attempts, setAttempts] = useState(0);
 
   const nameErrorId = useId();
   const cadenceErrorId = useId();
@@ -875,6 +878,7 @@ function ScheduleDialog({
   };
 
   const onMutationError = (error: unknown) => {
+    setAttempts((n) => n + 1);
     if (onForbidden(error)) {
       return;
     }
@@ -1043,6 +1047,7 @@ function ScheduleDialog({
 
   const submit = () => {
     clearErrors();
+    setAttempts((n) => n + 1);
     // The API refuses a name that is blank once trimmed.
     if (sendName && trimAsApi(name) === "") {
       setNameError(t("common.fieldError.required"));
@@ -1153,6 +1158,7 @@ function ScheduleDialog({
         editing ? "schedules.dialog.editTitle" : "schedules.dialog.createTitle",
       )}
       onClose={onClose}
+      revealAlert={attempts}
       footer={
         <>
           <button type="button" className="btn ghost" onClick={onClose}>

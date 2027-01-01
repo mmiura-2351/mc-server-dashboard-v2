@@ -395,6 +395,7 @@ function RoleEditor({
           : "communitySettings.roles.editDialogTitle",
       )}
       onClose={onClose}
+      revealAlert={error}
       footer={
         <>
           <button type="button" className="btn ghost" onClick={onClose}>
