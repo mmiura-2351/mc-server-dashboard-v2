@@ -834,7 +834,7 @@ export const en = {
   "serverDetail.danger.exportButton": "Export ZIP",
   "serverDetail.danger.deleteTitle": "Delete server",
   "serverDetail.danger.deleteDesc":
-    "Permanently removes the server, its data and backups.",
+    "Permanently removes the server. Its latest backup and a final archive of its world stay in storage, where only a platform administrator can reach them.",
   "serverDetail.danger.deleteButton": "Delete…",
   // Delete held while a Worker is assigned. The 409 server_assigned toasts
   // common.serverAssigned.

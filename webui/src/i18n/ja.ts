@@ -608,7 +608,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.danger.exportButton": "ZIPをエクスポート",
   "serverDetail.danger.deleteTitle": "サーバーを削除",
   "serverDetail.danger.deleteDesc":
-    "サーバー、そのデータおよびバックアップを完全に削除します。",
+    "サーバーを完全に削除します。最新のバックアップとワールドの最終アーカイブはストレージに残り、プラットフォーム管理者しかアクセスできません。",
   "serverDetail.danger.deleteButton": "削除…",
   "serverDetail.danger.deleteAwaitsRelease":
     "削除する前にサーバーを停止し、サーバーが切り離されるまでお待ちください。",
