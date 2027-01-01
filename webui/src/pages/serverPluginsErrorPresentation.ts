@@ -37,6 +37,8 @@ const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
   catalog_upstream_failed: "plugins.error.catalogUpstreamFailed",
   catalog_project_not_found: "plugins.error.catalogNotFound",
   checksum_mismatch: "plugins.error.checksumMismatch",
+  // A Paper plugin's jar compiled for a newer Java than the server may run on.
+  plugin_java_incompatible: "plugins.error.javaIncompatible",
   unsupported_server_type: "plugins.error.unsupportedServerType",
   invalid_side: "plugins.error.invalidSide",
   invalid_display_name: "plugins.error.invalidDisplayName",
@@ -135,4 +137,31 @@ export function pluginErrorPresentation(
     default:
       return "plugins.error.generic";
   }
+}
+
+/**
+ * The values a failed operation's message names, from the problem body: for a
+ * `plugin_java_incompatible`, the Java the jar needs and the newest Java the
+ * server may run on. Undefined for any other error.
+ */
+export function pluginErrorParams(
+  error: unknown,
+): Record<string, number> | undefined {
+  if (
+    !(error instanceof ApiError) ||
+    error.reason !== "plugin_java_incompatible"
+  ) {
+    return undefined;
+  }
+  const body = error.body as {
+    required_java?: unknown;
+    server_java?: unknown;
+  } | null;
+  if (
+    typeof body?.required_java !== "number" ||
+    typeof body.server_java !== "number"
+  ) {
+    return undefined;
+  }
+  return { required: body.required_java, server: body.server_java };
 }
