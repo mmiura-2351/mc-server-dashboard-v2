@@ -6,39 +6,43 @@ import { meta } from "../test/meta.ts";
 import { installMockWebSocket } from "../test/mockWebSocket.ts";
 import { renderApp } from "../test/render.tsx";
 
-// The pages whose text claims a denial, each with the read it waits for besides
-// the permission set, and the denial itself.
+// The pages whose text claims a denial, each with a sign that the page itself
+// is mounted and has sent its own read, and the denial itself. The wizard reads
+// nothing of its own, so its heading is the sign.
 const SERVER = "/api/communities/alpha/servers/s1";
 const COMMUNITY = "/api/communities/alpha";
-const PAGES: Array<[string, string, string, string]> = [
+const sent = (url: string) => () => requested(url);
+const wizardShown = () =>
+  screen.queryByRole("heading", { name: t("page.serverCreate") }) !== null;
+const PAGES: Array<[string, string, () => boolean, string]> = [
   [
     "the create wizard",
     "/communities/alpha/servers/new",
-    "/api/communities",
+    wizardShown,
     t("serverCreate.denied"),
   ],
   [
     "the Files tab",
     "/communities/alpha/servers/s1#files",
-    SERVER,
+    sent(SERVER),
     t("files.denied"),
   ],
   [
     "the Backups tab",
     "/communities/alpha/servers/s1#backups",
-    SERVER,
+    sent(SERVER),
     t("backups.noRead"),
   ],
   [
     "the Schedules tab",
     "/communities/alpha/servers/s1#schedules",
-    SERVER,
+    sent(SERVER),
     t("schedules.noRead"),
   ],
   [
     "the Plugins tab",
     "/communities/alpha/servers/s1#plugins",
-    SERVER,
+    sent(SERVER),
     t("plugins.noRead").replace(
       "{nouns}",
       t("plugins.contentNoun.plural.plugins"),
@@ -47,37 +51,37 @@ const PAGES: Array<[string, string, string, string]> = [
   [
     "the Players tab",
     "/communities/alpha/servers/s1#players",
-    SERVER,
+    sent(SERVER),
     t("players.noRead"),
   ],
   [
     "the Members tab",
     "/communities/alpha/settings",
-    COMMUNITY,
+    sent(COMMUNITY),
     t("permissions.denied"),
   ],
   [
     "the Roles tab",
     "/communities/alpha/settings#roles",
-    COMMUNITY,
+    sent(COMMUNITY),
     t("permissions.denied"),
   ],
   [
     "the Grants tab",
     "/communities/alpha/settings#grants",
-    COMMUNITY,
+    sent(COMMUNITY),
     t("permissions.denied"),
   ],
   [
     "the Groups tab",
     "/communities/alpha/settings#groups",
-    COMMUNITY,
+    sent(COMMUNITY),
     t("permissions.denied"),
   ],
   [
     "the Audit log tab",
     "/communities/alpha/settings#audit",
-    COMMUNITY,
+    sent(COMMUNITY),
     t("permissions.denied"),
   ],
 ];
@@ -168,7 +172,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe.each(PAGES)("%s", (_name, path, read, denial) => {
+describe.each(PAGES)("%s", (_name, path, mounted, denial) => {
   it("shows loading while the permission set is pending, and the denial once a set without the permission loads", async () => {
     let answer!: (response: Response) => void;
     serve(
@@ -181,7 +185,7 @@ describe.each(PAGES)("%s", (_name, path, read, denial) => {
 
     // Everything but the permission set has been answered and rendered.
     await waitFor(() => {
-      expect(requested(read)).toBe(true);
+      expect(mounted()).toBe(true);
       expect(queryClient.isFetching()).toBe(1);
     });
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
