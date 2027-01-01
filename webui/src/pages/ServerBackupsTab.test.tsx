@@ -25,8 +25,9 @@ import {
   _resetForTesting as resetUploadProgress,
   startUpload,
 } from "../components/useUploadProgress.ts";
-import { t } from "../i18n/index.ts";
+import { setLanguage, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
+import { apiEnumValues } from "../test/apiEnum.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
 import { ServerDetailPage } from "./ServerDetailPage.tsx";
 
@@ -298,6 +299,39 @@ describe("ServerBackupsTab stats + table", () => {
     await openBackups();
 
     expect(await screen.findByText(t("backups.empty"))).toBeInTheDocument();
+  });
+
+  it("names each origin the API defines in Japanese, and an unknown one as sent", async () => {
+    const known = apiEnumValues("servers/domain/backup.py", "BackupSource");
+    routeGet({
+      backups: [...known, "imported"].map((source) =>
+        backup({ id: source, source, created_by_username: `user-${source}` }),
+      ),
+    });
+    setLanguage("ja");
+    try {
+      await openBackups();
+
+      await screen.findByText("user-imported");
+      const column = (
+        screen
+          .getAllByRole("columnheader")
+          .find(
+            (th) => th.textContent === t("backups.col.source"),
+          ) as HTMLTableCellElement
+      ).cellIndex;
+      const originOf = (source: string) =>
+        screen.getByText(`user-${source}`).closest("tr")?.children[column]
+          ?.textContent;
+      for (const source of known) {
+        expect(originOf(source)).toMatch(
+          /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u,
+        );
+      }
+      expect(originOf("imported")).toBe("imported");
+    } finally {
+      setLanguage("en");
+    }
   });
 });
 
