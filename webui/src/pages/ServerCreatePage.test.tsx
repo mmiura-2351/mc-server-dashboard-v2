@@ -1297,6 +1297,34 @@ describe("import tab", () => {
     );
   });
 
+  // The jars of an archive from elsewhere are listed in the tab its server's
+  // page has: Mods on a mod loader, Plugins on Paper, and either while the
+  // type is left to detect (#6090).
+  it("names the tab the server lists the archive's jars in (#6090)", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
+    fireEvent.click(
+      await screen.findByLabelText(t("serverCreate.import.sourceElsewhere")),
+    );
+    expect(
+      await screen.findByText(
+        "Jars in mods/ or plugins/ are listed in the Mods or Plugins tab.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByText(t("serverCreate.type.fabric")));
+    expect(
+      await screen.findByText(
+        "Jars in mods/ or plugins/ are listed in the Mods tab.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByText(t("serverCreate.type.paper")));
+    expect(
+      await screen.findByText(
+        "Jars in mods/ or plugins/ are listed in the Plugins tab.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("blocks the import of a name over 100 characters (#3915)", async () => {
     renderPage();
     fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
