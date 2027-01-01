@@ -2012,8 +2012,8 @@ async def _delete(
 ) -> None:
     """Run ``DeleteServer``, translating its refusals (member and admin routes).
 
-    A delete that failed after it began to remove Storage is audited as an
-    ``error`` of ``operation``.
+    A delete that failed after it began to remove Storage, or that the store
+    failed, is audited as an ``error`` of ``operation``.
     """
 
     try:
@@ -2022,11 +2022,12 @@ async def _delete(
                 community_id=CommunityId(community_id),
                 server_id=ServerId(server_id),
             )
-        except ServerDeleteIncompleteError as exc:
-            # The row stays, but the server's Storage changed, so the attempt is
-            # recorded. The recorder writes in its own transaction, outside the
-            # failed one and without the lifecycle lock. The failed step's error
-            # then answers, as it does when nothing was removed.
+        except (ServerDeleteIncompleteError, BackupStorageUnavailableError) as exc:
+            # The row stays. Either the server's Storage changed, or the store
+            # failed the delete, as it does on every try while a file of the
+            # world cannot be read. The recorder writes in its own transaction,
+            # outside the failed one and without the lifecycle lock. The failed
+            # step's error then answers, as it does when nothing was removed.
             await recorder.record(
                 AuditEvent(
                     operation=operation,
@@ -2037,7 +2038,9 @@ async def _delete(
                     target_id=server_id,
                 )
             )
-            raise exc.cause
+            if isinstance(exc, ServerDeleteIncompleteError):
+                raise exc.cause
+            raise
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except ServerNotStoppedError as exc:

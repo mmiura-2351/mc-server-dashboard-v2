@@ -449,8 +449,9 @@ async def test_a_delete_whose_lock_session_ended_mid_pack_removes_nothing(
             archive: Path,
             max_bytes: int | None = None,
             max_entries: int | None = None,
+            on_member: Callable[[str], None] | None = None,
         ) -> None:
-            write_tar_gz(directory, archive, max_bytes, max_entries)
+            write_tar_gz(directory, archive, max_bytes, max_entries, on_member)
             prune_hold.on_thread(loop)
 
         monkeypatch.setattr(fs_mod, "_write_tar_gz", _write_then_hold)

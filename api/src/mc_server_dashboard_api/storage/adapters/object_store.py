@@ -1333,8 +1333,29 @@ class ObjectStorage(Storage):
                     # failure leaves the working set intact and the error propagates
                     # (fail-closed).
                     spool = await _create_spool(".final.", ".tar.gz")
+                    member: str | None = None
+
+                    def _packing(name: str) -> None:
+                        nonlocal member
+                        member = name
+
                     try:
-                        await _write_backup_targz(client, snapshot_prefix, objs, spool)
+                        try:
+                            await _write_backup_targz(
+                                client, snapshot_prefix, objs, spool, on_member=_packing
+                            )
+                        except Exception as exc:
+                            # The delete refuses until the pack succeeds, and a file
+                            # the store cannot serve keeps refusing it: the log names
+                            # the file.
+                            _LOG.warning(
+                                "packing the final snapshot of a server being deleted "
+                                "stopped at %r: %s; its working set is kept",
+                                member,
+                                exc,
+                                extra={"server_id": str(server_id.value)},
+                            )
+                            raise
                         await client.upload_multipart(
                             server_prefix + "final.tar.gz", _file_parts(spool)
                         )
@@ -3755,6 +3776,7 @@ async def _write_backup_targz(
     spool: Path,
     max_bytes: int | None = None,
     max_entries: int | None = None,
+    on_member: Callable[[str], None] | None = None,
 ) -> None:
     """Write a self-contained ``tar.gz`` of the snapshot objects to ``spool``.
 
@@ -3768,7 +3790,8 @@ async def _write_backup_targz(
 
     With ``max_bytes``, a tar longer than that is :class:`ArchiveTooLargeError`
     (``_CappedTarGz``), and with ``max_entries``, one of more members
-    than that.
+    than that. ``on_member`` is called with each member's name before its
+    object is read.
     """
 
     archive = await _run_spool_writer(
@@ -3782,6 +3805,8 @@ async def _write_backup_targz(
             if not is_canonical_name(name):
                 _warn_non_canonical_key(obj.key, "archive")
                 continue
+            if on_member is not None:
+                on_member(name)
             info = tarfile.TarInfo(name=name)
             info.size = obj.size
             left = obj.size
