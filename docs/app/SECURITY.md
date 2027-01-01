@@ -159,6 +159,18 @@ Section 7.2); the algorithm is:
 A successful authentication clears the active lockout and resets the back-off for
 that account.
 
+No endpoint ends a lockout early. An operator ends one by deleting the name's
+`account_lockout` row (Section 3), keyed on the name folded with PostgreSQL
+`lower()`; this resets its back-off too, and the next correct password logs in.
+On the deployment host, with `psql` as [`DEPLOYMENT.md`](../dev/DEPLOYMENT.md)
+runs it (`mcsd` is the `POSTGRES_USER` and `POSTGRES_DB` of `.env`; write a `'`
+in the name as `''`):
+
+```sh
+docker compose exec db psql -U mcsd -d mcsd -c \
+  "DELETE FROM account_lockout WHERE username = lower('<username>')"
+```
+
 A login whose password could not be checked, because the hasher itself failed
 (Section 1), is not an authentication attempt: it leaves no record and no lockout
 of its own, and answers `503 password_verification_unavailable` without the

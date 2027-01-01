@@ -579,10 +579,11 @@ update:
 deploy:
 	REF=$(REF) scripts/deploy.sh
 
-# The operations targets wrap `docker compose` through `sg docker -c` so the
-# invoking user does not need to be in the docker group directly (the
-# single-host deploy setup uses a secondary group via sg). SERVICE= narrows to
-# one service where it makes sense (logs, restart).
+# The operations targets wrap `docker compose` through `sg docker -c`, which
+# runs it with the docker group even when the invoking shell lacks that group.
+# The user must still be a member of it: `sg` asks anyone else for the group's
+# password, and the target fails. SERVICE= narrows to one service where it
+# makes sense (logs, restart).
 
 # Start the compose stack (idempotent — already-running services are untouched).
 up:
