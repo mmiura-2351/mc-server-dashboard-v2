@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import http
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
@@ -115,6 +116,23 @@ INSUFFICIENT_STORAGE_REASON = "insufficient_storage"
 _OUTAGE_WARNING_INTERVAL_SECONDS = 30.0
 _OUTAGE_CAUSES_REMEMBERED = 16
 _outage_warnings: dict[tuple[str, str], float] = {}
+
+# The reasons a route answers when a source outside the API failed it: a
+# version list, a server JAR's download, or Modrinth. The answer names only the
+# reason, so :func:`problem_exception_handler` logs the cause the route raised
+# it from.
+_UPSTREAM_FAILURE_REASONS = frozenset(
+    {
+        "catalog_unavailable",
+        "catalog_upstream_failed",
+        "checksum_mismatch",
+        "jar_unavailable",
+    }
+)
+
+# A query string in an error message: an upstream's signed download URL carries
+# its signature there.
+_QUERY = re.compile(r"\?[^\s'\"]*")
 
 
 def _title_for(status_code: int) -> str:
@@ -209,13 +227,39 @@ def problem_response(
 
 
 async def problem_exception_handler(
-    _request: Request, exc: ProblemException
+    request: Request, exc: ProblemException
 ) -> JSONResponse:
+    if exc.reason in _UPSTREAM_FAILURE_REASONS and exc.__cause__ is not None:
+        _log_upstream_failure(request, exc, exc.__cause__)
     return problem_response(
         exc.status_code,
         exc.reason,
         extensions=exc.extensions,
         headers=exc.headers,
+    )
+
+
+def _log_upstream_failure(
+    request: Request, exc: ProblemException, cause: BaseException
+) -> None:
+    """Log at WARNING why a source outside the API failed this request.
+
+    The path names the server, where the route has one. The cause is the first
+    line of the error's message, with any query string cut, and the type of the
+    error the chain began with: a timeout's message is empty.
+    """
+
+    root = cause
+    while root.__cause__ is not None:
+        root = root.__cause__
+    message = _QUERY.sub("", str(cause).partition("\n")[0])
+    _logger.warning(
+        "upstream failed serving %s %s: answered %d %s: %s",
+        request.method,
+        request.url.path,
+        exc.status_code,
+        exc.reason,
+        f"{message} ({type(root).__name__})" if message else type(root).__name__,
     )
 
 
