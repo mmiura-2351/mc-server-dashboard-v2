@@ -178,7 +178,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
 from tests.audit.fakes import RecordingAuditRecorder
-from tests.client_utils import enter_client
+from tests.client_utils import app_lifespan, enter_client
 from tests.identity.fakes import FakeClock, FakeUnitOfWork, make_user
 from tests.servers import archive_cap_shapes
 from tests.servers.fakes import (
@@ -3556,7 +3556,7 @@ async def test_an_upload_is_validated_and_stored_from_its_spool(
         tar.addfile(info, io.BytesIO(random.randbytes(_STREAMED_BYTES)))
     headers, body = multipart_from(payload, filename="backup.tar.gz")
 
-    async with shared_app.router.lifespan_context(shared_app):
+    async with app_lifespan(shared_app):
         result, peak = await traced_peak(
             _request(
                 app,

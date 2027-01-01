@@ -125,7 +125,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from tests.audit.fakes import RecordingAuditRecorder
-from tests.client_utils import enter_client
+from tests.client_utils import app_lifespan, enter_client
 from tests.identity.fakes import FakeClock, FakeUnitOfWork, make_user
 from tests.servers.fakes import (
     ExitHookUnitOfWork,
@@ -2348,7 +2348,7 @@ async def test_an_import_is_published_from_its_spool(
         payload, filename="server.zip", fields={"name": "imported"}
     )
 
-    async with shared_app.router.lifespan_context(shared_app):
+    async with app_lifespan(shared_app):
         result, peak = await traced_peak(
             _request(
                 app,
