@@ -276,6 +276,119 @@ describe("t() interpolation", () => {
     );
   });
 
+  // An English count takes the noun's form: "1 account", "0 accounts". A noun
+  // the page puts after a number it renders itself takes that number as count.
+  it.each([
+    [
+      0,
+      [
+        "0 accounts",
+        "0 players",
+        "0 players",
+        "0 jars",
+        "0 downloads",
+        "Freed 1 MiB by deleting 0 unused JARs.",
+        "Freed 1 MiB by deleting 0 unused JARs. 1 could not be deleted; the next run tries them again.",
+        "Worker draining. 0 servers marked — keep this worker connected until each is stopped and unassigned.",
+        "0 more lines not shown.",
+        "Server created: 0 mods, 0 client-only and not installed. The pack asks for fabric 0.16.14.",
+        "This deletes 0 existing scheduled backups now.",
+        "This permanently deletes 0 selected items. This action cannot be undone.",
+        "Deleted 0 items.",
+        "Deleted 0/0 items. 0 failed.",
+        "Downloaded 0 files.",
+        "Downloaded 0/0 files. 0 failed.",
+        "Moved 0 items.",
+        "Moved 0/0 items. 0 failed.",
+        "0 files uploaded.",
+      ],
+    ],
+    [
+      1,
+      [
+        "1 account",
+        "1 player",
+        "1 player",
+        "1 jar",
+        "1 download",
+        "Freed 1 MiB by deleting 1 unused JAR.",
+        "Freed 1 MiB by deleting 1 unused JAR. 1 could not be deleted; the next run tries them again.",
+        "Worker draining. 1 server marked — keep this worker connected until each is stopped and unassigned.",
+        "1 more line not shown.",
+        "Server created: 1 mod, 0 client-only and not installed. The pack asks for fabric 0.16.14.",
+        "This deletes 1 existing scheduled backup now.",
+        "This permanently deletes 1 selected item. This action cannot be undone.",
+        "Deleted 1 item.",
+        "Deleted 0/1 item. 1 failed.",
+        "Downloaded 1 file.",
+        "Downloaded 0/1 file. 1 failed.",
+        "Moved 1 item.",
+        "Moved 0/1 item. 1 failed.",
+        "1 file uploaded.",
+      ],
+    ],
+    [
+      2,
+      [
+        "2 accounts",
+        "2 players",
+        "2 players",
+        "2 jars",
+        "2 downloads",
+        "Freed 1 MiB by deleting 2 unused JARs.",
+        "Freed 1 MiB by deleting 2 unused JARs. 1 could not be deleted; the next run tries them again.",
+        "Worker draining. 2 servers marked — keep this worker connected until each is stopped and unassigned.",
+        "2 more lines not shown.",
+        "Server created: 2 mods, 0 client-only and not installed. The pack asks for fabric 0.16.14.",
+        "This deletes 2 existing scheduled backups now.",
+        "This permanently deletes 2 selected items. This action cannot be undone.",
+        "Deleted 2 items.",
+        "Deleted 0/2 items. 2 failed.",
+        "Downloaded 2 files.",
+        "Downloaded 0/2 files. 2 failed.",
+        "Moved 2 items.",
+        "Moved 0/2 items. 2 failed.",
+        "2 files uploaded.",
+      ],
+    ],
+  ])("reads each English count right for %i, with no (s) form", (n, texts) => {
+    const beside = (key: TranslationKey) => `${n} ${t(key, { count: n })}`;
+    const partial = { done: 0, total: n, failed: n };
+    expect([
+      beside("admin.users.count"),
+      beside("players.memberCount"),
+      beside("communitySettings.groups.memberCount"),
+      beside("admin.overview.jars"),
+      beside("plugins.search.downloads"),
+      t("admin.versions.gcDone", { bytes: "1 MiB", count: n }),
+      t("admin.versions.gcDoneWithFailures", {
+        bytes: "1 MiB",
+        count: n,
+        failed: 1,
+      }),
+      t("admin.workers.drainedCount", { count: n }),
+      t("files.history.diff.more", { count: n }),
+      t("serverCreate.modpack.created", {
+        mods: n,
+        clientOnly: 0,
+        loader: "fabric",
+        loaderVersion: "0.16.14",
+      }),
+      t("schedules.dialog.retentionPrune", { count: n }),
+      t("files.bulk.delete.dialogBody", { count: n }),
+      t("files.bulk.delete.done", { done: n }),
+      t("files.bulk.delete.partial", partial),
+      t("files.bulk.download.done", { done: n }),
+      t("files.bulk.download.partial", partial),
+      t("files.bulk.move.done", { done: n }),
+      t("files.bulk.move.partial", partial),
+      t("files.bulk.upload.done", { done: n }),
+    ]).toEqual(texts);
+    expect(Object.values(en).filter((text) => text.includes("(s)"))).toEqual(
+      [],
+    );
+  });
+
   it("leaves unknown tokens verbatim", () => {
     expect(t("admin.versions.refreshedOne", { other: "x" })).toBe(
       "Refreshed catalog: {type}",
