@@ -11,7 +11,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, Se
 async def load_server(
     uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
 ) -> Server:
-    """The server ``server_id`` of ``community_id``, read in ``uow``'s open block.
+    """The server ``server_id`` of ``community_id``, read in ``uow``, which is entered.
 
     A server of another community is :class:`ServerNotFoundError`, as an unknown id is.
     The route gate checks the caller against the community in the path, not the server
