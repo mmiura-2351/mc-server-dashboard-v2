@@ -873,7 +873,15 @@ class ObjectStorage(Storage):
                     # kept too (Section 4.3), checked after the pointer because the
                     # lease outlives the flip.
                     filling = self._is_publishing(snap_prefix)
-                    live = await self._read_pointer(client, server_prefix)
+                    try:
+                        live = await self._read_pointer(client, server_prefix)
+                    except Exception as exc:
+                        _LOG.warning(
+                            "storage sweep skipping snapshots for %s: unreadable pointer (%s)",
+                            server_prefix,
+                            exc,
+                        )
+                        return
                     delete_prefix[snap_prefix] = (
                         not filling
                         and snap_prefix != live

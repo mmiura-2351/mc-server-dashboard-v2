@@ -564,3 +564,57 @@ async def test_fs_sweep_reads_a_reader_lease_after_the_pointer(
 
     assert chunks
     assert read_tar(b"".join(chunks) + await drain(reader)) == big
+
+
+async def test_object_sweep_skips_unreadable_pointers_and_reclaims_others(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One server's 5xx or corrupt current.json is logged and skipped without blocking others."""
+    store = FakeS3Store()
+    storage = ObjectStorage(fake_s3_factory(store))
+
+    c1, s1 = new_scope()
+    c2, s2 = new_scope()
+    c3, s3 = new_scope()
+
+    await _publish(storage, c1, s1, OLD)
+    await _publish(storage, c2, s2, OLD)
+    await _publish(storage, c3, s3, OLD)
+    await _publish(storage, c3, s3, NEW)
+
+    p1 = _server_prefix(c1, s1)
+    p2 = _server_prefix(c2, s2)
+    p3 = _server_prefix(c3, s3)
+
+    # Server 2: corrupt pointer JSON.
+    store.objects[f"{p2}current.json"] = b"{not-valid-json"
+
+    # Server 1: 5xx / transient read failure on current.json.
+    real_read_pointer = storage._read_pointer
+
+    async def _flaky_read_pointer(client: Any, server_prefix: str) -> str | None:
+        if server_prefix == p1:
+            raise RuntimeError("S3 503 Service Unavailable")
+        return await real_read_pointer(client, server_prefix)
+
+    storage._read_pointer = _flaky_read_pointer  # type: ignore[method-assign]
+
+    s1_snaps_before = [k for k in store.objects if k.startswith(f"{p1}snapshots/")]
+    s2_snaps_before = [k for k in store.objects if k.startswith(f"{p2}snapshots/")]
+    assert s1_snaps_before
+    assert s2_snaps_before
+
+    await storage.sweep()
+
+    # Neither Server 1 nor Server 2 snapshots were deleted.
+    assert [k for k in store.objects if k.startswith(f"{p1}snapshots/")] == s1_snaps_before
+    assert [k for k in store.objects if k.startswith(f"{p2}snapshots/")] == s2_snaps_before
+    # Server 3's orphaned OLD snapshot was reclaimed, leaving only 1 live snapshot prefix.
+    s3_snap_prefixes = {
+        "/".join(k.split("/")[:6])
+        for k in store.objects
+        if k.startswith(f"{p3}snapshots/")
+    }
+    assert len(s3_snap_prefixes) == 1
+    assert p1 in caplog.text
+    assert p2 in caplog.text
