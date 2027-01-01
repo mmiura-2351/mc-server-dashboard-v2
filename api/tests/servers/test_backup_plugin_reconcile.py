@@ -24,16 +24,24 @@ import threading
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from mc_server_dashboard_api.servers.adapters.backup_store import (
+    StorageBackupStoreAdapter,
+)
 from mc_server_dashboard_api.servers.adapters.file_store import (
     StorageFileStoreAdapter,
 )
 from mc_server_dashboard_api.servers.application import backups as backups_module
 from mc_server_dashboard_api.servers.application.backups import RestoreBackup
+from mc_server_dashboard_api.servers.application.catalog import (
+    CheckUpdates,
+    UpdatePlugin,
+)
 from mc_server_dashboard_api.servers.application.plugin_manifest import ParsedManifest
 from mc_server_dashboard_api.servers.application.plugins import SetPluginSide
 from mc_server_dashboard_api.servers.domain.backup import (
@@ -73,15 +81,18 @@ from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.domain.errors import ObjectStoreUnavailableError
 from mc_server_dashboard_api.storage.domain.port import Storage
+from mc_server_dashboard_api.storage.domain.value_objects import BackupKey
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
 )
 from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
+from tests.servers import test_catalog as catalog_tests
 from tests.servers.fakes import (
     FakeBackupArchiveStore,
     FakeBackupRepository,
+    FakeCatalogProvider,
     FakeClock,
     FakeFileStore,
     FakePluginCacheStore,
@@ -1103,6 +1114,100 @@ async def test_an_absent_content_dir_still_removes_orphan_rows(
     )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
 
     assert await plugins.list_for_server(server.id) == []
+
+
+# 24 fsyncs on the fs backend, at 10 s each plus 30 s.
+@pytest.mark.timeout(24 * 10 + 30)
+@_REAL_BACKENDS
+@pytest.mark.parametrize(
+    ("elsewhere", "restored_version"),
+    [(False, (None, None)), (True, ("ver-1", "0.92.0"))],
+    ids=["no-other-record", "another-server-has-it"],
+)
+async def test_a_restore_of_an_older_jar_under_the_same_name_offers_the_update(
+    build: _BuildStorage,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    elsewhere: bool,
+    restored_version: tuple[str | None, str | None],
+) -> None:
+    # Back up at 0.92.0, update to 0.93.0 under the same file name, restore. The row
+    # names the version a catalog install of the restored bytes records, or none, and
+    # the update check offers 0.93.0.
+    server = _server()
+    storage, _ = build(tmp_path, monkeypatch)
+    file_store = StorageFileStoreAdapter(storage=storage)
+    old, new = _minimal_jar(b"0.92.0"), _minimal_jar(b"0.93.0")
+    await _publish(storage, server, {"mods/fabric-api.jar": old})
+    plugins = FakePluginRepository()
+    row = catalog_tests._plugin(
+        server_id=server.id,
+        rel_path="mods/fabric-api.jar",
+        filename="fabric-api.jar",
+        checksum_sha512=hashlib.sha512(old).hexdigest(),
+        sha256=hashlib.sha256(old).hexdigest(),
+    )
+    plugins.seed(row)
+    if elsewhere:
+        plugins.seed(replace(row, id=PluginId.new(), server_id=ServerId.new()))
+    cache = FakePluginCacheStore()
+    cache.blobs[hashlib.sha256(old).hexdigest()] = old
+    repo = FakeServerRepository()
+    repo.seed(server)
+    backups = FakeBackupRepository()
+    backup = _backup(server.id)
+    backups.seed(backup)
+    await storage.create_backup_from_current(
+        StorageCommunityId(_COMMUNITY.value),
+        StorageServerId(server.id.value),
+        key=BackupKey(backup.storage_ref),
+    )
+    v1, _ = catalog_tests._version(file_content=old)
+    v2, _ = catalog_tests._version(
+        version_id="ver-2",
+        version_number="0.93.0",
+        filename="fabric-api.jar",
+        file_content=new,
+    )
+    catalog = FakeCatalogProvider()
+    catalog.seed_project(catalog_tests._project(), [v2, v1])
+    catalog.seed_file(v2.files[0].url, new)
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    await UpdatePlugin(
+        uow=uow,
+        catalog=catalog,
+        file_store=file_store,
+        cache=cache,
+        clock=FakeClock(_NOW),
+    )(
+        community_id=_COMMUNITY,
+        server_id=server.id,
+        plugin_id=row.id,
+        version_id="ver-2",
+    )
+    await RestoreBackup(
+        uow=uow,
+        backup_store=StorageBackupStoreAdapter(storage=storage),
+        file_store=file_store,
+        cache=cache,
+        clock=FakeClock(_NOW),
+    )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
+
+    restored = await plugins.get_by_id(server.id, row.id)
+    assert restored is not None
+    assert (
+        await file_store.read_file(
+            community_id=_COMMUNITY, server_id=server.id, rel_path=restored.rel_path
+        )
+        == old
+    )
+    assert (restored.source_version_id, restored.version_number) == restored_version
+    [update] = await CheckUpdates(uow=uow, catalog=catalog)(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+    assert update.latest_version is not None
+    assert update.latest_version.version_number == "0.93.0"
 
 
 async def test_forced_corrupt_restore_reconciles_plugins() -> None:
