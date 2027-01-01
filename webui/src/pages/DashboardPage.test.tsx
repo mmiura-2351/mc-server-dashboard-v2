@@ -66,7 +66,7 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
   }),
 }));
 vi.mock("../permissions/useCan.ts", () => ({
-  useCan: () => mockCan,
+  usePermissions: () => ({ status: "loaded", can: mockCan }),
 }));
 
 function server(overrides: Record<string, unknown> = {}) {
@@ -95,9 +95,9 @@ function server(overrides: Record<string, unknown> = {}) {
 }
 
 // A lifecycle toast's text: the message, named for the server it is about, in
-// either language.
+// either language. A text query reads the message's line breaks as spaces.
 function aboutServer(name: string, message: string): string {
-  return `${name}: ${message}`;
+  return `${name}: ${message.replaceAll("\n", " ")}`;
 }
 
 // A lifecycle control's accessible name, which names its server, in the active

@@ -1885,6 +1885,10 @@ To enable:
    CLOUDFLARE_TUNNEL_TOKEN=<token from the dashboard>
    ```
 
+   `compose.yaml` hands it to `cloudflared` in the `TUNNEL_TOKEN` environment
+   variable, not on its command line, so the host's process list (`ps`) does
+   not show it to other local users.
+
 4. Rebuild:
 
    ```sh

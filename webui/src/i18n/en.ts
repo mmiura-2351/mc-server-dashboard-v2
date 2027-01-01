@@ -297,7 +297,7 @@ export const en = {
   // 409 server_properties_unreadable, on a start or a restart's relaunch: a
   // symlinked, special or oversized server.properties.
   "dashboard.lifecycle.serverPropertiesUnreadable":
-    "Could not start: the server's server.properties is not a regular file (for example, a symbolic link) or is larger than 4 MiB. With the server stopped, restore a regular server.properties, for example by restoring a backup taken before it was replaced, then start the server again.",
+    "Could not start: server.properties is not a regular file (for example, a symbolic link) or is over 4 MiB. With the server stopped, restore a regular one, for example with a backup taken before it was replaced, then start it again.",
   // 409 worker_busy / server_busy: another operation holds the server, so this
   // one was refused without being applied. It clears on its own once that
   // operation finishes, so the only remedy is to retry.
@@ -351,7 +351,7 @@ export const en = {
   // want of its data-plane settings arrives the same way and was undone, so the
   // copy says when starting again is right.
   "dashboard.lifecycle.startUnconfirmed":
-    "The server host did not confirm the start. The start normally stays pending, and the system will retry it on that host automatically. To cancel it, stop the server. If Start is available again instead, nothing was started: start the server again.",
+    "The server host did not confirm the start. The start normally stays pending, and the system retries it on that host automatically. To cancel it, stop the server. If Start is available again instead, nothing was started: start it again.",
   // The same 503 from a host the API names not_connected. A start whose host
   // was gone before its hydrate was sent was undone; one whose host dropped
   // while it waited stays pending until the host is back, and reads unknown, so
@@ -373,7 +373,7 @@ export const en = {
   // the host could not save again, so it refused to load them. No retry clears
   // it.
   "dashboard.lifecycle.memberNameRefused":
-    "Could not start: the server's files have a folder nested deeper than 128 folders or a path longer than 847 bytes, which the server host cannot save. With the server stopped, delete or move that folder in the Files tab, then start the server again.",
+    "Could not start: the server's files have a folder nested deeper than 128 folders or a path longer than 847 bytes, which the server host cannot save. With the server stopped, delete or move that folder in the Files tab, then start it again.",
   // 409 launch_file_is_a_directory on start or restart: the launch could not
   // write a player-group file because a folder is at its name. No retry clears
   // it. A failed start is undone, but a restart leaves the start pending and
@@ -381,7 +381,7 @@ export const en = {
   // storage an empty folder is gone once the stop's final save is stored, so
   // the Files tab may not show it, and starting again then works.
   "dashboard.lifecycle.launchFileIsADirectory":
-    "Could not start: the server's ops.json or whitelist.json is a folder, so a change to its player groups could not be written into it. If Stop is available, stop the server first. Then delete that folder in the Files tab and start the server again. If the Files tab does not show the folder, just start the server again.",
+    "Could not start: the server's ops.json or whitelist.json is a folder, so a change to its player groups could not be written into it.\nIf Stop is available, stop the server first. Then delete that folder in the Files tab and start the server again. If the Files tab does not show the folder, just start the server again.",
   // 409 working_set_torn on start or restart: a region check found the world on
   // the host damaged, and no retry clears it until a platform administrator has
   // recovered the world (STORAGE.md Section 4.7). A start is refused this way
@@ -398,7 +398,7 @@ export const en = {
   "dashboard.lifecycle.pinnedWorkerDraining":
     "Could not start: this server runs only on the server host chosen for it, and that host is being drained, so it takes no servers. The server was not started. Ask a platform administrator to end the drain or change the choice.",
   "dashboard.lifecycle.pinnedWorkerFull":
-    "Could not start: this server runs only on the server host chosen for it, and that host has no room for it: it already runs as many servers as it takes, or has too little memory free for this server's memory limit. The server was not started. Ask a platform administrator to change the choice.",
+    "Could not start: this server runs only on the server host chosen for it, which already runs as many servers as it takes or has too little memory free for this server's memory limit. Ask a platform administrator to change the choice.",
   // 409 failed_stop_orphan: the host could not confirm an earlier stop, so the
   // server's process may still be running — it never went down. The host ends
   // it on its own (it probes the process and retries the stop while it is
@@ -457,21 +457,21 @@ export const en = {
   // instance still alive there. The copy carries the steps and the precondition
   // itself: not every reader has the repository docs.
   "dashboard.lifecycle.stopWorkerOffline":
-    "The server host is not reachable. The stop still stands: if the host comes back in time, the system resumes the stop, and stopping again once it is back does that at once. If the host is down for good, stop the server again to release it without a final snapshot (if a save from the host is still being stored, stop again once it finishes), then start it to move it to another host. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
+    "The server host is not reachable. The stop still stands: if the host comes back in time, the system resumes the stop, and stopping again once it is back does that at once.\nIf the host is down for good, stop again to release the server without a final snapshot, then start it to move it to another host. While a save from the host is still being stored, wait for it first.\nDo this only once you know the old host is down; otherwise the same world may run on two hosts.",
   // The same 503 for a stop of a server held by a refused final snapshot, or by
   // a stop the Worker refused over a leftover: the stop releases nothing, so
   // "stop again to release" is wrong there. The copy names what does release it
   // instead.
   "dashboard.lifecycle.stopHeldWorkerOffline":
-    "The server host is not reachable, and the server stays held: the host refused the stop or its final save, so stopping again releases nothing. It is released when the host comes back and the stop completes there, or without the save once the host has been away for the full reconcile wait (about 11 minutes by default), or when someone allowed to stop it releases it without saving.",
+    "The server host is not reachable, and the server stays held: the host refused the stop or its final save, so stopping again releases nothing.\nIt is released when the host comes back and the stop completes there, or without the save once the host has been away for the full reconcile wait (about 11 minutes by default).\nSomeone allowed to stop it can also release it without saving.",
   "dashboard.lifecycle.restartWorkerOffline":
-    "The server host is not reachable, so the system cannot restart the server. Restart it again once the host is back. To move it to another host instead, stop it, stop it again, then start it. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
+    "The server host is not reachable, so the system cannot restart the server. Restart it again once the host is back.\nTo move it to another host instead, stop it, stop it again, then start it. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
   // 503 worker_not_yet_reconnected on stop: the second stop of the move above,
   // right after an API restart, while the Worker has not re-registered. It
   // released nothing, since the host may come back with the server running; a
   // stop once the reconcile wait since the restart has passed releases it.
   "dashboard.lifecycle.stopWorkerNotYetReconnected":
-    "The server host has not reconnected since the system restarted, so the stop released nothing: the host may still come back with the server running, and the system then resumes the stop. If the host does not come back, stop the server again once the system has been up for the full reconcile wait (about 11 minutes by default) to release it without a final snapshot. Move it to another host only once you know the old host is down.",
+    "The server host has not reconnected since the system restarted, so the stop released nothing. The host may still come back with the server running, and the system then resumes the stop.\nIf the host does not come back, stop again once the system has been up for the full reconcile wait (about 11 minutes by default) to release the server without a final snapshot.\nMove it to another host only once you know the old host is down.",
   // Live-status degraded indicator: WS down, polling fallback (WEBUI_SPEC.md
   // 6.2 / 7.2).
   "dashboard.liveDegraded": "Reconnecting — updates may lag",
@@ -2033,6 +2033,7 @@ export const en = {
   "communitySettings.audit.colOutcome": "Outcome",
   "communitySettings.audit.colTarget": "Target",
   "communitySettings.audit.systemActor": "(system)",
+  "communitySettings.audit.unknownActor": "(unknown user)",
   "communitySettings.audit.details": "{time}, details",
   "communitySettings.audit.operationCode": "Operation code",
   "communitySettings.audit.filterByActor": "Filter by this actor",
@@ -2502,7 +2503,7 @@ export const en = {
   // member: the release without saving is on the server's page, which only a
   // member can open.
   "admin.communities.stopFinalSnapshotRefused":
-    "The server's host refused the final save again, so the server stays held. The save is retried automatically, and stopping the server again later retries it at once. To free the server without it, ask a community member who may stop the server to release it without saving.",
+    "The host refused the final save again, so the server stays held. The save is retried automatically, and a later stop retries it at once. To free the server without it, a community member who may stop it can release it without saving.",
   "admin.communities.colState": "State",
   // A server held because host {worker} found its world damaged. Clear it only
   // once the world is recovered (STORAGE.md Section 4.7): a clear before the
@@ -3000,6 +3001,7 @@ export const en = {
 
   // Permission / authorization feedback (WEBUI_SPEC.md 7.3 / 7.4)
   "permissions.denied": "You do not have permission to do that.",
+  "permissions.loadError": "Could not load your permissions.",
   // Interpolated with the missing permission code, e.g. "You lack: server:start".
   "permissions.deniedNamed": "You lack: {permission}",
   // Interpolated with the codes the change would give and the caller lacks.

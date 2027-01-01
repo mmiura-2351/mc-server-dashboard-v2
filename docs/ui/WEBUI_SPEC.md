@@ -2077,7 +2077,11 @@ MC Dashboard`).
   and the operation code. A row's time is a button that opens the row's details:
   both values as text, each with a button that applies it as the filter, beside
   the other filters applied. Focus then goes to that filter's input. An entry of
-  the system has no actor to filter by (#5889).
+  the system has no actor to filter by (#5889). An entry with no actor names
+  the system, except an `auth:` one: a failed sign-in, a refresh or a sign-out,
+  whose user the API does not record
+  ([`AUTH_API.md`](../app/AUTH_API.md) Section 6), names an unknown user
+  (#6044).
 - **General**: rename (a name over 100 characters shows an inline error and
   holds Save, #4521); delete (typed confirm; admin/owner only). A delete
   refused with 409 `community_has_servers` shows "delete this community's
@@ -2556,6 +2560,21 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   as any member's. So a control that needs `worker:manage`, the Settings
   tab's Worker card (6.9), renders from the `is_platform_admin` flag of
   `GET /users/me` instead.
+- Only a loaded set denies (#5997). What the set decides waits for it: while
+  it loads, its place shows a loading line, and after a failed read "Could not
+  load your permissions." with a Retry that reads it again. That place is the
+  whole create wizard; the Files, Backups, Schedules, Plugins and Players tabs
+  of the server page; the Members, Roles, Grants, Groups and Audit log tabs of
+  the community settings; and the create hint of an empty dashboard. Each is
+  nothing but what the set lets the caller do or see. Everything else renders
+  as it would with any set: the dashboard's server list, the server page's
+  header, Overview, Console and Settings, and the community settings' General
+  tab. Their controls, the sidebar's Create server link included, stay hidden,
+  or held, until a loaded set allows them. A failed refetch keeps the set already
+  loaded. The admin area treats the `is_platform_admin` flag the same way:
+  after a failed `GET /users/me` it says "Could not load your account." with a
+  Retry, and only a loaded user who is not an admin is told the area is for
+  platform administrators.
 - Every denied action is still handled at response time (403 toast "you lack
   server:start", named from the `permission` extension member — see 7.4; 404
   treated as nonexistence per the no-existence-signal posture). UI never invents
@@ -2741,6 +2760,18 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   unless keyboard focus is in the stack. Only the stack scrolls, by its own
   scroll position: `scrollIntoView` would make Chromium go on from the toast at
   the next Tab, not from where the user was.
+- **Text length** (#5978). A text of one paragraph is at most 240 characters
+  in English and 140 in Japanese, with each placeholder that has a fixed set
+  of values counted at the longest of them. A message that does not fit is
+  written in lines of at most 200 and 120 characters each, the limit of a
+  notice's parts: the first line says what happened and what still stands,
+  and each later line gives one case or one remedy. A toast starts each line
+  on a line of its own and shows them all at once; nothing of an error goes
+  behind a disclosure. The texts with a tighter limit keep it: the hints
+  under a form, the parts of a notice or a confirmation, and the Import ZIP
+  and Modpack tabs' texts before a submit (200 and 120). Fourteen messages of
+  the server tabs, the exports and the JAR clean-up are still over the limit
+  (#5979).
 - **Lifecycle toasts.** A toast from a start, stop or restart names the
   server it is about, as "alpha: <message>", with the 403 denial among them:
   the dashboard rows can act on several servers at once, and the detail
@@ -2923,8 +2954,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   server
   without a final snapshot, and a start then moves it to another host. While a
   save the host already sent is still being stored, that stop answers
-  `409 transition_conflict` instead (#4483), so the message says to stop again
-  once the save finishes rather than promising the release at once. Right
+  `409 transition_conflict` instead (#4483), so the message says to wait for
+  the save first rather than promising the release at once. Right
   after an API restart, while the host has not reconnected to the new API, that
   stop answers `503 worker_not_yet_reconnected` and releases nothing (#3966): the
   host may still come back with the server running. Its message says so, and
@@ -3057,8 +3088,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 - **A start refused by the server's pinned Worker** (#4096), a
   `409 pinned_worker_unavailable`, gets one message per `worker_state`
   instead of the state-changed toast: `not_connected`, `draining` or `full`.
-  Each says the server runs only on the host chosen for it, why that host
-  cannot take it, and that the server was not started, and names a platform
+  Each says that the server could not start, that it runs only on the host
+  chosen for it and why that host cannot take it, and names a platform
   administrator, who can change the choice. Members cannot see the fleet, so
   the message names the host's state, not the host. `not_connected` also says
   to start again once the host is back, and `draining` that an administrator

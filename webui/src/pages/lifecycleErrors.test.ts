@@ -414,7 +414,7 @@ describe("lifecycleErrorMessage", () => {
     [
       "en",
       "dashboard.lifecycle.stopWorkerOffline",
-      /stop the server again to release it without a final snapshot \(if a save from the host is still being stored, stop again once it finishes\), then start it to move it to another host/,
+      /If the host is down for good, stop again to release the server without a final snapshot, then start it to move it to another host\. While a save from the host is still being stored, wait for it first\./,
     ],
     [
       "ja",
@@ -429,17 +429,17 @@ describe("lifecycleErrorMessage", () => {
     [
       "en",
       "dashboard.lifecycle.stopWorkerNotYetReconnected",
-      /the host may still come back with the server running, and the system then resumes the stop\. If the host does not come back, .* to release it without a final snapshot/,
+      /The host may still come back with the server running, and the system then resumes the stop\.\nIf the host does not come back, .* to release the server without a final snapshot/,
     ],
     [
       "ja",
       "dashboard.lifecycle.stopWorkerNotYetReconnected",
-      /ホストがサーバーを動かしたまま戻ってくる可能性があり、戻ればシステムが停止の処理を再開します/,
+      /ホストがサーバーを動かしたまま戻れば、システムが停止の処理を再開します/,
     ],
     [
       "ja",
       "dashboard.lifecycle.stopWorkerOffline",
-      /もう一度停止すると最終スナップショットを取らずに切り離せます（ホストから受け取ったデータの保存がまだ続いている場合は、終わってからもう一度停止してください）。そのあと起動すると別のホストへ移せます/,
+      /もう一度停止すると最終スナップショットを取らずに切り離せ、そのあと起動すると別のホストへ移せます。ホストから受け取ったデータの保存中は、終わるまで待ってください/,
     ],
     [
       "en",
@@ -765,7 +765,7 @@ describe("lifecycleErrorMessage", () => {
         "en",
         /without the save once the host has been away for the full reconcile wait/,
       ],
-      ["en", /when someone allowed to stop it releases it without saving/],
+      ["en", /Someone allowed to stop it can also release it without saving/],
       ["ja", /ホストが停止または最終スナップショットを拒否している/],
       ["ja", /もう一度停止しても切り離されません/],
       ["ja", /ホストが戻り、そこで停止が完了したとき/],
@@ -773,7 +773,7 @@ describe("lifecycleErrorMessage", () => {
         "ja",
         /再調整の待ち時間（既定で約11分）が過ぎたとき（スナップショットなし）/,
       ],
-      ["ja", /停止の権限を持つ人が保存せずに切り離したとき/],
+      ["ja", /停止の権限を持つ人が、保存せずに切り離すこともできます/],
     ] as const)("%s states the exit %s", (locale, claim) => {
       expect(
         dictionaries[locale]["dashboard.lifecycle.stopHeldWorkerOffline"],

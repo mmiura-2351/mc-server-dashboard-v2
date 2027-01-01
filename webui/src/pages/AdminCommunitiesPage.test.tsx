@@ -605,8 +605,9 @@ describe("admin communities server cleanup (#3275)", () => {
       }),
     );
 
+    // The matcher reads the message's line breaks as spaces.
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      t("dashboard.lifecycle.stopHeldWorkerOffline"),
+      t("dashboard.lifecycle.stopHeldWorkerOffline").replaceAll("\n", " "),
     );
   });
 

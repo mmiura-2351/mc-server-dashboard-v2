@@ -76,7 +76,9 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
     communities: [{ id: CID, name: "Sakura" }],
   }),
 }));
-vi.mock("../permissions/useCan.ts", () => ({ useCan: () => mockCan }));
+vi.mock("../permissions/useCan.ts", () => ({
+  usePermissions: () => ({ status: "loaded", can: mockCan }),
+}));
 
 // The real router (incl. useNavigate) is used: switching to the Backups tab
 // drives the URL hash, so navigate must update the location, not no-op.
@@ -893,8 +895,9 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
         screen.getByRole("button", { name: t("backups.restoreDialog.stop") }),
       );
 
+      // A text query reads the message's line breaks as spaces.
       expect(
-        await screen.findByText(`survival: ${t(key)}`),
+        await screen.findByText(`survival: ${t(key).replaceAll("\n", " ")}`),
       ).toBeInTheDocument();
     },
   );

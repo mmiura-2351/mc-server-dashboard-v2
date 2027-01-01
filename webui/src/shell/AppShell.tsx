@@ -14,7 +14,7 @@ import {
   t,
 } from "../i18n/index.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
-import { useCanCode } from "../permissions/useCan.ts";
+import { usePermissions } from "../permissions/useCan.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { dashboardPath, LANDING_PATH } from "../routes.ts";
 
@@ -191,10 +191,12 @@ function StorageBanner() {
 }
 
 export function AppShell() {
-  const { communityId } = useActiveCommunity();
-  // Denied while the permission set loads: the link stays hidden until the set
-  // allows it.
-  const canCreate = useCanCode("server:create");
+  const { communityId, communities } = useActiveCommunity();
+  // Hidden until a loaded set allows it: while the set loads, and after a failed
+  // read, until a read succeeds.
+  const permissions = usePermissions();
+  const canCreate =
+    permissions.status === "loaded" && permissions.can("server:create");
   // The admin nav group renders only for platform admins. Same shared
   // current-user query the admin-route guard reads, so there is one fetch.
   const isAdmin = useCurrentUser().data?.is_platform_admin === true;
@@ -208,13 +210,15 @@ export function AppShell() {
         </Link>
         <nav className="nav-group">
           <div className="nav-label">{t("nav.community")}</div>
-          {communityId === null ? (
-            <div className="nav-hint">{t("shell.noCommunities")}</div>
-          ) : (
-            communityNav(communityId, canCreate).map((item) => (
-              <NavItem key={item.to} {...item} />
-            ))
-          )}
+          {/* Nothing until the list loads: the top bar's switcher shows the
+              loading line, or the load error with a Retry. */}
+          {communityId !== null
+            ? communityNav(communityId, canCreate).map((item) => (
+                <NavItem key={item.to} {...item} />
+              ))
+            : communities !== undefined && (
+                <div className="nav-hint">{t("shell.noCommunities")}</div>
+              )}
         </nav>
         <nav className="nav-group">
           <div className="nav-label">{t("nav.sharedResources")}</div>

@@ -26,7 +26,8 @@ import { shortId } from "../format.ts";
 import { t } from "../i18n/index.ts";
 import { motdOverride } from "../motd.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
-import { type Can, useCan } from "../permissions/useCan.ts";
+import { PermissionsNotLoaded } from "../permissions/PermissionsNotLoaded.tsx";
+import { type Permissions, usePermissions } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { dashboardPath } from "../routes.ts";
@@ -313,7 +314,7 @@ function ViewToggle({
 }
 
 function Loaded({ communityId }: { communityId: string }) {
-  const can = useCan();
+  const permissions = usePermissions();
   const degraded = useCommunityEvents(communityId);
   const [view, setView] = useViewMode();
   const [sort, setSort] = useSortPref();
@@ -403,10 +404,7 @@ function Loaded({ communityId }: { communityId: string }) {
   if (servers.length === 0) {
     return (
       <DashboardChrome degraded={degraded}>
-        <EmptyState
-          communityId={communityId}
-          canCreate={can("server:create")}
-        />
+        <EmptyState communityId={communityId} permissions={permissions} />
       </DashboardChrome>
     );
   }
@@ -434,7 +432,7 @@ function Loaded({ communityId }: { communityId: string }) {
         <ServerTable
           servers={sorted}
           communityId={communityId}
-          can={can}
+          permissions={permissions}
           sort={sort}
           onSort={setSort}
           askEula={askEula}
@@ -446,7 +444,7 @@ function Loaded({ communityId }: { communityId: string }) {
               key={server.id}
               server={server}
               communityId={communityId}
-              can={can}
+              permissions={permissions}
               askEula={askEula}
             />
           ))}
@@ -465,14 +463,27 @@ function Loaded({ communityId }: { communityId: string }) {
 }
 
 // The create button and its hint are for a member with `server:create` only.
+// Until the permission set is loaded, its loading line or load error stands in
+// their place: a set not known yet says nothing about who may create.
 function EmptyState({
   communityId,
-  canCreate,
+  permissions,
 }: {
   communityId: string;
-  canCreate: boolean;
+  permissions: Permissions;
 }) {
-  if (!canCreate) {
+  if (permissions.status !== "loaded") {
+    return (
+      <div className="empty">
+        <div className="big">{t("dashboard.empty")}</div>
+        <PermissionsNotLoaded
+          permissions={permissions}
+          loading={t("auth.loading")}
+        />
+      </div>
+    );
+  }
+  if (!permissions.can("server:create")) {
     return (
       <div className="empty">
         <div className="big">{t("dashboard.empty")}</div>
@@ -805,11 +816,16 @@ function DriftPill({ server }: { server: ServerResponse }) {
 interface ServerRowProps {
   server: ServerResponse;
   communityId: string;
-  can: Can;
+  permissions: Permissions;
   askEula: AskEula;
 }
 
-function ServerCard({ server, communityId, can, askEula }: ServerRowProps) {
+function ServerCard({
+  server,
+  communityId,
+  permissions,
+  askEula,
+}: ServerRowProps) {
   const { mutation, state, displayState } = useLifecycle(
     server,
     communityId,
@@ -857,7 +873,7 @@ function ServerCard({ server, communityId, can, askEula }: ServerRowProps) {
           server={server}
           state={state}
           pending={mutation.isPending ? mutation.variables.action : null}
-          can={can}
+          permissions={permissions}
           onRun={(action) => mutation.mutate({ action })}
           nameRef={nameRef}
         />
@@ -876,14 +892,14 @@ function ServerCard({ server, communityId, can, askEula }: ServerRowProps) {
 function ServerTable({
   servers,
   communityId,
-  can,
+  permissions,
   sort,
   onSort,
   askEula,
 }: {
   servers: ServerResponse[];
   communityId: string;
-  can: Can;
+  permissions: Permissions;
   sort: SortPref;
   onSort: (next: SortPref) => void;
   askEula: AskEula;
@@ -913,7 +929,7 @@ function ServerTable({
               key={server.id}
               server={server}
               communityId={communityId}
-              can={can}
+              permissions={permissions}
               askEula={askEula}
             />
           ))}
@@ -923,7 +939,12 @@ function ServerTable({
   );
 }
 
-function ServerRow({ server, communityId, can, askEula }: ServerRowProps) {
+function ServerRow({
+  server,
+  communityId,
+  permissions,
+  askEula,
+}: ServerRowProps) {
   const { mutation, state, displayState } = useLifecycle(
     server,
     communityId,
@@ -973,7 +994,7 @@ function ServerRow({ server, communityId, can, askEula }: ServerRowProps) {
           server={server}
           state={state}
           pending={mutation.isPending ? mutation.variables.action : null}
-          can={can}
+          permissions={permissions}
           onRun={(action) => mutation.mutate({ action })}
           nameRef={nameRef}
         />
@@ -1031,16 +1052,20 @@ interface Offered {
 
 // The lifecycle actions the server page's header shows for this server
 // (WEBUI_SPEC.md 6.4), in the order Start, Stop, Restart, among those the caller
-// may use (controls render from permissions, WEBUI_SPEC.md 7.3). Start follows
-// the API's start guard, whatever the server reads, and a Start held by the
-// Worker a stop still holds says so, naming the Worker's refusal of the final
-// snapshot when it holds the server for one. So does a Start held by a creation
-// that has not finished.
+// may use (controls render from a loaded permission set, WEBUI_SPEC.md 7.3: none
+// before it loads). Start follows the API's start guard, whatever the server
+// reads, and a Start held by the Worker a stop still holds says so, naming the
+// Worker's refusal of the final snapshot when it holds the server for one. So
+// does a Start held by a creation that has not finished.
 function offeredActions(
   server: ServerResponse,
   state: ObservedState,
-  can: Can,
+  permissions: Permissions,
 ): Offered[] {
+  if (permissions.status !== "loaded") {
+    return [];
+  }
+  const { can } = permissions;
   const desired = normalizeState(server.desired_state);
   const assigned = server.assigned_worker_id !== null;
   const offered: Offered[] = [];
@@ -1107,18 +1132,18 @@ function ServerActions({
   server,
   state,
   pending,
-  can,
+  permissions,
   onRun,
   nameRef,
 }: {
   server: ServerResponse;
   state: ObservedState;
   pending: LifecycleAction | null;
-  can: Can;
+  permissions: Permissions;
   onRun: (action: LifecycleAction) => void;
   nameRef: RefObject<HTMLAnchorElement | null>;
 }) {
-  const offered = offeredActions(server, state, can);
+  const offered = offeredActions(server, state, permissions);
   // A request in flight can leave nothing that applies, as a start whose new
   // intent arrives before the server is placed. Its action stays, held, so the
   // button and its focus stay until the request settles.

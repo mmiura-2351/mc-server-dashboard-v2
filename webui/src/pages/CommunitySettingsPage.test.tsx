@@ -54,7 +54,9 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
     communities: [{ id: CID, name: "Sakura" }],
   }),
 }));
-vi.mock("../permissions/useCan.ts", () => ({ useCan: () => mockCan }));
+vi.mock("../permissions/useCan.ts", () => ({
+  usePermissions: () => ({ status: "loaded", can: mockCan }),
+}));
 
 // The page reads the community; each tab reads its own collection. Anything that
 // is not a known collection resolves to the bare community object.
