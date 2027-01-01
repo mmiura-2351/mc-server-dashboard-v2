@@ -1456,6 +1456,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ),
                 )
 
+            # One per prune, as for the runs above: prunes of several servers
+            # overlap, and a unit of work holds one session at a time.
+            def _make_schedule_prune() -> PruneScheduledBackups:
+                return PruneScheduledBackups(
+                    uow=ServersUnitOfWork(create_session_factory(engine)),
+                    backup_store=StorageBackupStoreAdapter(storage=storage),
+                    audit=LoggingAuditRecorder(
+                        SqlAlchemyAuditWriter(
+                            create_session_factory(engine), clock=AuditSystemClock()
+                        )
+                    ),
+                    lifecycle_lock=PgLifecycleLock(engine=engine),
+                )
+
             schedule_runner = RunScheduleTick(
                 uow=ServersUnitOfWork(create_session_factory(engine)),
                 # Player warnings broadcast a fixed ``say <message>`` before a
@@ -1491,16 +1505,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # per-server lifecycle lock the backup/restore/delete paths
                 # hold. Failures are isolated inside the runner — a prune error
                 # never fails the successful backup run.
-                prune_backups=PruneScheduledBackups(
-                    uow=ServersUnitOfWork(create_session_factory(engine)),
-                    backup_store=StorageBackupStoreAdapter(storage=storage),
-                    audit=LoggingAuditRecorder(
-                        SqlAlchemyAuditWriter(
-                            create_session_factory(engine), clock=AuditSystemClock()
-                        )
-                    ),
-                    lifecycle_lock=PgLifecycleLock(engine=engine),
-                ),
+                make_prune=_make_schedule_prune,
             )
             schedule_task = asyncio.create_task(
                 run_schedule_loop(
