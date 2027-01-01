@@ -824,6 +824,8 @@ describe("ServerDetailPage lifecycle controls", () => {
     expect(
       screen.queryByText(t("serverDetail.forceStop.dialogBody.lead")),
     ).not.toBeInTheDocument();
+    // A send would have reached the API by now.
+    await act(async () => {});
     expect(mockApi.post).not.toHaveBeenCalled();
   });
 
@@ -1824,6 +1826,8 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
     expect(
       screen.queryByText(t("serverDetail.release.dialogBody.lead")),
     ).not.toBeInTheDocument();
+    // A send would have reached the API by now.
+    await act(async () => {});
     expect(mockApi.post).not.toHaveBeenCalled();
   });
 
