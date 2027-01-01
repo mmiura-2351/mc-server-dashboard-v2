@@ -986,14 +986,15 @@ records a row too, and its regeneration is the empty list.
 When the write at the time of that change lands, because the server is at rest
 and released, the file then holds the empty list it was owed and no group
 manages it any more, so the write clears the row (#6095). It clears it too when
-it finds the file already empty and writes nothing. The write reads the row before the server's groups
-and clears it only while it still carries the token it read, so an attach
-committed in between keeps its row. A file saved after that, in the Files tab or
-any other way, is the one the next start launches. When the server could not be
-written at the time of the change, or the write failed, the row stands, and the
-next start writes the empty list over whatever the file holds by then. While a
-group of the kind is still attached, the write leaves the row, so the next start
-regenerates the file over an edit saved before it.
+it finds the file already empty and writes nothing. The write reads the row
+before the server's groups and clears it only while it still carries the token
+it read, so an attach committed in between keeps its row. With nothing owed, the
+next start leaves the file alone, so one saved after that in the Files tab is
+the one it launches. When the server could not be written at the time of the
+change, or the write failed, the row stands, and the next start writes the empty
+list over whatever the file holds by then. While a group of the kind is still
+attached, the write leaves the row, so the next start regenerates the file over
+an edit saved before it.
 
 A backup restore records a row too (#4822), for each kind that has a group
 attached when it runs, right before it publishes, so an API killed after the
