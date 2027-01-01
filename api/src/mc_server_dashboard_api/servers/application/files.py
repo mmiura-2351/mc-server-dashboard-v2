@@ -81,6 +81,9 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
 from mc_server_dashboard_api.servers.application.command_dispatch import (
     dispatch_failure,
 )
+from mc_server_dashboard_api.servers.application.groups import (
+    clear_marks_of_unmanaged_files,
+)
 from mc_server_dashboard_api.servers.application.platform_properties import (
     refuse_platform_key_change,
 )
@@ -888,6 +891,7 @@ class WriteFile:
                     content=content,
                     origin=origin,
                 )
+                await clear_marks_of_unmanaged_files(self.uow, server_id, [rel_path])
                 return
             if _is_running(server):
                 await self._guard_platform_managed_keys(
@@ -1226,6 +1230,7 @@ class RollbackFile:
                 version_id=version_id,
                 origin=VersionOrigin(actor_id=actor_id, operation=ops.FILE_ROLLBACK),
             )
+            await clear_marks_of_unmanaged_files(self.uow, server_id, [rel_path])
 
 
 def _join(dir_path: str, name: str) -> str:
@@ -1877,6 +1882,7 @@ class UploadFile:
                     # Duplicate entry names (two members with the same path) are written
                     # in archive order, so the last occurrence wins, as in a sequence of
                     # plain writes.
+                    written: list[str] = []
                     for member in spill.members:
                         # Each member's write relies on the lifecycle lock; a loss stops
                         # the rest.
@@ -1898,6 +1904,8 @@ class UploadFile:
                             content=spill.open(member),
                             origin=origin,
                         )
+                        written.append(_join(dir_path, member.path))
+                    await clear_marks_of_unmanaged_files(self.uow, server_id, written)
                     return
                 _refuse_dir_at_root_properties(
                     str(PurePosixPath(_join(dir_path, filename)).parent)
@@ -1932,6 +1940,9 @@ class UploadFile:
                     rel_path=_join(dir_path, filename),
                     content=content,
                     origin=origin,
+                )
+                await clear_marks_of_unmanaged_files(
+                    self.uow, server_id, [_join(dir_path, filename)]
                 )
 
 
@@ -2508,6 +2519,7 @@ class RenameFile:
                     from_path=from_path,
                     to_path=to_path,
                 )
+                await clear_marks_of_unmanaged_files(self.uow, server_id, [to_path])
 
 
 # What ended a search before it covered the tree: its result cap, its cap on files
