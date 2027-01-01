@@ -1743,6 +1743,13 @@ MC Dashboard`).
   folder, and both dialogs say so under the field (#5462). An item already in
   the destination stays there and is not reported as moved, and the open file
   stays open (#5484).
+- A bulk delete, move or download that fails for some items says how many
+  failed, then shows the first item's refusal as the single-item action
+  shows it: the Delete key's message for a delete, a drag move's for a move,
+  which names the item when the destination already holds its name, and a
+  row's Download's for a download. Only the first refusal shows, however
+  many items are refused. A download of one selected item shows its refusal
+  alone, as the row's Download does (#6028).
 - Every dialog acts on what it was opened for. A delete, rename or move holds
   its paths from the click or key that opened it, the selection's included,
   and New folder and an upload's overwrite prompt hold their folder, so a
