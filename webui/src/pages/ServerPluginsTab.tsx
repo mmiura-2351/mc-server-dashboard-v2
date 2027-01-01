@@ -1708,7 +1708,7 @@ function SearchResults({
                 <span className="sub">
                   {t("plugins.search.by")} {hit.author} ·{" "}
                   {hit.downloads.toLocaleString()}{" "}
-                  {t("plugins.search.downloads")}
+                  {t("plugins.search.downloads", { count: hit.downloads })}
                 </span>
                 <span className="sub">{hit.description}</span>
               </div>

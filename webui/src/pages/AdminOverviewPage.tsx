@@ -152,7 +152,7 @@ function Loaded({
           </div>
           <div className="hint">
             {t("admin.overview.jarPool")}: {jarPool?.count ?? 0}{" "}
-            {t("admin.overview.jars")} ·{" "}
+            {t("admin.overview.jars", { count: jarPool?.count ?? 0 })} ·{" "}
             {humanizeBytes(jarPool?.total_bytes ?? 0)}
           </div>
         </div>

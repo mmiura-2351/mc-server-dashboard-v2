@@ -231,7 +231,7 @@ describe("admin overview stats", () => {
       "31 · 12.4 GiB",
     );
     expect(backupsTile.querySelector(".hint")?.textContent).toBe(
-      `${t("admin.overview.jarPool")}: 14 ${t("admin.overview.jars")} · 1.9 GiB`,
+      `${t("admin.overview.jarPool")}: 14 ${t("admin.overview.jars", { count: 14 })} · 1.9 GiB`,
     );
 
     expect(screen.getByText("worker-a")).toBeInTheDocument();
