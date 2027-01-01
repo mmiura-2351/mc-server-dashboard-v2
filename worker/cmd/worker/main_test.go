@@ -289,8 +289,8 @@ func TestBootReclaimsScratchLeftovers(t *testing.T) {
 }
 
 // The reclaims run AFTER the container orphan sweep, and that order is the load-bearing
-// one: the sweep is what stops a container from still writing into a tree it holds under
-// its pre-park-aside name, and both reclaims rest on "no writer is left". The sweep
+// one: the sweep is what establishes that no container is still writing into a tree,
+// and both reclaims rest on "no writer is left". The sweep
 // lives inside buildInstanceManager, so this test fails the manager build outright — an
 // unsupported docker host, which NewEngineClient refuses without contacting Docker — and
 // asserts the trees are untouched. Hoisting either reclaim above buildInstanceManager
@@ -324,8 +324,8 @@ func TestBootReclaimsWaitForTheContainerOrphanSweep(t *testing.T) {
 	for _, dir := range leftovers {
 		if _, statErr := os.Stat(dir); statErr != nil {
 			t.Errorf("%s was reclaimed although the instance-manager build failed (%v): the boot "+
-				"reclaims must run after the container orphan sweep, which that build owns — a "+
-				"container still writing into the tree would otherwise be swept out from under "+
+				"reclaims must run after the container orphan sweep, which that build owns and "+
+				"which establishes that no container is still writing into the tree "+
 				"(issues #3167 / #2799); stat err = %v", filepath.Base(dir), err, statErr)
 		}
 	}
@@ -338,16 +338,12 @@ func TestBootReclaimsWaitForTheContainerOrphanSweep(t *testing.T) {
 // deliberately non-fatal (buildInstanceManager logs it: a docker socket flap must not stop
 // the Worker from serving), so the premise can simply be false here.
 //
-// The path that makes it dangerous rather than untidy: a sweep that failed at an EARLIER
-// boot leaves an orphan running with <scratch>/<id> bind-mounted, and the Worker does not
-// know about it (nothing re-adopts containers, so its instance map is empty). A
-// HydrateTrigger for that id therefore proceeds and renames the live tree aside — to
-// .hydrate-<id>-superseded-* when the .displaced-<id> slot is occupied, and
-// to .displaced-<id> otherwise, from where a later successful snapshot's sweep renames it
-// to .sweeping-<id>-*. The orphan's mount follows the inode, so it keeps writing into the
-// renamed tree. A boot whose sweep fails again would then delete a LIVE world, and the
-// server's open descriptors would keep writing into unlinked inodes, losing everything
-// after that too.
+// A sweep that failed at an EARLIER boot can leave an orphan running with <scratch>/<id>
+// bind-mounted, and the Worker does not know about it (nothing re-adopts containers, so
+// its instance map is empty). A HydrateTrigger for that id does not rename that live tree
+// aside while the orphan runs: it is refused UNAVAILABLE while the driver lists one of
+// the server's containers as live, or cannot list them
+// (TestHydrateRefusedUnavailableWhileAnUntrackedContainerMayRun).
 //
 // Skipping costs a delay: the trees wait for a boot whose sweep succeeds, and that is
 // strictly better than deleting a live world, because the leak is recoverable and the
@@ -373,8 +369,7 @@ func TestBootLeavesScratchLeftoversWhenTheOrphanSweepFails(t *testing.T) {
 	for _, dir := range leftovers {
 		if _, err := os.Stat(dir); err != nil {
 			t.Errorf("%s was reclaimed although the container orphan sweep failed: the sweep is "+
-				"what proves no orphan is still writing into that tree, and without it this can "+
-				"be a running server's live world (%v)", filepath.Base(dir), err)
+				"what proves no orphan is still writing into that tree (%v)", filepath.Base(dir), err)
 		}
 	}
 }
