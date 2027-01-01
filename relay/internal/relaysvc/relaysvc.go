@@ -56,6 +56,7 @@ type apiConn interface {
 	GetState() connectivity.State
 	WaitForStateChange(ctx context.Context, sourceState connectivity.State) bool
 	Connect()
+	ResetConnectBackoff()
 }
 
 // Service wraps the API client with the learned base_domain and the Register
@@ -145,22 +146,27 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// waitRetry waits before the next Register attempt. The Register that just
-// failed left the connection either non-Ready (the API is unreachable — e.g. it
-// restarted) or Ready (a non-connection failure, e.g. the API rejected the
-// call). In the non-Ready case it returns the instant the connection recovers
-// to Ready so the relay re-registers within seconds of the API coming back;
-// otherwise it waits out the full backoff to avoid hammering. Returns false if
-// ctx is cancelled (shutdown). With no connection to watch it degrades to a
-// plain backoff sleep.
+// waitRetry waits before the next Register attempt. It first has the connection
+// try the API at once, not after gRPC's own connect backoff, which grows to 120 s
+// over a long outage; gRPC's name resolver keeps a backoff of its own while the
+// API's name does not resolve. The Register that just failed left the connection
+// either non-Ready (the API is unreachable — e.g. it restarted) or Ready (a
+// non-connection failure, e.g. the API rejected the call). In the non-Ready case
+// it returns the instant the connection recovers to Ready, so the relay's own
+// backoff bounds how late it re-registers once the API is back; otherwise it
+// waits out the full backoff to avoid hammering. Returns false if ctx is
+// cancelled (shutdown). With no connection to watch it degrades to a plain
+// backoff sleep.
 func (s *Service) waitRetry(ctx context.Context, backoff time.Duration) bool {
 	if s.conn == nil {
 		return sleepCtx(ctx, backoff)
 	}
 
-	// Nudge a lazy/Idle connection to start reconnecting so WaitForStateChange
-	// can observe it reach Ready.
+	// Nudge a lazy/Idle connection to start reconnecting, and one waiting out
+	// gRPC's connect backoff to try again now, so WaitForStateChange can observe
+	// it reach Ready.
 	s.conn.Connect()
+	s.conn.ResetConnectBackoff()
 	if s.conn.GetState() == connectivity.Ready {
 		// Already connected: the failure was not a dropped connection, so just
 		// back off before retrying.
