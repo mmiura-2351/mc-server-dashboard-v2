@@ -3929,6 +3929,18 @@ class _ObjectWorkingSetView(WorkingSetView):
             raise NotFoundError(f"directory not found: {rel_path.value!r}")
         return _entries_at_level(objs, self._snapshot_prefix, dir_suffix)
 
+    async def pruned(self) -> bool:
+        server_prefix = self._storage._server_prefix(
+            self._community_id, self._server_id
+        )
+        async with shielded_exit(self._storage._client_factory()) as client:
+            # Without the server lock, which the prune holds across its whole pack.
+            # The pointer is read before the generation: the prune advances the
+            # generation before it deletes the pointer.
+            if await self._storage._read_pointer(client, server_prefix) is not None:
+                return False
+            return await self._storage._read_generation(client, server_prefix) > 0
+
     def open_file_stream(self, rel_path: RelPath) -> ByteStream:
         if self._snapshot_prefix is None:
             raise NotFoundError(f"file not found: {rel_path.value!r}")
