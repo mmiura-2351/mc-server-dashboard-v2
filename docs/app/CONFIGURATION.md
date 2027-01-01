@@ -1040,7 +1040,10 @@ schedules wait, and run when they end. The occurrences of a frequent schedule
 that pass meanwhile run once, late, with one run row. Other servers' schedules
 start at their own time. At most 4 starts, stops, restarts and backups, a
 backup's retry included, are in flight at once across all servers, and a fifth
-waits for one to end. A `command` does not count.
+waits for one to end. A `command` does not count. A backup's retention prune is
+part of its run: a prune that stalls, as on a slow object store, holds back its
+own server's schedules and takes one of the 4 places, and holds back no other
+server's (issue #5963).
 
 **A backup of a server that has not changed** (issue #4083). The store
 generation moves when a publish (a snapshot or a restore) or an at-rest
