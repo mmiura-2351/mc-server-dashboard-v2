@@ -615,7 +615,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.danger.deleteNotAtRest": "削除にはサーバーの停止が必要です。",
   "serverDetail.delete.dialogTitle": "サーバーを削除",
   "serverDetail.delete.dialogBody":
-    "サーバー、そのデータおよびバックアップを完全に削除します。この操作は元に戻せません。確認のためサーバー名を入力してください。",
+    "サーバーを完全に削除します。この操作は元に戻せません。最新のバックアップとワールドの最終アーカイブはストレージに残り、プラットフォーム管理者しかアクセスできません。確認のためサーバー名を入力してください。",
   "serverDetail.delete.confirm": "サーバーを削除",
   "serverDetail.delete.prompt": "削除を有効にするにはサーバー名を入力",
   "serverDetail.exportStarted": "エクスポートのダウンロードを開始しました。",

@@ -847,7 +847,7 @@ export const en = {
   "serverDetail.danger.deleteNotAtRest": "Deleting needs the server stopped.",
   "serverDetail.delete.dialogTitle": "Delete server",
   "serverDetail.delete.dialogBody":
-    "This permanently deletes the server, its data and backups. This cannot be undone. Type the server name to confirm.",
+    "This permanently deletes the server. This cannot be undone. Its latest backup and a final archive of its world stay in storage, where only a platform administrator can reach them. Type the server name to confirm.",
   "serverDetail.delete.confirm": "Delete server",
   "serverDetail.delete.prompt": "Type the server name to enable deletion",
   // Outcomes (toasts). 409/422 reasons surfaced specifically; otherwise generic.
