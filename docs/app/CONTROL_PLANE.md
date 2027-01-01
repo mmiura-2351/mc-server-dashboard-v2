@@ -378,8 +378,7 @@ what keeps the id listed (`held_servers` or `unheld_scratch_server_ids`), and bo
 scans skip `.hydrate-` names,
 so removing the dir first would leave any leftover unreachable by every **per-id**
 pass — no later one is ever offered the id again, and only a Worker boot, which sweeps
-`.hydrate-*` trees wholesale (STORAGE.md Section 4.6), still reclaims it. The
-post-final-snapshot scratch GC sweeps in that same order, and for the same reason.
+`.hydrate-*` trees wholesale (STORAGE.md Section 4.6), still reclaims it.
 Sweeping first makes an interruption **anywhere** in the
 per-id body recoverable — at any shutdown budget, and for a crash or a power loss
 too. That is why this leg needs no budget of its own: the Worker's
@@ -387,6 +386,17 @@ too. That is why this leg needs no budget of its own: the Worker's
 stop leg, not for this one. The list is
 fail-safe: a DB error on the API side yields an empty list rather than misclassifying
 a live server as deleted.
+The post-final-snapshot scratch GC also sweeps the `.hydrate-` leftovers first, for the
+same reason, but it must never leave a half-removed scratch dir listed. The API can send
+the final snapshot again when it did not get the answer, and that snapshot would publish
+whatever the removal left over the whole world in the store. So the GC first renames the
+dir to `.sweeping-<id>-<nonce>` in the scratch root and fsyncs the root, and only then
+deletes it. Interrupted before the rename, it leaves the whole dir listed, and a repeated
+final snapshot publishes the same tree again. Interrupted after it, it leaves nothing
+listed: a repeated final snapshot draws the `working_set_absent` refusal
+(`SERVER_NOT_FOUND`, Section 7), and the next Worker boot whose container orphan sweep
+succeeds deletes the tree (STORAGE.md Section 4.6). A power loss before the fsync
+returns can undo the rename, but the GC has removed nothing from the dir by then.
 A refusal never rides in the ack: `RegisterAck` carries no accept/reject flag —
 the API aborts the `Session` stream with a gRPC status instead — `UNAUTHENTICATED`
 for a missing or wrong credential, `FAILED_PRECONDITION` when the first message is

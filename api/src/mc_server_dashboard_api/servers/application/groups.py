@@ -83,6 +83,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.domain.control_plane import FileEdit
 from mc_server_dashboard_api.servers.domain.errors import (
     FileIsADirectoryError,
@@ -93,7 +94,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     LaunchFileIsADirectoryError,
     PlayerNotFoundError,
     ServerFileNotFoundError,
-    ServerNotFoundError,
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
@@ -136,14 +136,6 @@ async def _load_group(
     if group is None or group.community_id != community_id:
         raise GroupNotFoundError(str(group_id.value))
     return group
-
-
-async def _require_server(
-    uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
-) -> None:
-    server = await uow.servers.get_by_id(server_id)
-    if server is None or server.community_id != community_id:
-        raise ServerNotFoundError(str(server_id.value))
 
 
 def _render(kind: GroupKind, players: list[Player]) -> bytes:
@@ -352,7 +344,7 @@ class AttachGroup:
     ) -> None:
         async with self.uow:
             group = await _load_group(self.uow, community_id, group_id)
-            await _require_server(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
             await self.uow.groups.attach(group_id, server_id)
             await self.uow.groups.mark_sync_pending([server_id], group.kind)
             await self.uow.commit()
@@ -380,7 +372,7 @@ class DetachGroup:
     ) -> None:
         async with self.uow:
             group = await _load_group(self.uow, community_id, group_id)
-            await _require_server(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
             await self.uow.groups.mark_sync_pending([server_id], group.kind)
             removed = await self.uow.groups.detach(group_id, server_id)
             if not removed:
@@ -407,7 +399,7 @@ class ListServerGroups:
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> list[PlayerGroup]:
         async with self.uow:
-            await _require_server(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
             return await self.uow.groups.list_groups_for_server(server_id)
 
 

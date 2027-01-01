@@ -1894,8 +1894,12 @@ removal failed, the tree stays under that name until the next Worker boot, which
 every `.sweeping-*` tree — and, by the sibling pass beside it, every `.hydrate-*` tree —
 before it scans the held servers. Both passes run only when that boot's **container orphan
 sweep succeeded**: a boot that cannot prove no container is still running leaves the trees
-alone, because an unswept orphan may still be writing into one (below). A server deleted after
-a failed final
+alone, because an unswept orphan may still be writing into one (below). The
+post-final-snapshot scratch GC removes `<scratch>/<id>` the same way, renamed to a
+`.sweeping-<id>-<nonce>` name first, so a removal it does not finish leaves nothing listed
+as held for a repeated final snapshot to publish (CONTROL_PLANE.md Section 4.1). That tree
+is garbage too, since the final snapshot published it, and the same boot pass removes it.
+A server deleted after a failed final
 snapshot never snapshots again and its displaced tree therefore **persists on the
 Worker indefinitely** — bounded to one working-set worth of disk per deleted
 server. Note: the deleted-server scratch reclaim (`ReclaimDeletedScratches`)

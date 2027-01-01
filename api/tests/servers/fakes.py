@@ -1823,7 +1823,7 @@ class FakeGroupRepository(GroupRepository):
         # for the same reason and with the same answer as ``add``'s community FK:
         # the server row lives in FakeServerRepository, so this fake cannot see
         # whether it exists. In fake-driven tests the server side is asserted one
-        # layer up, by AttachGroup's own ``_require_server`` pre-read.
+        # layer up, by AttachGroup's own ``load_server`` pre-read.
         self.attachments.add((group_id, server_id))
 
     async def detach(self, group_id: GroupId, server_id: ServerId) -> bool:
