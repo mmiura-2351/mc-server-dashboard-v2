@@ -17,7 +17,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSource,
     ServerPlugin,
 )
-from mc_server_dashboard_api.servers.domain.value_objects import ServerId
+from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 
 
 class CatalogProvenance(NamedTuple):
@@ -142,18 +142,21 @@ class PluginRepository(abc.ABC):
 
     @abc.abstractmethod
     async def find_catalog_provenance_by_sha512(
-        self, checksum_sha512: str
+        self, checksum_sha512: str, *, community_id: CommunityId
     ) -> CatalogProvenance | None:
         """Return catalog provenance for a known SHA-512.
 
         Returns a :class:`CatalogProvenance` when a catalog-sourced plugin with
-        a matching checksum exists, or ``None`` when no match is found.
+        a matching checksum exists on a server of ``community_id``, or ``None`` when
+        no match is found.
 
         The provenance-recovery lookup behind ghost re-ingestion:
         a jar re-ingested after a backup restore carries no DB row of its own, so
-        its origin is matched against the checksum of any catalog-sourced plugin
+        its origin is matched against the checksum of a catalog-sourced plugin
         (``source`` in ``CATALOG_SOURCES``, non-null ``source_project_id``)
-        installed anywhere, using the ``ix_server_plugin_checksum_sha512`` index.
+        on the community's own servers, using the ``ix_server_plugin_checksum_sha512``
+        index. Another community's rows are never read: they can name any project for
+        a jar, and what that community installed is not this one's to see.
         ``source_version_id`` and ``version_number`` are recovered alongside
         so that the update check does not report a spurious update. On ``None`` the
         caller marks the row provenance-unknown instead of asserting ``local``.
@@ -161,14 +164,20 @@ class PluginRepository(abc.ABC):
 
     @abc.abstractmethod
     async def find_catalog_version_by_sha512(
-        self, checksum_sha512: str, *, source: PluginSource, project_id: str
+        self,
+        checksum_sha512: str,
+        *,
+        community_id: CommunityId,
+        source: PluginSource,
+        project_id: str,
     ) -> tuple[str, str | None] | None:
         """Return ``(source_version_id, version_number)`` of a jar with this SHA-512.
 
-        The version a plugin of ``source`` and ``project_id``, on any server, records
-        for the jar with ``checksum_sha512``; a row that records no version is not a
-        match. ``None`` when there is none. A backup restore reads it for a row whose
-        jar came back with other bytes.
+        The version a plugin of ``source`` and ``project_id``, on a server of
+        ``community_id``, records for the jar with ``checksum_sha512``; a row that
+        records no version is not a match. ``None`` when there is none. A backup restore
+        reads it for a row whose jar came back with other bytes. Another community's
+        rows are never read, as for :meth:`find_catalog_provenance_by_sha512`.
         """
 
     @abc.abstractmethod

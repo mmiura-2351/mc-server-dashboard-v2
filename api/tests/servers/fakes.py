@@ -1892,6 +1892,10 @@ class FakeGroupRepository(GroupRepository):
 class FakePluginRepository(PluginRepository):
     def __init__(self) -> None:
         self.by_id: dict[PluginId, ServerPlugin] = {}
+        # The servers the rows belong to, for the lookups scoped to a community: the
+        # unit of work that holds this repository sets it. A row whose server it does
+        # not hold is in no community, as the adapter's join with ``server`` has it.
+        self.servers: FakeServerRepository | None = None
         # Ordered log of the plugin-row inserts, in the same shape FakeLifecycleLock
         # records: aliasing this onto a lock's ``events`` puts both fakes on one
         # timeline, so the import-plugins test can assert the row insert happened
@@ -2044,12 +2048,19 @@ class FakePluginRepository(PluginRepository):
             )
         )
 
+    def _in_community(self, plugin: ServerPlugin, community_id: CommunityId) -> bool:
+        server = (
+            None if self.servers is None else self.servers.by_id.get(plugin.server_id)
+        )
+        return server is not None and server.community_id == community_id
+
     async def find_catalog_provenance_by_sha512(
-        self, checksum_sha512: str
+        self, checksum_sha512: str, *, community_id: CommunityId
     ) -> CatalogProvenance | None:
         for plugin in self.by_id.values():
             if (
-                plugin.checksum_sha512 == checksum_sha512
+                self._in_community(plugin, community_id)
+                and plugin.checksum_sha512 == checksum_sha512
                 and plugin.source in CATALOG_SOURCES
                 and plugin.source_project_id is not None
             ):
@@ -2062,11 +2073,17 @@ class FakePluginRepository(PluginRepository):
         return None
 
     async def find_catalog_version_by_sha512(
-        self, checksum_sha512: str, *, source: PluginSource, project_id: str
+        self,
+        checksum_sha512: str,
+        *,
+        community_id: CommunityId,
+        source: PluginSource,
+        project_id: str,
     ) -> tuple[str, str | None] | None:
         for plugin in self.by_id.values():
             if (
-                plugin.checksum_sha512 == checksum_sha512
+                self._in_community(plugin, community_id)
+                and plugin.checksum_sha512 == checksum_sha512
                 and plugin.source is source
                 and plugin.source_project_id == project_id
                 and plugin.source_version_id is not None
@@ -2366,6 +2383,7 @@ class FakeUnitOfWork(UnitOfWork):
         self.groups = groups or FakeGroupRepository()
         self.game_sessions = game_sessions or FakeGameSessionRepository()
         self.plugins = plugins or FakePluginRepository()
+        self.plugins.servers = self.servers
         self.resource_packs = resource_packs or FakeResourcePackRepository()
         self.schedules = schedules or FakeScheduleRepository()
         self.schedule_runs = schedule_runs or FakeScheduleRunRepository()

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mc_server_dashboard_api.servers.adapters.integrity import (
     translate_integrity_error,
 )
+from mc_server_dashboard_api.servers.adapters.models import ServerModel
 from mc_server_dashboard_api.servers.adapters.plugin_models import ServerPluginModel
 from mc_server_dashboard_api.servers.domain.plugin import (
     CATALOG_SOURCES,
@@ -33,7 +34,7 @@ from mc_server_dashboard_api.servers.domain.plugin_repository import (
     CatalogProvenance,
     PluginRepository,
 )
-from mc_server_dashboard_api.servers.domain.value_objects import ServerId
+from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 
 
 def _to_plugin(row: ServerPluginModel) -> ServerPlugin:
@@ -292,7 +293,7 @@ class SqlAlchemyPluginRepository(PluginRepository):
         )
 
     async def find_catalog_provenance_by_sha512(
-        self, checksum_sha512: str
+        self, checksum_sha512: str, *, community_id: CommunityId
     ) -> CatalogProvenance | None:
         stmt = (
             select(
@@ -301,7 +302,9 @@ class SqlAlchemyPluginRepository(PluginRepository):
                 ServerPluginModel.source_version_id,
                 ServerPluginModel.version_number,
             )
+            .join(ServerModel, ServerModel.id == ServerPluginModel.server_id)
             .where(
+                ServerModel.community_id == community_id.value,
                 ServerPluginModel.checksum_sha512 == checksum_sha512,
                 ServerPluginModel.source.in_(
                     sorted(source.value for source in CATALOG_SOURCES)
@@ -321,14 +324,21 @@ class SqlAlchemyPluginRepository(PluginRepository):
         )
 
     async def find_catalog_version_by_sha512(
-        self, checksum_sha512: str, *, source: PluginSource, project_id: str
+        self,
+        checksum_sha512: str,
+        *,
+        community_id: CommunityId,
+        source: PluginSource,
+        project_id: str,
     ) -> tuple[str, str | None] | None:
         stmt = (
             select(
                 ServerPluginModel.source_version_id,
                 ServerPluginModel.version_number,
             )
+            .join(ServerModel, ServerModel.id == ServerPluginModel.server_id)
             .where(
+                ServerModel.community_id == community_id.value,
                 ServerPluginModel.checksum_sha512 == checksum_sha512,
                 ServerPluginModel.source == source.value,
                 ServerPluginModel.source_project_id == project_id,

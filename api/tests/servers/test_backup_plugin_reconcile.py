@@ -617,10 +617,12 @@ async def test_restore_recovers_catalog_provenance_from_checksum() -> None:
     plugins = FakePluginRepository()
     jar_bytes = _minimal_jar()
     checksum = hashlib.sha512(jar_bytes).hexdigest()
-    # The same jar was installed from a catalog on ANOTHER server, so its
-    # provenance is recorded under this checksum in the global plugin table.
+    # The same jar was installed from a catalog on ANOTHER server of the community, so
+    # its provenance is recorded under this checksum there.
+    other = _server()
+    repo.seed(other)
     catalog_copy = _plugin(
-        server_id=ServerId.new(),
+        server_id=other.id,
         rel_path="mods/catalog.jar",
         filename="catalog.jar",
         checksum_sha512=checksum,
@@ -1215,11 +1217,14 @@ async def test_a_restore_of_an_older_jar_under_the_same_name_offers_the_update(
     await _publish(storage, server, {row.rel_path: old})
     plugins = FakePluginRepository()
     plugins.seed(row)
-    if elsewhere:
-        plugins.seed(replace(row, id=PluginId.new(), server_id=ServerId.new()))
     cache = FakePluginCacheStore()
     cache.blobs[hashlib.sha256(old).hexdigest()] = old
     repo, backups, backup = _servers_and_backups(server)
+    if elsewhere:
+        # Another server of the community.
+        other = _server(server_type=server.server_type)
+        repo.seed(other)
+        plugins.seed(replace(row, id=PluginId.new(), server_id=other.id))
     await _back_up(storage, server, backup)
     catalog = FakeCatalogProvider()
     catalog.seed_project(project, [v2, v1])
