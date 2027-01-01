@@ -1194,8 +1194,11 @@ button.link:focus-visible {
 .pill.settling {
   font-size: 11px;
 }
+/* Each label stays on one line. Tabs that do not fit wrap to another row, so
+   the strip does not widen the page. */
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   border-bottom: 1px solid var(--border-subtle);
   margin-bottom: 16px;
@@ -1208,6 +1211,7 @@ button.link:focus-visible {
   padding: 8px 12px;
   font-size: 13px;
   cursor: pointer;
+  white-space: nowrap;
 }
 .tab.active {
   color: var(--text);
