@@ -210,8 +210,8 @@ export function AppShell() {
         </Link>
         <nav className="nav-group">
           <div className="nav-label">{t("nav.community")}</div>
-          {/* Nothing while the list loads or after a failed read: the top
-              bar's switcher says which, with a Retry. */}
+          {/* Nothing until the list loads: the top bar's switcher shows the
+              loading line, or the load error with a Retry. */}
           {communityId !== null
             ? communityNav(communityId, canCreate).map((item) => (
                 <NavItem key={item.to} {...item} />
