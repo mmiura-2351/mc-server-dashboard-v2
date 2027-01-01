@@ -45,6 +45,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.stop_convergence import (
     StopConvergenceGuard,
 )
@@ -55,7 +56,6 @@ from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
-    ServerNotFoundError,
 )
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
@@ -107,14 +107,10 @@ class ReleaseHeldServer:
         # A server of another community is not found before the claim: the claim's
         # 409 would say that it exists and is converging.
         async with self.uow:
-            found = await self.uow.servers.get_by_id(server_id)
-        if found is None or found.community_id != community_id:
-            raise ServerNotFoundError(str(server_id.value))
+            await load_server(self.uow, community_id, server_id)
         with self.stop_convergence.claim(server_id):
             async with self.uow:
-                server = await self.uow.servers.get_by_id(server_id)
-                if server is None or server.community_id != community_id:
-                    raise ServerNotFoundError(str(server_id.value))
+                server = await load_server(self.uow, community_id, server_id)
                 worker_id = server.assigned_worker_id
                 refusal = server.final_snapshot_refusal
                 held = server.final_snapshot_failure

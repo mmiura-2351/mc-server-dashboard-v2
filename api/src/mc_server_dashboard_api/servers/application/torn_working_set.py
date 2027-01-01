@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from mc_server_dashboard_api.servers.domain.errors import ServerNotFoundError
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -31,8 +31,6 @@ class ClearTornWorkingSet:
 
     async def __call__(self, *, community_id: CommunityId, server_id: ServerId) -> None:
         async with self.uow:
-            server = await self.uow.servers.get_by_id(server_id)
-            if server is None or server.community_id != community_id:
-                raise ServerNotFoundError(str(server_id.value))
+            await load_server(self.uow, community_id, server_id)
             await self.uow.servers.clear_working_set_torn(community_id, server_id)
             await self.uow.commit()

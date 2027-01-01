@@ -21,6 +21,7 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
     run_archive_validation,
 )
 from mc_server_dashboard_api.servers.application.files import refuse_full_temp_dir
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.platform_properties import (
     pack_download_url,
     read_properties,
@@ -42,7 +43,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ResourcePackInUseError,
     ResourcePackNotFoundError,
     ServerFilesUnsettledError,
-    ServerNotFoundError,
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
@@ -279,9 +279,7 @@ async def _load_quiescent_server(
     publish its final snapshot over the ``server.properties`` rewrite.
     """
 
-    server = await uow.servers.get_by_id(server_id)
-    if server is None or server.community_id != community_id:
-        raise ServerNotFoundError(str(server_id.value))
+    server = await load_server(uow, community_id, server_id)
     if not server.is_quiescent():
         raise server.not_quiescent_error(ServerFilesUnsettledError)
     return server
@@ -378,9 +376,7 @@ class AssignResourcePack:
     ) -> tuple[ResourcePackAssignment, ResourcePack]:
         # Another community's server is not found before the lock.
         async with self.uow:
-            found = await self.uow.servers.get_by_id(server_id)
-        if found is None or found.community_id != community_id:
-            raise ServerNotFoundError(str(server_id.value))
+            await load_server(self.uow, community_id, server_id)
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await _load_quiescent_server(self.uow, community_id, server_id)
@@ -497,9 +493,7 @@ class UnassignResourcePack:
     ) -> None:
         # Another community's server is not found before the lock.
         async with self.uow:
-            found = await self.uow.servers.get_by_id(server_id)
-        if found is None or found.community_id != community_id:
-            raise ServerNotFoundError(str(server_id.value))
+            await load_server(self.uow, community_id, server_id)
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await _load_quiescent_server(self.uow, community_id, server_id)
@@ -563,9 +557,7 @@ class GetResourcePackAssignment:
         server_id: ServerId,
     ) -> tuple[ResourcePackAssignment, ResourcePack] | None:
         async with self.uow:
-            server = await self.uow.servers.get_by_id(server_id)
-            if server is None or server.community_id != community_id:
-                raise ServerNotFoundError(str(server_id.value))
+            await load_server(self.uow, community_id, server_id)
 
             assignment = await self.uow.resource_packs.get_assignment_by_server(
                 server_id

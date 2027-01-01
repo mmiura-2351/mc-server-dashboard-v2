@@ -21,10 +21,10 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     PermissionDeniedError,
-    ServerNotFoundError,
     ServerNotStoppedError,
 )
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
@@ -56,9 +56,7 @@ async def _authorized_server(
     """
 
     async with uow:
-        server = await uow.servers.get_by_id(server_id)
-    if server is None or server.community_id != community_id:
-        raise ServerNotFoundError(str(server_id.value))
+        server = await load_server(uow, community_id, server_id)
     for code in (permission, _WORKER_MANAGE_PERMISSION):
         if not await authorize(code):
             raise PermissionDeniedError(code)
@@ -116,9 +114,7 @@ class SetServerWorker:
             permission="server:update",
         )
         async with self.lifecycle_lock.hold(server_id) as lock, self.uow:
-            server = await self.uow.servers.get_by_id(server_id)
-            if server is None or server.community_id != community_id:
-                raise ServerNotFoundError(str(server_id.value))
+            server = await load_server(self.uow, community_id, server_id)
             if not server.is_quiescent():
                 raise server.not_quiescent_error(ServerNotStoppedError)
             await lock.ensure_held()

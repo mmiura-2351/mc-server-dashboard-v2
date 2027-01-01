@@ -27,6 +27,7 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
     run_archive_validation,
 )
 from mc_server_dashboard_api.servers.application.files import _refuse_unstorable
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.plugin_cache import (
     holds_blob,
     ingest_into_cache,
@@ -67,7 +68,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
-    ServerNotFoundError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
@@ -112,15 +112,6 @@ MAX_PLUGIN_BYTES = 512 * 1024 * 1024
 
 # The accepted values for a manual side override.
 _VALID_SIDES: frozenset[str] = frozenset({"server", "client", "both"})
-
-
-async def _load(
-    uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
-) -> Server:
-    server = await uow.servers.get_by_id(server_id)
-    if server is None or server.community_id != community_id:
-        raise ServerNotFoundError(str(server_id.value))
-    return server
 
 
 async def _reconcile_working_set(
@@ -778,7 +769,7 @@ class ListPlugins:
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> list[ServerPlugin]:
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
             # Refuses a server type that takes no plugins.
             content_dir_for_server_type(server.server_type)
             return await self.uow.plugins.list_for_server(server_id)
@@ -798,7 +789,7 @@ class ValidatePluginSet:
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> PluginValidation:
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
             # Refuses a server type that takes no plugins.
             content_dir_for_server_type(server.server_type)
             plugins = await self.uow.plugins.list_for_server(server_id)
@@ -821,7 +812,7 @@ class GetPlugin:
         self, *, community_id: CommunityId, server_id: ServerId, plugin_id: PluginId
     ) -> ServerPlugin:
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
             plugin = await self.uow.plugins.get_by_id(server_id, plugin_id)
         if plugin is None:
             raise PluginNotFoundError(str(plugin_id.value))
@@ -889,7 +880,7 @@ class InstallPlugin:
         # Holds no lock and no unit of work while it parses (see the docstring).
         # Tolerant of an unreadable jar (the install still proceeds).
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
             await self._installable_path(server, filename)
         loader = modrinth_loader_for_server_type(server.server_type)
         manifest = await run_archive_validation(
@@ -904,7 +895,7 @@ class InstallPlugin:
 
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
+                server = await load_server(self.uow, community_id, server_id)
                 await refuse_owed_steps(self.uow, server)
                 rel_path = await self._installable_path(server, filename)
                 loader_type = loader_type_for_server_type(server.server_type)
@@ -1070,13 +1061,13 @@ class RemovePlugin:
     ) -> None:
         # Another community's server is not found before the lock.
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
         await finish_first(
             self.uow, self.finish, community_id=community_id, server_id=server_id
         )
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
+                server = await load_server(self.uow, community_id, server_id)
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
                 await refuse_owed_steps(self.uow, server)
@@ -1158,13 +1149,13 @@ class TogglePlugin:
     ) -> ServerPlugin:
         # Another community's server is not found before the lock.
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
         await finish_first(
             self.uow, self.finish, community_id=community_id, server_id=server_id
         )
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
+                server = await load_server(self.uow, community_id, server_id)
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
                 await refuse_owed_steps(self.uow, server)
@@ -1264,13 +1255,13 @@ class SetPluginSide:
 
         # Another community's server is not found before the lock.
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
         await finish_first(
             self.uow, self.finish, community_id=community_id, server_id=server_id
         )
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
+                server = await load_server(self.uow, community_id, server_id)
                 # Paper plugins are always server-side.
                 if server.server_type is ServerType.PAPER and new_side != "server":
                     raise InvalidPluginSideError(
