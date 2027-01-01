@@ -18,7 +18,7 @@ import type { components } from "../api/schema";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
 import { ActionButton } from "../components/ActionControl.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { shortId, workerLoad } from "../format.ts";
+import { shortId, workerLoad, workerStatusLabel } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { serverSettingsErrorPresentation } from "./serverSettingsErrorPresentation.ts";
@@ -159,7 +159,7 @@ function WorkerPin({
             <option key={w.id} value={w.id}>
               {t("serverDetail.worker.option", {
                 id: shortId(w.id),
-                status: w.status,
+                status: workerStatusLabel(w.status, t),
                 load: workerLoad(w.assigned_count, w.capabilities.max_servers),
               })}
             </option>
