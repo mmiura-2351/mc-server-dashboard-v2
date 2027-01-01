@@ -2461,7 +2461,7 @@ export const en = {
   // the rest: a pass that stops after five failures in a row leaves orphans it
   // never reached, counted in neither total.
   "admin.versions.gcDoneWithFailures":
-    "Freed {bytes} by deleting {count} unused {count:JAR|JARs}. {failed} could not be deleted; the next run tries them again.",
+    "Freed {bytes} by deleting {count} unused {count:JAR|JARs}. {failed} could not be deleted; the next run tries {failed:it|them} again.",
   // 409 store_not_owned. One reason covers four refusals: the API never claimed
   // the store, or its owner marker cannot be read back, names no installation,
   // or names another one. The API's detail shown under this says which. The
