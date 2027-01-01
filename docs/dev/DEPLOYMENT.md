@@ -2012,7 +2012,9 @@ The port is deliberately **not** in the `api` service's `ports:` list, so the
 bind happens inside the container's own network namespace and the endpoint
 exists only on the api's networks, `mcsd` and `mcsd-tunnel` — not on
 `mcsd-servers`, where the Minecraft containers run. Scrape it from a service on `mcsd` (`http://api:9090/metrics`) —
-a Prometheus container you add to `compose.yaml`, for example; the repo ships no
+a Prometheus service you add in a `compose.override.yaml`, for example, where a
+service with no `networks:` key joins `mcsd`. Add it there rather than to
+`compose.yaml`, for the reason the gRPC TLS steps below give. The repo ships no
 scraper.
 
 Leave `MCD_API_METRICS__HOST` at its `0.0.0.0` default here. Narrowing it to
@@ -2070,15 +2072,23 @@ without first putting TLS on the listener:
    the CA as much as the remote worker does. Without it they cannot connect: the
    local worker's servers read `unknown`, and players cannot join through the
    relay. The stack's settings are literals in `compose.yaml`, where `.env` does
-   not reach them, so edit these entries under each service's `environment`:
-   - `api`: replace `MCD_API_CONTROL__TLS__INSECURE: "true"` with
+   not reach them. Do not edit `compose.yaml`: the deploy preflight that
+   `make update` runs refuses a checkout with local changes. Set these entries
+   under each service's `environment` in a `compose.override.yaml` beside it
+   instead, as for
+   [the scheduled-run drain](#an-api-stop-during-a-scheduled-backup).
+   `.gitignore` lists that file, so the preflight accepts it. A
+   `docker compose up -d` from the repo root, the one `make update` runs
+   included, merges it over `compose.yaml`, and an entry in it replaces the
+   `compose.yaml` entry of the same name:
+   - `api`: set `MCD_API_CONTROL__TLS__INSECURE` to `"false"`, and set
      `MCD_API_CONTROL__TLS__CERT_FILE` and `MCD_API_CONTROL__TLS__KEY_FILE`
      (both are required together).
-   - `worker`: replace `MCD_WORKER_API_TLS_INSECURE: "true"` with
+   - `worker`: set `MCD_WORKER_API_TLS_INSECURE` to `"false"`, and set
      `MCD_WORKER_API_TLS_CA_FILE`, the CA bundle that verifies the API's
      certificate.
-   - `relay`, if you run it: replace `MCD_RELAY_API_TLS_INSECURE: "true"` with
-     `MCD_RELAY_API_TLS_CA_FILE`, the same bundle.
+   - `relay`, if you run it: set `MCD_RELAY_API_TLS_INSECURE` to `"false"`,
+     and set `MCD_RELAY_API_TLS_CA_FILE`, the same bundle.
 
    On the remote worker, set `MCD_WORKER_API_TLS_CA_FILE` to that bundle too, and
    drop `MCD_WORKER_API_TLS_INSECURE`. Each client checks the certificate against
@@ -2091,13 +2101,20 @@ without first putting TLS on the listener:
    `https://` URL, every worker's bundle must also hold the CA that issued that
    URL's certificate.
 2. Only then publish or route the gRPC port to the remote worker by adding a
-   `50051` entry to the `api` service's `ports` in `compose.yaml` (the single-host
-   stack deliberately omits it). With TLS in place this exposes an authenticated,
-   encrypted listener rather than the plaintext one.
+   `50051` entry to the `api` service's `ports` in the same
+   `compose.override.yaml`, which Compose adds to the ports `compose.yaml`
+   publishes (the single-host stack deliberately omits it). With TLS in place
+   this exposes an authenticated, encrypted listener rather than the plaintext
+   one.
 
-Mount the certificate, key, and CA files into the respective containers and point
-the variables at the in-container paths. The `api` and the `relay` run as uid
-`10001`, which must be able to read theirs.
+Mount the certificate, key, and CA files into the respective containers with
+`volumes:` entries in the same file, and point the variables at the
+in-container paths. Mount them at a path of their own: an entry with the same
+container path as one in `compose.yaml` replaces it, and the `relay` already
+mounts `/etc/mcsd`. The `api` and the `relay` run as uid `10001`, which must be
+able to read theirs. Apply the file with `docker compose up -d` from the repo
+root: `make update` skips that step when it has nothing to rebuild and the last
+deploy passed its healthcheck.
 
 TLS is not the only thing a cross-host worker needs: it also has to be able to
 reach the HTTP **data plane**, which is a separate port and a separate setting —
@@ -2134,8 +2151,10 @@ Set it to an address the worker can reach that is **not** behind a body-size-cap
 edge — the API host's LAN/VPN address, not the tunnel hostname:
 
 ```sh
-# in .env on the API host
-MCD_API_SERVER__DATA_PLANE_BASE_URL=http://10.0.0.5:${API_HTTP_PORT}
+# in .env on the API host. The port is API_HTTP_PORT's value, written out:
+# Compose expands a ${VAR} in .env only from the shell environment and the
+# lines above it, and .env.example sets API_HTTP_PORT further down.
+MCD_API_SERVER__DATA_PLANE_BASE_URL=http://10.0.0.5:8000
 # the HTTP port is published to loopback by default; a remote worker needs it on
 # an interface it can reach (Section 3). This also makes api:8000 reachable from
 # every Minecraft container on the API host -- firewall it to the worker's
@@ -3185,19 +3204,21 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 >
 > # 1. With the 17 stack still up. Stop the writers FIRST:
 > #    `api` is the only DB client (`worker` and `relay` reach it over gRPC), so
-> #    anything written after the dump would be lost on restore.
+> #    anything written after the dump would be lost on restore. The dump goes
+> #    in the directory above the checkout, beside the archive of step 2:
+> #    `make update` refuses a checkout with an untracked file in it.
 > docker compose stop api worker relay cloudflared
-> docker compose exec -T db pg_dumpall -U mcsd > backup-pg17.sql   # check $?
-> tail -n 5 backup-pg17.sql | grep 'PostgreSQL database cluster dump complete'
+> docker compose exec -T db pg_dumpall -U mcsd > ../backup-pg17.sql   # check $?
+> tail -n 5 ../backup-pg17.sql | grep 'PostgreSQL database cluster dump complete'
 >
 > # 2. Archive the volume BEFORE releasing it, and list the archive back. Without
 > #    this the dump is the only copy of the data the moment the volume goes.
 > docker compose down
 > docker run --rm --entrypoint sh \
->   -v mc-server-dashboard-v2_db-data:/src:ro -v "$(pwd)/..":/out postgres:17 \
+>   -v mcsd_db-data:/src:ro -v "$(pwd)/..":/out postgres:17 \
 >   -c 'tar czf /out/db-data-pg17.tar.gz -C /src .'
 > tar tzf ../db-data-pg17.tar.gz | grep PG_VERSION   # prints it, or the archive is bad
-> docker volume rm mc-server-dashboard-v2_db-data
+> docker volume rm mcsd_db-data
 >
 > # 3. Start the 18 db on a fresh volume (step 0 already put its compose.yaml
 > #    in place).
@@ -3222,10 +3243,10 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > #    with the original encoding and locale), and filter the single CREATE ROLE
 > #    line for the role you connect as, which cannot be dropped. Its following
 > #    `ALTER ROLE` carries the attributes and password, so nothing is lost.
-> grep -c -x -F 'CREATE ROLE mcsd;' backup-pg17.sql       # must print exactly 1
+> grep -c -x -F 'CREATE ROLE mcsd;' ../backup-pg17.sql    # must print exactly 1
 > docker compose exec -T db psql -v ON_ERROR_STOP=1 -U mcsd -d postgres \
 >   -c 'DROP DATABASE IF EXISTS mcsd'
-> grep -v -x -F 'CREATE ROLE mcsd;' backup-pg17.sql \
+> grep -v -x -F 'CREATE ROLE mcsd;' ../backup-pg17.sql \
 >   | docker compose exec -T db psql -v ON_ERROR_STOP=1 -U mcsd -d postgres
 >
 > # 5. Only once that exited 0, bring the rest of the stack up:
