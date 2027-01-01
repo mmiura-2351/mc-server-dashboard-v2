@@ -377,8 +377,11 @@ function AuditRow({
   const community = entry.community_name ?? entry.community_id;
   const targetText = rawTarget === "" ? "—" : displayTarget;
   const time = new Date(entry.created_at).toLocaleString();
-  // `title` reveals the raw code/id on hover, which no key does. The two that
-  // the filters take are text in the details row, which the time opens.
+  // `title` reveals the raw id on hover, which no key does. The two values the
+  // filters take, the actor id and the operation code, are text in the details
+  // row, which the time opens. The Operation cell has no `title`, so it wraps
+  // rather than being cut (shell.css): a cut label can lose the word that tells
+  // two operations apart.
   return (
     <>
       <tr>
@@ -398,7 +401,7 @@ function AuditRow({
           <td title={entry.community_id ?? undefined}>{community ?? "—"}</td>
         ) : null}
         <td title={actorTitle}>{actor}</td>
-        <td title={entry.operation}>{operationLabel(entry.operation)}</td>
+        <td>{operationLabel(entry.operation)}</td>
         <td>{outcomeLabel(entry.outcome)}</td>
         <td title={rawTarget === "" ? undefined : rawTarget}>{targetText}</td>
       </tr>
