@@ -21,12 +21,13 @@ import (
 // duplicated rather than imported to keep this application package off the adapter.
 const displacedPrefix = ".displaced-"
 
-// sweepingPrefix is the dot-prefixed name prefix sweepDisplaced renames a
-// .displaced-<id> tree to (".sweeping-<id>-*") before removing it, so the slot is
-// emptied atomically instead of being traversed in place. A tree still
+// sweepingPrefix is the dot-prefixed name prefix a tree is renamed to
+// (".sweeping-<id>-*") before it is removed, so its old name is emptied atomically
+// instead of being traversed in place: sweepDisplaced renames a .displaced-<id> tree, and
+// removeScratch renames <scratch>/<id> after a published stopped-id snapshot. A tree still
 // under this name is one whose removal did not finish — or one whose
-// removal the sweep withdrew and left here, because the tree held no working set or the
-// slot was not empty to put it back into. The boot reclaim takes it either way; the cases
+// removal the displaced sweep withdrew and left here, because the tree held no working set
+// or the slot was not empty to put it back into. The boot reclaim takes it either way; the cases
 // where such a tree was still worth something, and why none of them can be told apart
 // here, are in putBackSweptTree and ReclaimInterruptedDisplacedSweeps. Creation, the
 // held-set skip and the boot reclaim all live in this package and share this one constant.
@@ -344,8 +345,9 @@ func WarnOrphanDisplacedTrees(scratchDir string, held []session.HeldServer, log 
 }
 
 // ReclaimInterruptedDisplacedSweeps removes every .sweeping-<id>-* tree in scratchDir:
-// a displaced tree sweepDisplaced renamed out of its slot but did not
-// finish removing, because the Worker crashed mid-traversal or the removal failed. It
+// a displaced tree sweepDisplaced renamed out of its slot, or a scratch dir removeScratch
+// renamed away after a published stopped-id snapshot, that was not finished
+// removing, because the Worker crashed mid-traversal or the removal failed. It
 // runs once at boot, where it is unconditional GIVEN ITS PRECONDITION: no sweep is in
 // flight yet, and the sweep had already decided each such tree was garbage. The
 // precondition is the CALLER's to establish — no container this Worker started is still

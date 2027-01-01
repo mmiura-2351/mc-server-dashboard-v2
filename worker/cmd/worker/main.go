@@ -119,8 +119,9 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	// metrics tick still in flight is therefore dropped, deliberately; the
 	// individual drops are stated at each pump in instancemanager.go.
 	defer manager.Close()
-	// The two boot reclaims: every .sweeping-<id>-* tree a displaced-tree sweep renamed
-	// out of its slot but did not finish removing, and every .hydrate-<id>-*
+	// The two boot reclaims: every .sweeping-<id>-* tree a displaced-tree sweep or the
+	// post-final-snapshot scratch removal renamed aside but did not finish removing, and
+	// every .hydrate-<id>-*
 	// tree an interrupted hydrate — or a GC path killed between its leftover sweep and its
 	// scratch removal — left behind. Nothing else ever reclaims either once
 	// the id's scratch dir is gone: the held-set scans skip both prefixes, so the id is
