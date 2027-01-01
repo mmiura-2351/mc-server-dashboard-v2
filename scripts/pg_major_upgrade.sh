@@ -381,8 +381,9 @@ fi
 # The dump, the volume archive and the restore log are copies of the database,
 # password hashes and session data included, so no other local account may read
 # them. The umask covers what this script writes. The archive is written by root
-# in a container under the image's umask, 0644, so the directory's mode is what
-# keeps it private; `install -d -m` sets that mode on an existing directory too.
+# in a container whose umask is 022, so it is root's and 0644 whatever the umask
+# here, and the directory's mode is what keeps it private. `install -d -m` sets
+# that mode on an existing directory too.
 umask 077
 out_dir="${MCSD_PG_UPGRADE_DIR:-${repo_root%/*}/mcsd-pg-upgrade-$(date -u +%Y%m%dT%H%M%SZ)}"
 install -d -m 0700 "$out_dir" || die "could not create the artifact directory '${out_dir}' with mode 0700."
