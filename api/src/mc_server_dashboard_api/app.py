@@ -1407,6 +1407,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         ),
                         max_memory_limit_mb=settings.memory_limit.max_mb,
                         finish_restore=finish_restore,
+                        public_base_url=settings.server.public_base_url or "",
                     ),
                     stop_server=StopServer(
                         uow=ServersUnitOfWork(
@@ -1435,6 +1436,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         ),
                         control_plane=schedule_control_plane,
                         clock=ServersSystemClock(),
+                        public_base_url=settings.server.public_base_url or "",
                     ),
                     create_backup=CreateBackup(
                         uow=ServersUnitOfWork(create_session_factory(engine)),
@@ -1572,6 +1574,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ),
                     max_memory_limit_mb=settings.memory_limit.max_mb,
                     finish_restore=finish_restore,
+                    public_base_url=settings.server.public_base_url or "",
                 ),
                 make_stop_server=lambda: StopServer(
                     uow=ServersUnitOfWork(

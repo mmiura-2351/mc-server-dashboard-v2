@@ -1384,14 +1384,30 @@ def _properties_of(
 # server on port 25565: it writes those 109 bytes both before and after the
 # file's other lines.
 _START_GROWTH = 109
+# And to the file of a server with a pack, one more copy of its resource-pack
+# line.
+_PACK_GROWTH = len(
+    f"resource-pack={_BASE_URL}/api/public/resource-packs/{uuid.UUID(int=0)}/"
+    "test-pack.zip\n"
+)
 
 
 @pytest.mark.parametrize(
     ("door", "size", "final_newline", "refused"),
     [
-        ("assign", MAX_SERVER_PROPERTIES_BYTES - _START_GROWTH + 1, True, True),
+        (
+            "assign",
+            MAX_SERVER_PROPERTIES_BYTES - _START_GROWTH - _PACK_GROWTH + 1,
+            True,
+            True,
+        ),
         ("assign", MAX_SERVER_PROPERTIES_BYTES, False, True),
-        ("assign", MAX_SERVER_PROPERTIES_BYTES - _START_GROWTH, True, False),
+        (
+            "assign",
+            MAX_SERVER_PROPERTIES_BYTES - _START_GROWTH - _PACK_GROWTH,
+            True,
+            False,
+        ),
         (
             "unassign",
             MAX_SERVER_PROPERTIES_BYTES - _START_GROWTH + len(_SHORT_PACK_KEY) + 1,
