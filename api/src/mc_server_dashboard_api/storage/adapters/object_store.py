@@ -634,13 +634,19 @@ class ObjectStorage(Storage):
             return snapshot_prefix in self._publishing
 
     async def _read_pointer(self, client: S3Client, server_prefix: str) -> str | None:
-        """Return the live snapshot prefix named by ``current.json``, or ``None``."""
+        """Return the live snapshot prefix named by ``current.json``, or ``None``.
+
+        A body that is not a pointer -- not JSON, not a JSON object, or one whose
+        ``snapshot`` is missing or not a string -- raises ``ValueError``.
+        """
 
         key = server_prefix + _POINTER
         if await client.head_object(key) is None:
             return None
-        raw = await _read_all(client, key)
-        value: str = upstream_json.loads(raw)["snapshot"]
+        body = upstream_json.loads(await _read_all(client, key))
+        value = body.get("snapshot") if isinstance(body, dict) else None
+        if not isinstance(value, str):
+            raise ValueError(f"pointer {key!r} names no snapshot")
         return value
 
     async def _read_marker(
@@ -770,7 +776,7 @@ class ObjectStorage(Storage):
         overlaps a publish keeps the prefix that publish is filling.
 
         Unreadable pointer: a server whose pointer the store answers with a
-        fault, or whose pointer does not parse, is logged at ERROR and keeps
+        fault, or whose body is not a pointer, is logged at ERROR and keeps
         every snapshot, and the pass goes on with the next server. Its
         ``incoming/`` objects, which the listing returns before its snapshots,
         are reclaimed as usual. A store that gives no answer at all
@@ -886,10 +892,10 @@ class ObjectStorage(Storage):
                     except ObjectStoreUnreachableError:
                         raise
                     except (ObjectStoreUnavailableError, ValueError):
-                        # A pointer the store answers with a fault, or one that
-                        # does not parse, names no live snapshot, so none of this
-                        # server's snapshots can be told an orphan. The pass goes
-                        # on with the next server.
+                        # A pointer the store answers with a fault, or a body that
+                        # is not a pointer (``ValueError``), names no live
+                        # snapshot, so none of this server's snapshots can be told
+                        # an orphan. The pass goes on with the next server.
                         _LOG.exception(
                             "storage sweep skipped %r: its pointer could not be "
                             "read, so none of its snapshots was reclaimed",

@@ -1172,8 +1172,9 @@ then on a periodic loop (`storage_sweep.interval_seconds`, daily by default;
 CONFIGURATION.md Section 5.15).
 
 **A pointer the sweep cannot read** (issue #6049). On the object backend, a
-pointer that the store answers with a fault (a 5xx), or whose body does not
-parse, names no live snapshot. The sweep then cannot tell that server's orphans
+pointer that the store answers with a fault (a 5xx), or whose body is not a
+pointer (not JSON, not a JSON object, or a `snapshot` that is missing or not a
+string), names no live snapshot. The sweep then cannot tell that server's orphans
 from its live snapshot, so it logs an ERROR naming the server, keeps every
 snapshot of it, and goes on with the next server. One damaged pointer therefore
 does not stop the API from starting. The server's `incoming/` leftovers, which
