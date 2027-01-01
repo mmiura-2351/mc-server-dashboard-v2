@@ -3540,23 +3540,29 @@ func (m *Manager) handleStop(ctx context.Context, cmd session.Command, graceful 
 	return session.CommandResult{CommandID: cmd.CommandID, Success: true}
 }
 
-// removeScratchTree is the os.RemoveAll removeScratch takes the scratch dir out with,
-// indirected through a package var (mirroring removeDisplacedTree) so a test can observe
-// the exact instant the id stops being advertised — the point after which no per-id pass
-// is ever offered it again, and therefore the point the hydrate-leftover sweep has to
-// precede. The deleted-server reclaim needs no such seam: its own removal
-// logs on success, so the test there parks on that record. Production always uses
+// renameScratchTree is the os.Rename removeScratch moves the scratch dir out of
+// <scratch>/<id> with, indirected through a package var (mirroring renameSweptTree) so a
+// test can observe the exact instant the id stops being advertised — the point after
+// which no per-id pass is ever offered it again, and therefore the point the
+// hydrate-leftover sweep has to precede. The deleted-server reclaim needs no such seam:
+// its own removal logs on success, so the test there parks on that record. Production
+// always uses os.Rename.
+var renameScratchTree = os.Rename
+
+// removeScratchTree is the os.RemoveAll removeScratch deletes the renamed scratch tree
+// with, indirected through a package var (mirroring removeDisplacedTree) so a test can
+// stop the traversal part-way, as a Worker death does. Production always uses
 // os.RemoveAll.
 var removeScratchTree = os.RemoveAll
 
 // removeScratch sweeps any .hydrate-<id>-* temp/trash siblings a crash mid-hydrate left
 // behind for this id (datatransfer.unpackAndSwap, swept via
-// sweepHydrateLeftovers) and then deletes the server's local working-set scratch dir.
-// That order is load-bearing rather than incidental — see the body.
+// sweepHydrateLeftovers) and then deletes the server's local working-set scratch dir,
+// renaming it out of <scratch>/<id> before it unlinks anything.
+// Both orders are load-bearing rather than incidental — see the body.
 // It is best-effort: a removal failure is logged, never surfaced — the working
 // set has already been captured (the snapshot that triggers it succeeded), and
-// leftover scratch is a hygiene problem, not a failure. A missing dir is a no-op
-// (os.RemoveAll returns nil).
+// leftover scratch is a hygiene problem, not a failure. A missing dir is a no-op.
 //
 // Reclamation contract:
 //   - GC runs ONLY after a successful STOPPED-id SnapshotTrigger — the post-stop
@@ -3583,25 +3589,21 @@ func (m *Manager) removeScratch(serverID string) {
 	// The leftovers go FIRST, and the order is load-bearing (the same hazard the
 	// deleted-server reclaim orders its sweep for). <scratch>/<id> is what
 	// keeps the id advertised — both held-set scans skip .hydrate-<id>-*
-	// (isReservedScratchName) — so the instant it is removed the id leaves held_servers
-	// and no PER-ID pass is ever offered it again: a deleted or re-placed-elsewhere
-	// server gets no further stopped-id snapshot, the API stops deriving the id into
-	// unknown_held_server_ids, and datatransfer's own sweep runs only if the server comes
-	// back to this Worker. Sweeping after the removal would therefore leave every
-	// interruption in that window a world-sized tree only a Worker BOOT reclaims
-	// (ReclaimHydrateLeftovers) — the backstop, not the plan, on a Worker that runs for
-	// months. This way round, an interruption anywhere in here leaves the scratch dir
-	// standing, and with it the advertisement that re-offers the id.
+	// (isReservedScratchName) — so the instant it is renamed away the id leaves
+	// held_servers and no PER-ID pass is ever offered it again: a deleted or
+	// re-placed-elsewhere server gets no further stopped-id snapshot, the API stops
+	// deriving the id into unknown_held_server_ids, and datatransfer's own sweep runs only
+	// if the server comes back to this Worker. Sweeping after the rename would therefore
+	// leave every interruption in that window a world-sized tree only a Worker BOOT
+	// reclaims (ReclaimHydrateLeftovers) — the backstop, not the plan, on a Worker that
+	// runs for months. This way round, an interruption in the sweep leaves the scratch dir
+	// whole, and with it the advertisement that re-offers the id.
 	//
 	// This path is MORE exposed than that reclaim, not less: it runs on a session command
 	// lane, which shutdown abandons without waiting at all (Runner.serve joins no lane),
 	// so an ordinary SIGTERM reaches the window a crash reaches there.
 	m.sweepHydrateLeftovers(serverID)
-	dir := filepath.Join(m.scratchDir, serverID)
-	if err := removeScratchTree(dir); err != nil {
-		m.logger.Warn("failed to remove scratch dir after final snapshot",
-			"server_id", serverID, "dir", dir, "error", err)
-	}
+	m.dropScratchDir(serverID)
 	// The successful stopped-id snapshot proves the store supersedes this server's
 	// world, so a displaced tree a prior hydrate kept aside for recovery
 	// is now redundant and reclaimed alongside the scratch. No identity re-check is
@@ -3625,6 +3627,58 @@ func (m *Manager) removeScratch(serverID string) {
 	// Only past the rename does a failure leave the tree under .sweeping- instead, which the
 	// next boot's ReclaimInterruptedDisplacedSweeps takes.
 	m.sweepDisplaced(serverID, nil)
+}
+
+// dropScratchDir deletes <scratch>/<id> for removeScratch. RENAME, THEN REMOVE: the tree
+// is first renamed to a unique .sweeping-<id>-* sibling, the scratch root is fsynced, and
+// only that name is traversed.
+//
+// Removing it in place would be a traversal that a Worker death can cut short, and what
+// it left would still sit at <scratch>/<id>, still listed. The API, which never got
+// the final snapshot's answer, sends it again, and a stopped-id snapshot packs whatever
+// content that directory holds: part of the world would be published over the whole
+// world the store holds. After the rename there is no <scratch>/<id>, so the repeat is
+// refused working_set_absent. Both names are in the scratch root, so the rename never
+// crosses a filesystem.
+//
+// What an interruption leaves:
+//   - before the rename: the whole tree, still listed. A repeated final snapshot
+//     publishes the same tree again.
+//   - after the rename: a .sweeping-<id>-* tree, never listed, which the next boot
+//     deletes when its container orphan sweep succeeds
+//     (ReclaimInterruptedDisplacedSweeps). A power loss counts as after the rename
+//     only once the fsync has returned. Before that the rename may roll back, but
+//     nothing has been unlinked yet, so whichever name survives holds the whole tree.
+//
+// A failed step therefore declines rather than falling back to a removal in place: a
+// temp name or a rename that fails leaves the tree listed, whole; an fsync or a
+// traversal that fails leaves it under .sweeping- for the next boot.
+func (m *Manager) dropScratchDir(serverID string) {
+	dir := filepath.Join(m.scratchDir, serverID)
+	trash, err := os.MkdirTemp(m.scratchDir, sweepingPrefix+serverID+"-*")
+	if err != nil {
+		m.logger.Warn("failed to remove scratch dir after final snapshot",
+			"server_id", serverID, "dir", dir, "error", err)
+		return
+	}
+	// MkdirTemp creates the dir; remove it so the rename can use the name.
+	_ = os.Remove(trash)
+	if err := renameScratchTree(dir, trash); err != nil {
+		if !os.IsNotExist(err) {
+			m.logger.Warn("failed to remove scratch dir after final snapshot",
+				"server_id", serverID, "dir", dir, "error", err)
+		}
+		return
+	}
+	if err := fsyncDir(m.scratchDir); err != nil {
+		m.logger.Warn("failed to remove scratch dir after final snapshot",
+			"server_id", serverID, "dir", trash, "error", err)
+		return
+	}
+	if err := removeScratchTree(trash); err != nil {
+		m.logger.Warn("failed to remove scratch dir after final snapshot",
+			"server_id", serverID, "dir", trash, "error", err)
+	}
 }
 
 // sweepDisplaced removes the .displaced-<id> tree a prior hydrate moved aside for

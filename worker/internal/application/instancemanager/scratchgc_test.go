@@ -279,27 +279,27 @@ func TestStoppedIDGCSweepsHydrateLeftoversBeforeTheScratchDirGoes(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	// The removal seam IS the instant after which no per-id pass is ever offered this id
+	// The rename seam IS the instant after which no per-id pass is ever offered this id
 	// again, so it is where the leftover has to be gone already. The reclaim path pins
 	// the same ordering on the log record its own removal emits; this one emits none on
 	// its success path, so the seam stands in for that record.
-	removed := false
-	restore := removeScratchTree
-	removeScratchTree = func(path string) error {
-		removed = true
+	renamed := false
+	restore := renameScratchTree
+	renameScratchTree = func(from, to string) error {
+		renamed = true
 		if _, err := os.Stat(leftover); !os.IsNotExist(err) {
-			t.Errorf("the s1 hydrate leftover was still there when the scratch dir was removed "+
+			t.Errorf("the s1 hydrate leftover was still there when the scratch dir was renamed away "+
 				"(stat err = %v): an interruption in that window strands a world-sized tree no "+
 				"per-id pass can reach again (issue #3167)", err)
 		}
-		return restore(path)
+		return restore(from, to)
 	}
-	t.Cleanup(func() { removeScratchTree = restore })
+	t.Cleanup(func() { renameScratchTree = restore })
 
 	m.removeScratch(s1)
 
-	if !removed {
-		t.Fatal("removeScratch did not remove the scratch dir through the seam this test " +
+	if !renamed {
+		t.Fatal("removeScratch did not rename the scratch dir away through the seam this test " +
 			"observes the order through; the ordering is no longer pinned")
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
