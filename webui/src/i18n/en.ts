@@ -979,6 +979,10 @@ export const en = {
   "backups.col.creator": "By",
   "backups.unknownSize": "unknown",
   "backups.unknownCreator": "—",
+  "backups.source.manual": "Manual",
+  "backups.source.scheduled": "Scheduled",
+  "backups.source.event": "Event",
+  "backups.source.uploaded": "Uploaded",
   // Condition badge (API `health`: healthy / quarantined / unreadable /
   // unknown). Plain language — no internal jargon. A healthy backup shows
   // nothing, keeping the row quiet.
