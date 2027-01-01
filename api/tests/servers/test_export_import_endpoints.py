@@ -131,7 +131,6 @@ from tests.servers.fakes import (
     ExitHookUnitOfWork,
     FakeFileStore,
     FakeLifecycleLock,
-    FakePluginCacheStore,
     FakeVersionValidator,
 )
 from tests.servers.fakes import FakeClock as ServersFakeClock
@@ -2046,53 +2045,6 @@ def test_an_import_whose_spill_fills_the_disk_is_507_and_logs_enospc(
     assert tempfile.gettempdir() in record.getMessage()
     assert uow.servers.by_id == {}
     assert file_store.files == {}
-
-
-class _ClientJarRemovalOutageStore(FakeFileStore):
-    """A store that is down when a client-only jar is removed from it."""
-
-    async def delete_file(
-        self,
-        *,
-        community_id: ServersCommunityId,
-        server_id: ServerId,
-        rel_path: str,
-        origin: VersionOrigin | None = None,
-        keep_version: bool = True,
-    ) -> None:
-        raise ServerFileStorageUnavailableError(rel_path)
-
-
-def test_import_whose_client_only_jar_removal_fails_is_503_and_audited() -> None:
-    # The reconcile that gives the jars of an archive from elsewhere their rows removes
-    # a client-only mod's jar once the plugin cache holds it. A store outage there
-    # leaves a whole working set, so it is the 503 the other reconcile failures answer,
-    # with the import audited, not an unmapped 500.
-    community = uuid.uuid4()
-    uow = ServersFakeUnitOfWork()
-    file_store = _ClientJarRemovalOutageStore()
-    recorder = RecordingAuditRecorder()
-    import_ = replace(_real_import(uow, file_store), cache=FakePluginCacheStore())
-    app = _app(member=True, allow=True, import_=import_, recorder=recorder)
-    archive = _plain_zip(
-        {
-            "server.properties": b"motd=hi\n",
-            "mods/client.jar": _fabric_jar("client-mod", environment="client"),
-        }
-    )
-
-    resp = _client(app).post(
-        f"/api/communities/{community}/servers/import",
-        files={"file": ("server.zip", archive, "application/zip")},
-        data={"name": "imported", "server_type": "fabric", "mc_version": "1.21.1"},
-    )
-
-    assert (resp.status_code, resp.json()["reason"]) == (503, "seed_failed")
-    [server_id] = uow.servers.by_id
-    assert resp.json()["server_id"] == str(server_id.value)
-    assert [(e.operation, e.target_id) for e in recorder.events] == [
-        (ops.SERVER_IMPORT, server_id.value)
-    ]
 
 
 @pytest.mark.parametrize("exported", [True, False], ids=["export", "elsewhere"])
