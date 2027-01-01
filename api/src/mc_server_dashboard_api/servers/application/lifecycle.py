@@ -897,7 +897,17 @@ class StartServer:
             # known to be on the Worker, not with the recorded key: a start records
             # that before its hydrate, which may fail or be skipped.
             delivered_key = server.config.get(JAR_DELIVERED_CONFIG_FIELD)
-            worker_id = await self._place(server)
+            # A stop released without its final snapshot left the newer working set
+            # on the Worker its record names. Placed there, the start can skip the
+            # hydrate below and run that working set.
+            worker_id = await self._place(
+                server,
+                preferred_worker_id=(
+                    None
+                    if server.final_snapshot_failure is None
+                    else server.final_snapshot_failure.worker_id
+                ),
+            )
             server.desired_state = DesiredState.RUNNING
             server.assigned_worker_id = worker_id
             config = {**server.config, JAR_KEY_CONFIG_FIELD: provisioned.key}
@@ -1244,6 +1254,9 @@ class StartServer:
                 community_id=community_id,
                 server_id=server_id,
             )
+            # Unlike ``__call__``, no preference for the Worker a failed final
+            # snapshot names: this path always hydrates, so on that Worker it would
+            # hydrate over the newer working set.
             worker_id = await self._place(server)
             server.assigned_worker_id = worker_id
             config = {**server.config, JAR_KEY_CONFIG_FIELD: provisioned.key}
@@ -2057,17 +2070,17 @@ class StartServer:
             return None
         return stamp.generation
 
-    async def _place(self, server: Server) -> WorkerId:
+    async def _place(
+        self, server: Server, *, preferred_worker_id: WorkerId | None = None
+    ) -> WorkerId:
         """Place ``server`` with commit-based resource awareness.
 
         Passes the declared resources of the servers already running on each Worker,
         with this server's own memory request, so placement can avoid grossly
         oversubscribing a host's advertised memory.
 
-        A pinned server is placed only on its Worker. An unpinned server whose
-        last stop was released without its final snapshot is placed on the
-        Worker that still holds that stop's working set, when that Worker can
-        take it. Raises
+        A pinned server is placed only on its Worker. An unpinned server is placed
+        on ``preferred_worker_id`` when that Worker can take it. Raises
         :class:`NoEligibleWorkerError` when no Worker can take an unpinned
         server, and :class:`PinnedWorkerUnavailableError` when the pinned one
         cannot; neither reserves anything.
@@ -2083,11 +2096,7 @@ class StartServer:
             ),
             committed_by_worker=committed,
             pinned_worker_id=server.pinned_worker_id,
-            preferred_worker_id=(
-                None
-                if server.final_snapshot_failure is None
-                else server.final_snapshot_failure.worker_id
-            ),
+            preferred_worker_id=preferred_worker_id,
         )
         if isinstance(placed, NoWorkerState):
             raise NoEligibleWorkerError(str(server.id.value), worker_state=placed)
