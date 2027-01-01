@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/adapters/regionfsck"
+	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/scratchformat"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
 )
@@ -137,6 +138,51 @@ func TestStoppedSnapshotAbsentWorkingDirRefusedWithoutTransfer(t *testing.T) {
 	}
 	if len(tr.snapshots) != 1 {
 		t.Fatalf("the duplicate must not pack/upload the absent dir; snapshots = %v", tr.snapshots)
+	}
+}
+
+// interruptScratchRemoval publishes a stop's final snapshot of s1's working set and
+// stops the scratch removal that follows it part-way, as a Worker death does: the
+// removal deletes world/ from the tree it is handed and nothing more. The set holds
+// content besides world/, so what is left still reads as a working set wherever it is.
+func interruptScratchRemoval(t *testing.T, m *Manager) {
+	t.Helper()
+	dir := filepath.Join(m.scratchDir, s1)
+	seedHydrateShapedTree(t, dir, 7)
+	if err := os.WriteFile(filepath.Join(dir, "server.properties"), []byte("motd=x\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	restore := removeScratchTree
+	removeScratchTree = func(tree string) error { return os.RemoveAll(filepath.Join(tree, "world")) }
+	t.Cleanup(func() { removeScratchTree = restore })
+	if res := m.Handle(context.Background(), finalSnapshotCmd()); !res.Success {
+		t.Fatalf("final snapshot = %+v, want success", res)
+	}
+}
+
+// A Worker that dies part-way through removing a stopped server's scratch comes back,
+// and the API, which never got the final snapshot's answer, sends it again. What the
+// removal left is part of a world the store already holds whole, so the repeat must not
+// pack it: an upload of it would replace that world. It is refused as a repeat after a
+// finished removal is.
+func TestRepeatedFinalSnapshotAfterAnInterruptedScratchRemovalIsRefused(t *testing.T) {
+	tr := &fakeTransfer{}
+	m := newManager(t, &fakeDriver{}, nil).WithTransfer(tr)
+	interruptScratchRemoval(t, m)
+
+	restarted := New(map[string]execution.ExecutionDriver{"container": &fakeDriver{}}, m.scratchDir,
+		regionfsck.Checker{}, nil).WithGenerationKey(testGenerationKey).WithTransfer(tr)
+	closeWithTest(t, restarted)
+	res := restarted.Handle(context.Background(), finalSnapshotCmd())
+
+	if res.Success || res.ErrorCode != session.CommandErrorServerNotFound ||
+		!strings.Contains(res.ErrorMessage, "working dir absent") {
+		t.Fatalf("repeated final snapshot after an interrupted scratch removal = %+v, "+
+			"want the working_set_absent refusal", res)
+	}
+	if n := packCount(tr); n != 1 {
+		t.Fatalf("packs = %d, want 1: the repeat packed what the interrupted removal left, "+
+			"and publishing it would replace the whole world in the store", n)
 	}
 }
 
@@ -1058,6 +1104,18 @@ func TestBootReclaimsInterruptedDisplacedSweeps(t *testing.T) {
 			t.Fatalf("boot reclaim removed %s, which is not an interrupted displaced sweep: %v", filepath.Base(p), err)
 		}
 	}
+}
+
+// What an interrupted removal of a stopped server's scratch leaves is deleted at the
+// next Worker boot. Nothing else reclaims it: the id is no longer listed as held, so no
+// per-id pass is offered it again.
+func TestBootReclaimsAnInterruptedScratchRemoval(t *testing.T) {
+	m := newManager(t, &fakeDriver{}, nil).WithTransfer(&fakeTransfer{})
+	interruptScratchRemoval(t, m)
+
+	ReclaimInterruptedDisplacedSweeps(m.scratchDir)
+
+	assertScratchRoot(t, m)
 }
 
 // A .hydrate-<id>-* tree left by an interrupted hydrate — or by a GC path killed
