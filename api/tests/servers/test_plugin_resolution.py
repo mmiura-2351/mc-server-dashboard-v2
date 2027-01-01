@@ -261,6 +261,7 @@ def _version(
     file_content: bytes = b"fabric-api-jar",
     game_versions: list[str] | None = None,
     dependencies: list[CatalogDependency] | None = None,
+    date_published: str = "2024-01-15T12:00:00Z",
 ) -> CatalogVersion:
     return CatalogVersion(
         version_id=version_id,
@@ -277,7 +278,7 @@ def _version(
                 primary=True,
             )
         ],
-        date_published="2024-01-15T12:00:00Z",
+        date_published=date_published,
         dependencies=dependencies or [],
     )
 
@@ -477,6 +478,46 @@ class TestResolveImportsFromCatalog:
         entry = next(e for e in enriched.entries if e.dep_identifier == "fabric-api")
         assert entry.will_import is not None
         assert entry.will_import.version_id == "NEW"
+
+    async def test_of_labels_that_tie_picks_the_latest_published(self) -> None:
+        # The labels differ only in semver build metadata, so they compare equal.
+        # The older build has the larger version_id.
+        sid = ServerId.new()
+        a = _plugin(
+            server_id=sid,
+            mod_identifier="mod-a",
+            dependencies=[_dep("fabric-api", project_id="FABRICAPI")],
+        )
+        plan = resolve_dependencies(
+            server_type="fabric", mc_version="1.20.4", plugins=[a]
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(),
+            versions=[
+                _version(
+                    version_id="NEWER",
+                    version_number="5.13.3-SNAPSHOT+1192",
+                    date_published="2026-12-31T09:23:31.058408Z",
+                ),
+                _version(
+                    version_id="OLDER",
+                    version_number="5.13.3-SNAPSHOT+1177",
+                    date_published="2026-12-23T12:16:34.320591Z",
+                ),
+            ],
+        )
+
+        enriched = await resolve_imports_from_catalog(
+            plan,
+            catalog=catalog,
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[a],
+        )
+        entry = next(e for e in enriched.entries if e.dep_identifier == "fabric-api")
+        assert entry.will_import is not None
+        assert entry.will_import.version_id == "NEWER"
 
     async def test_stays_unresolvable_when_only_out_of_range(self) -> None:
         sid = ServerId.new()

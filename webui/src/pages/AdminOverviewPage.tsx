@@ -8,6 +8,7 @@ import {
   humanizeBytes,
   statusPill,
   workerLoad,
+  workerStatusLabel,
 } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { classifyQueryResult, type QueryResultState } from "../queryState.ts";
@@ -178,7 +179,7 @@ function Loaded({
                   <td className="num">{w.id}</td>
                   <td>
                     <span className={`pill ${statusPill(w.status)}`}>
-                      {w.status}
+                      {workerStatusLabel(w.status, t)}
                     </span>
                   </td>
                   <td className="num">

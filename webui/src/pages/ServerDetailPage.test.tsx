@@ -34,6 +34,7 @@ import {
   t,
 } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
+import { apiEnumValues } from "../test/apiEnum.ts";
 import { meta } from "../test/meta.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
 import { MemoryDataRouter } from "../test/routers.tsx";
@@ -2604,7 +2605,10 @@ describe("ServerDetailPage export (minted grant, #2353)", () => {
         }),
       );
 
-      expect(await screen.findByText(t(key))).toBeInTheDocument();
+      // A text query reads the message's line breaks as spaces.
+      expect(
+        await screen.findByText(t(key).replaceAll("\n", " ")),
+      ).toBeInTheDocument();
       expect(clicks).toHaveLength(0);
     },
   );
@@ -4432,6 +4436,49 @@ describe("ServerDetailPage settings Worker (#4096)", () => {
     expect(mockApi.put).toHaveBeenLastCalledWith(WORKER_PATH, {
       body: JSON.stringify({ worker_id: LISTED }),
     });
+  });
+
+  it("names each status the API defines in Japanese, and an unknown one as sent", async () => {
+    const known = apiEnumValues("fleet/domain/entities.py", "WorkerStatus");
+    const statuses = [...known, "retired"];
+    const idOf = (i: number) => `${i}0000000-0000-4000-8000-000000000000`;
+    routeWorker({
+      admin: true,
+      pin: null,
+      workers: statuses.map((status, i) => ({
+        ...listedWorker(idOf(i)),
+        status,
+      })),
+    });
+    setLanguage("ja");
+    try {
+      renderPage(`/communities/${CID}/servers/${SID}#settings`);
+      const select = (await screen.findByLabelText(
+        t("serverDetail.worker.label"),
+      )) as HTMLSelectElement;
+
+      // The status is what the option's text holds in the {status} slot.
+      const statusShown = (i: number) => {
+        const [before, after] = t("serverDetail.worker.option", {
+          id: shortId(idOf(i)),
+          status: "\0",
+          load: "1 / 4",
+        }).split("\0");
+        const text =
+          [...select.options].find((o) => o.value === idOf(i))?.textContent ??
+          "";
+        expect(text.startsWith(before) && text.endsWith(after)).toBe(true);
+        return text.slice(before.length, text.length - after.length);
+      };
+      known.forEach((_, i) => {
+        expect(statusShown(i)).toMatch(
+          /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u,
+        );
+      });
+      expect(statusShown(known.length)).toBe("retired");
+    } finally {
+      setLanguage("en");
+    }
   });
 });
 

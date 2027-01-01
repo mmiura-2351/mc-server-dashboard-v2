@@ -2007,8 +2007,9 @@ class StartServer:
         files are owed: those of the marks the start read (``owe_again``), and every
         file a group manages, since the launch of another instance may have cleared a
         mark this one never applied. A file no group manages is left as the game left
-        it. That includes one whose last group was detached or deleted, if the launch
-        of another instance cleared the mark that change left.
+        it. That includes one whose last group was detached or deleted, once the
+        mark that change left is cleared: by its own write at rest, by a Files write
+        of the file, or by the launch of another instance.
         """
 
         attached = await self.uow.groups.list_groups_for_server(server_id)

@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
-import { t } from "../i18n/index.ts";
+import { setLanguage, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
+import { apiEnumValues } from "../test/apiEnum.ts";
 import { CommunitySettingsPage } from "./CommunitySettingsPage.tsx";
 
 const CID = "c1";
@@ -132,10 +133,44 @@ describe("CommunityAuditTab", () => {
       await screen.findByText(t("communitySettings.audit.op.server:start")),
     ).toBeInTheDocument();
     expect(screen.getByText("u1")).toBeInTheDocument();
-    expect(screen.getByText("success")).toBeInTheDocument();
+    expect(
+      screen.getByText(t("communitySettings.audit.outcome.success")),
+    ).toBeInTheDocument();
     expect(
       screen.getByText(`${t("communitySettings.audit.targetType.server")}: s1`),
     ).toBeInTheDocument();
+  });
+
+  it("names each outcome the API defines in Japanese, and an unknown one as sent", async () => {
+    const known = apiEnumValues("audit/domain/events.py", "Outcome");
+    routeGet({
+      records: [...known, "partial"].map((outcome) =>
+        record({ id: outcome, outcome, actor_username: `user-${outcome}` }),
+      ),
+    });
+    setLanguage("ja");
+    try {
+      renderPage();
+      await openAuditTab();
+
+      await screen.findByText("user-partial");
+      const column = screen
+        .getAllByRole("columnheader")
+        .findIndex(
+          (th) => th.textContent === t("communitySettings.audit.colOutcome"),
+        );
+      const outcomeOf = (outcome: string) =>
+        screen.getByText(`user-${outcome}`).closest("tr")?.children[column]
+          ?.textContent;
+      for (const outcome of known) {
+        expect(outcomeOf(outcome)).toMatch(
+          /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u,
+        );
+      }
+      expect(outcomeOf("partial")).toBe("partial");
+    } finally {
+      setLanguage("en");
+    }
   });
 
   it("carries the full value as a hover title on the long-value cells", async () => {
