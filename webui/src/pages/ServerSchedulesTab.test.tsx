@@ -1602,6 +1602,106 @@ describe("ServerSchedulesTab next-runs preview", () => {
   });
 });
 
+describe("ServerSchedulesTab times", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("shows a run at one time, in the schedule's zone, and names that zone", async () => {
+    // A viewer in Tokyo, a schedule in New York: 09:00 UTC is 04:00 there.
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    const zone = "America/New_York";
+    const at = "2027-01-02T09:00:00Z";
+    routeGet({
+      schedules: [
+        schedule({ timezone: zone, next_run_at: at, last_run_at: at }),
+      ],
+      runs: [run({ started_at: at, finished_at: at })],
+    });
+    routePost({ preview: { next_runs: [at] } });
+    renderTab(canFor(ALL_CODES));
+
+    const row = (await screen.findByText("nightly backup")).closest(
+      "tr",
+    ) as HTMLElement;
+    const heads = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    const cell = (key: TranslationKey) =>
+      row.children[heads.indexOf(t(key))].textContent;
+    expect(cell("schedules.col.timezone")).toBe(zone);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: t("schedules.history") }),
+    );
+    const history = await screen.findByRole("dialog");
+    const runRow = await waitFor(() => {
+      const found = history.querySelector("tbody tr");
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(
+      within(history).getByText(t("schedules.timesIn", { zone })),
+    ).toBeInTheDocument();
+    const runTimes = [...runRow.children].slice(2).map((c) => c.textContent);
+    fireEvent.click(
+      within(history).getAllByRole("button", { name: t("common.close") })[0],
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: t("schedules.edit") }));
+    const preview = await screen.findByTestId("next-runs-preview");
+    const item = await within(preview).findByRole("listitem");
+    expect(
+      within(preview).getByText(t("schedules.timesIn", { zone })),
+    ).toBeInTheDocument();
+
+    expect(item.textContent).toMatch(/\b4:00:00\b/);
+    expect([
+      cell("schedules.col.lastRun"),
+      cell("schedules.col.nextRun"),
+      ...runTimes,
+    ]).toEqual([
+      item.textContent,
+      item.textContent,
+      item.textContent,
+      item.textContent,
+    ]);
+  });
+
+  it("tells apart the two passes of the hour a DST change repeats", async () => {
+    routeGet({
+      schedules: [
+        schedule({
+          timezone: "America/New_York",
+          cron: "0 * * * *",
+          interval_seconds: null,
+        }),
+      ],
+    });
+    // 00:00, 01:00 (EDT), 01:00 (EST) and 02:00 in New York on 2026-11-01.
+    routePost({
+      preview: {
+        next_runs: [
+          "2026-11-01T04:00:00Z",
+          "2026-11-01T05:00:00Z",
+          "2026-11-01T06:00:00Z",
+          "2026-11-01T07:00:00Z",
+        ],
+      },
+    });
+    renderTab(canFor(ALL_CODES));
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("schedules.edit") }),
+    );
+    const preview = await screen.findByTestId("next-runs-preview");
+    const items = await waitFor(() => {
+      const found = within(preview).getAllByRole("listitem");
+      expect(found).toHaveLength(4);
+      return found.map((li) => li.textContent);
+    });
+    expect(new Set(items).size).toBe(4);
+  });
+});
+
 describe("ServerSchedulesTab timezone select", () => {
   it("offers only a short curated list of major timezones", async () => {
     routeGet({ schedules: [] });
