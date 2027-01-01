@@ -1171,6 +1171,17 @@ of a single-file write (Section 4.4), and re-running
 then on a periodic loop (`storage_sweep.interval_seconds`, daily by default;
 CONFIGURATION.md Section 5.15).
 
+**A pointer the sweep cannot read** (issue #6049). On the object backend, a
+pointer that the store answers with a fault (a 5xx), or whose body does not
+parse, names no live snapshot. The sweep then cannot tell that server's orphans
+from its live snapshot, so it logs an ERROR naming the server, keeps every
+snapshot of it, and goes on with the next server. One damaged pointer therefore
+does not stop the API from starting. The server's `incoming/` leftovers, which
+the listing returns before its snapshots, are still reclaimed. A store that
+gives no answer at all (a refused connection or a timeout) still ends the pass:
+at startup the API then does not start, and the sweep loop logs the failed pass
+and runs again at its next interval.
+
 **The snapshot a publish is still filling** (#3893). Until its flip, a publish's
 new `snapshots/<snapshot-id>/` is named by no pointer, so it looks like an
 orphan. On the object backend that lasts for the whole server-side copy, minutes
