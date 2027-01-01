@@ -1208,7 +1208,7 @@ function PluginResolveModal({
   serverAtRest: boolean;
   noun: ContentNoun;
   nameOf: (modId: string) => string;
-  /** The apply was answered, whether or not this dialog is still open. */
+  /** The apply succeeded, whether or not this dialog is still open. */
   onApplied: () => void;
   onClose: () => void;
   onError: (error: unknown) => void;
@@ -1573,7 +1573,7 @@ function ModrinthBrowser({
   serverAtRest: boolean;
   noun: ContentNoun;
   plugins: PluginResponse[];
-  /** An install was answered, whether or not this browser is still open. */
+  /** An install succeeded, whether or not this browser is still open. */
   onInstalled: () => void;
   onUpdate: (plugin: PluginResponse, versionId: string) => void;
   updating: boolean;
