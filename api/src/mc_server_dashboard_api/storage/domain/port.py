@@ -164,9 +164,11 @@ class WorkingSetView(abc.ABC):
         miss of a file deleted on its own, so a walk cannot tell from its reads that
         it lost the rest. A prune that finds the ``current`` pointer advances the
         generation, then removes the pointer, and only then any file. So asked after
-        a walk's last read: no pointer under a generation above 0 is the prune, which
-        may have removed files the walk missed, and a pointer still there means it
-        removed none. A server that was never published, with no pointer at
+        a walk's last read, a pointer still there means the prune removed nothing.
+        No pointer under a generation above 0 is the prune, which may have removed
+        files the walk missed. It is also a first publish caught between its
+        generation bump and its pointer, which leaves a view opened before it
+        nothing to read. A server that was never published, with no pointer at
         generation 0, is not pruned.
         """
 
