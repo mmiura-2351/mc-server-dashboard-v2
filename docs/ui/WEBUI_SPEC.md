@@ -2198,12 +2198,12 @@ numbers): the UI for the general scheduler.
 - Times: every time on the tab is in the schedule's own zone, the one its
   cadence is in, and not the viewer's: the last and next run, the run
   history's started and finished, and the dialog's next-runs preview, which
-  uses the zone chosen in the dialog. Each time ends with the zone's short
-  name in the viewer's locale: an abbreviation such as `EST` or `EDT` where
-  the locale has one, and the UTC offset such as `GMT-5` where it has none.
-  So the two passes of the hour that a DST change repeats read apart. The
-  table's timezone column names the zone of its row's times; the run history
-  and the preview each say "Times are in <zone>." above theirs.
+  uses the zone chosen in the dialog. Each time shows the zone's short name
+  in the viewer's locale, kept on one line: an abbreviation such as `EST` or
+  `EDT` where the locale has one, and the UTC offset such as `GMT-5` where it
+  has none. So the two passes of the hour that a DST change repeats read
+  apart. The table's timezone column names the zone of its row's times; the
+  run history and the preview each say "Times are in <zone>." above theirs.
 - Create/edit dialog: name; action select (create only — the action is
   immutable; the edit dialog disables it and points at delete + recreate);
   cadence = interval (minutes/hours) XOR cron expression; IANA timezone select

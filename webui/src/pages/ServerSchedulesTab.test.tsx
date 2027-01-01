@@ -206,7 +206,7 @@ describe("ServerSchedulesTab table", () => {
     expect(
       screen.getByText(t("schedules.cadence.everyHours", { count: 1 })),
     ).toBeInTheDocument();
-    expect(screen.getByText("UTC")).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "UTC" })).toBeInTheDocument();
     expect(
       screen.getByLabelText(
         t("schedules.enabledLabel", { name: "nightly backup" }),

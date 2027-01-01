@@ -17,7 +17,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { backupStatsKey, backupsKey } from "../api/backupQueryKeys.ts";
 import { ApiError, api } from "../api/client.ts";
@@ -1741,19 +1741,42 @@ function intervalToForm(seconds: number): {
 
 /**
  * Format an ISO datetime in the given IANA timezone (the schedule's zone),
- * ending with the zone's short name in the viewer's locale ("EST", "EDT",
- * "GMT+9"), so the two passes of an hour a DST change repeats read apart.
+ * with the zone's short name in the viewer's locale ("EST", "EDT", "GMT+9"),
+ * so the two passes of an hour a DST change repeats read apart. The name is
+ * kept on one line, as a browser may break "GMT-5" after its minus sign.
  */
-function formatInTimezone(iso: string, tz: string): string {
+function formatInTimezone(iso: string, tz: string): ReactNode {
+  const options: Intl.DateTimeFormatOptions = {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+    timeZoneName: "short",
+  };
+  let format: Intl.DateTimeFormat;
   try {
-    return new Date(iso).toLocaleString(undefined, {
-      timeZone: tz,
-      timeZoneName: "short",
-    });
+    format = new Intl.DateTimeFormat(undefined, { ...options, timeZone: tz });
   } catch {
     // Invalid zone (shouldn't happen, but fall back to browser-local).
-    return new Date(iso).toLocaleString(undefined, { timeZoneName: "short" });
+    format = new Intl.DateTimeFormat(undefined, options);
   }
+  const date = new Date(iso);
+  // format() is the text toLocaleString gives; formatToParts only finds the
+  // name in it, as its parts keep a narrow no-break space before AM/PM.
+  const text = format.format(date);
+  const zone =
+    format.formatToParts(date).find((part) => part.type === "timeZoneName")
+      ?.value ?? "";
+  const at = text.lastIndexOf(zone);
+  return (
+    <>
+      {text.slice(0, at)}
+      <span className="zone-name">{zone}</span>
+      {text.slice(at + zone.length)}
+    </>
+  );
 }
 
 type PreviewError = FormError<"cadence" | "timezone">;

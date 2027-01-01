@@ -15,7 +15,8 @@ const API_URL = process.env.MCD_E2E_API_URL ?? "http://127.0.0.1:8000";
 // Section 8), in English and Japanese. The browser answers each table's read
 // with long values: a 20-character name, a long join address, a long time zone
 // and an IPv6 address. In the cards that scroll their table, the control Tab
-// reaches shows whole.
+// reaches shows whole. Each time in the Schedules table keeps its zone name,
+// such as "GMT-5", on one line.
 
 const NAME = "minecraft_builder_20";
 const EMAIL = "minecraft.builder.twenty@mail.example.org";
@@ -92,6 +93,29 @@ function overlaps(table: Element): string[] {
         );
       }
     }
+  }
+  return found;
+}
+
+// The Last run and Next run cells of the Schedules table whose zone name, the
+// text after the cell's last space, runs over two lines.
+function splitZones(table: Element): string[] {
+  const found: string[] = [];
+  for (const cell of table.querySelectorAll(
+    "tbody td:nth-child(6), tbody td:nth-child(7)",
+  )) {
+    const tops: number[] = [];
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      for (let i = 0; i < (node.textContent ?? "").length; i++) {
+        const range = document.createRange();
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        tops.push(Math.round(range.getBoundingClientRect().top));
+      }
+    }
+    const text = cell.textContent ?? "";
+    if (new Set(tops.slice(text.search(/\S+$/))).size > 1) found.push(text);
   }
   return found;
 }
@@ -209,10 +233,13 @@ for (const lang of ["en", "ja"] as const) {
           })),
         },
         "/schedules": [
-          ["restart", "0 4 * * *"],
-          ["command", "30 23 * * 1,3,5"],
-          ["backup", "15 */6 * * *"],
-        ].map(([action, cron], i) => ({
+          ["restart", "0 4 * * *", TIMEZONE, AT],
+          ["command", "30 23 * * 1,3,5", TIMEZONE, AT],
+          ["backup", "15 */6 * * *", TIMEZONE, AT],
+          // 04:00 in New York: a one-digit hour leaves room for the start of
+          // the zone name on the time's line.
+          ["restart", "0 4 * * *", "America/New_York", "2027-01-02T09:00:00Z"],
+        ].map(([action, cron, timezone, at], i) => ({
           id: `00000000-0000-4000-8000-00000000001${i}`,
           server_id: serverId,
           name: NAME,
@@ -220,11 +247,11 @@ for (const lang of ["en", "ja"] as const) {
           command: action === "command" ? "say hello" : null,
           cron,
           interval_seconds: null,
-          timezone: TIMEZONE,
+          timezone,
           enabled: true,
           only_when_running: null,
-          last_run_at: AT,
-          next_run_at: AT,
+          last_run_at: at,
+          next_run_at: at,
           created_at: AT,
           created_by: adminId,
           updated_at: AT,
@@ -288,6 +315,15 @@ for (const lang of ["en", "ja"] as const) {
       await checkFocus(page, "Backups", ".backups-table");
       await page.goto(`${detail}#schedules`);
       await check(page, "Schedules", ".schedules-table table");
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: 900 });
+        expect
+          .soft(
+            await page.locator(".schedules-table table").evaluate(splitZones),
+            `Schedules ${width}px zone names`,
+          )
+          .toEqual([]);
+      }
       await checkFocus(page, "Schedules", ".schedules-table");
       await page.goto(`${detail}#players`);
       await check(page, "Players", "table.sessions-table");
