@@ -41,6 +41,7 @@ import zoneinfo
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.control_plane import (
     MAX_CONSOLE_LINE_BYTES,
@@ -54,7 +55,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PermissionDeniedError,
     ScheduleNameAlreadyExistsError,
     ScheduleNotFoundError,
-    ServerNotFoundError,
 )
 from mc_server_dashboard_api.servers.domain.next_run_calculator import (
     NextRunCalculator,
@@ -112,21 +112,13 @@ async def _authorize_write(authorize: Authorize, action: ScheduleAction) -> None
             raise PermissionDeniedError(code)
 
 
-async def _require_server(
-    uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
-) -> None:
-    server = await uow.servers.get_by_id(server_id)
-    if server is None or server.community_id != community_id:
-        raise ServerNotFoundError(str(server_id.value))
-
-
 async def _load_schedule(
     uow: UnitOfWork,
     community_id: CommunityId,
     server_id: ServerId,
     schedule_id: ScheduleId,
 ) -> Schedule:
-    await _require_server(uow, community_id, server_id)
+    await load_server(uow, community_id, server_id)
     schedule = await uow.schedules.get_by_id(schedule_id)
     if schedule is None or schedule.server_id != server_id:
         raise ScheduleNotFoundError(str(schedule_id.value))
@@ -146,7 +138,7 @@ async def _load_schedule_ref(
     resolves for a delete.
     """
 
-    await _require_server(uow, community_id, server_id)
+    await load_server(uow, community_id, server_id)
     ref = await uow.schedules.get_ref(schedule_id)
     if ref is None or ref.server_id != server_id:
         raise ScheduleNotFoundError(str(schedule_id.value))
@@ -322,7 +314,7 @@ class CreateSchedule:
         created_by: uuid.UUID | None = None,
     ) -> Schedule:
         async with self.uow:
-            await _require_server(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
             await _authorize_write(authorize, action)
             now = self.clock.now()
             schedule = new_schedule(
@@ -372,7 +364,7 @@ class ListSchedules:
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> list[Schedule]:
         async with self.uow:
-            await _require_server(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
             return await self.uow.schedules.list_for_server(server_id)
 
 

@@ -81,6 +81,7 @@ from mc_server_dashboard_api.servers.application.import_detection import (
     detected_mc_version,
     detected_server_type,
 )
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.application.plugin_cache import (
     ingest_into_cache,
@@ -583,15 +584,6 @@ def _refuse_a_costly_directory(content: BinaryIO, *, max_entries: int) -> None:
             raise FileTooLargeError(str(directory_bytes(archive)))
 
 
-async def _load(
-    uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
-) -> Server:
-    server = await uow.servers.get_by_id(server_id)
-    if server is None or server.community_id != community_id:
-        raise ServerNotFoundError(str(server_id.value))
-    return server
-
-
 async def _refuse_past_the_import_caps(
     file_store: FileStore,
     *,
@@ -697,7 +689,7 @@ async def _read_whole(
     finished = False
     while True:
         async with uow:
-            server = await _load(uow, community_id, server_id)
+            server = await load_server(uow, community_id, server_id)
             plugins = await uow.plugins.list_for_server(server_id)
             schedules = (
                 await uow.schedules.list_for_server(server_id)

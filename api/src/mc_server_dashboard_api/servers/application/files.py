@@ -84,6 +84,7 @@ from mc_server_dashboard_api.servers.application.command_dispatch import (
 from mc_server_dashboard_api.servers.application.groups import (
     clear_marks_of_unmanaged_files,
 )
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.platform_properties import (
     refuse_platform_key_change,
 )
@@ -113,7 +114,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
-    ServerNotFoundError,
     ServerNotStoppedError,
     UnreadableArchiveError,
     UnsupportedPluginServerTypeError,
@@ -274,15 +274,6 @@ MAX_SEARCH_SCANNED = 10_000
 # Cloudflare tunnel gives up on a response (WEBUI_SPEC.md Section 6.3), so that the
 # user gets what was found, also with the time that the checks before it take.
 MAX_SEARCH_SECONDS = 60.0
-
-
-async def _load(
-    uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
-) -> Server:
-    server = await uow.servers.get_by_id(server_id)
-    if server is None or server.community_id != community_id:
-        raise ServerNotFoundError(str(server_id.value))
-    return server
 
 
 def _refuse_root(rel_path: str) -> None:
@@ -694,7 +685,7 @@ class ReadFile:
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> bytes:
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
 
         if server.is_at_rest():
             return await self.file_store.read_file(
@@ -778,7 +769,7 @@ class ListDir:
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> DirListing:
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
 
         if server.is_at_rest():
             entries = await self.file_store.list_dir(
@@ -861,13 +852,13 @@ class WriteFile:
 
         # Another community's server is not found before the lock.
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the Storage
         # write: a start that flips desired=running must serialize with an at-rest edit,
         # not race the authoritative write. The running branch takes it too.
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
+                server = await load_server(self.uow, community_id, server_id)
 
             _guard_content_dir(server.server_type, rel_path)
             if _is_root_server_properties(rel_path):
@@ -1090,7 +1081,7 @@ class ListFileVersions:
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> list[ListedFileVersion]:
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
         versions = [
             version
             if version.origin is None
@@ -1140,7 +1131,7 @@ class ReadFileVersion:
         version_id: str,
     ) -> bytes:
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
         return await self.file_store.read_version(
             community_id=community_id,
             server_id=server_id,
@@ -1185,12 +1176,12 @@ class RollbackFile:
         _refuse_dir_marker_name(rel_path)
         # Another community's server is not found before the lock.
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the republish
         # so a concurrent start cannot race the rollback.
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
+                server = await load_server(self.uow, community_id, server_id)
             if not server.is_quiescent():
                 raise server.not_quiescent_error(ServerNotStoppedError)
             _guard_content_dir(server.server_type, rel_path)
@@ -1768,7 +1759,9 @@ class UploadFile:
 
         # Another community's server is not found before the lock.
         async with self.uow:
-            server_type = (await _load(self.uow, community_id, server_id)).server_type
+            server_type = (
+                await load_server(self.uow, community_id, server_id)
+            ).server_type
         targets: _TargetTree = {}
         properties: list[SpilledMember] = []
         with ArchiveSpill() if extract else nullcontext(None) as spill:
@@ -1839,7 +1832,7 @@ class UploadFile:
             # writing into the authoritative copy.
             async with self.lifecycle_lock.hold(server_id) as lock:
                 async with self.uow:
-                    server = await _load(self.uow, community_id, server_id)
+                    server = await load_server(self.uow, community_id, server_id)
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
 
@@ -2057,7 +2050,7 @@ class DownloadFile:
         self, community_id: CommunityId, server_id: ServerId
     ) -> None:
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
         if not server.is_at_rest():
             raise ServerFilesUnsettledError(str(server_id.value))
 
@@ -2203,12 +2196,12 @@ class DeleteFile:
         _refuse_root(rel_path)
         # Another community's server is not found before the lock.
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the delete so
         # a concurrent start cannot race the mutation.
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
+                server = await load_server(self.uow, community_id, server_id)
             if not server.is_quiescent():
                 raise server.not_quiescent_error(ServerFilesUnsettledError)
 
@@ -2307,12 +2300,12 @@ class MakeDir:
         _judge_made_dir(self.file_store, rel_path)
         # Another community's server is not found before the lock.
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the make-dir
         # so a concurrent start cannot race the mutation.
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
+                server = await load_server(self.uow, community_id, server_id)
             if not server.is_quiescent():
                 raise server.not_quiescent_error(ServerFilesUnsettledError)
             _guard_content_dir(server.server_type, rel_path)
@@ -2420,12 +2413,12 @@ class RenameFile:
         _refuse_dir_marker_name(to_path)
         # Another community's server is not found before the lock.
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the move so a
         # concurrent start cannot race it.
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
+                server = await load_server(self.uow, community_id, server_id)
             if not server.is_quiescent():
                 raise server.not_quiescent_error(ServerFilesUnsettledError)
 
@@ -2724,6 +2717,6 @@ class SearchFiles:
         self, community_id: CommunityId, server_id: ServerId
     ) -> None:
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
         if not server.is_at_rest():
             raise ServerFilesUnsettledError(str(server_id.value))

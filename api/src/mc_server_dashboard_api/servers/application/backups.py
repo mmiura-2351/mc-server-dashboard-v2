@@ -104,6 +104,7 @@ from mc_server_dashboard_api.servers.application.files import (
     _refuse_dir_at_root_properties,
     _refuse_reserved_root_name,
 )
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.manage_server import (
     config_after_restore,
 )
@@ -171,7 +172,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     RetentionAlreadySetError,
     ServerBusyError,
     ServerFileNotFoundError,
-    ServerNotFoundError,
     ServerNotStoppedError,
     StoreNotOwnedError,
     UnsupportedPluginServerTypeError,
@@ -277,15 +277,6 @@ _DISCARDS: set[asyncio.Task[None]] = set()
 _UNSOUND_HEALTH = frozenset({BackupHealth.UNREADABLE, BackupHealth.QUARANTINED})
 
 
-async def _load(
-    uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
-) -> Server:
-    server = await uow.servers.get_by_id(server_id)
-    if server is None or server.community_id != community_id:
-        raise ServerNotFoundError(str(server_id.value))
-    return server
-
-
 def _is_running(server: Server) -> bool:
     return (
         server.desired_state is DesiredState.RUNNING
@@ -326,14 +317,14 @@ class CreateBackup:
     ) -> Backup:
         # Another community's server is not found before the lock.
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check, the (possibly
         # running-path snapshot) source preparation, and the archive of ``current``: a
         # lock-holding restore that republishes ``current`` mid-tar would otherwise tear
         # the archive.
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
+                server = await load_server(self.uow, community_id, server_id)
 
             running = _is_running(server)
             if running:
@@ -572,7 +563,7 @@ class ListBackups:
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> list[ListedBackup]:
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
             rows = await self.uow.backups.list_for_server(server_id)
         rows = await _backfill_null_sizes(
             self.uow, self.backup_store, community_id, server_id, rows
@@ -706,7 +697,7 @@ class RestoreBackup:
     ) -> RestoreResult:
         # Another community's server is not found before the lock.
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check, the Storage
         # republish, and the quarantine commit: a start that flips desired=running must
         # serialize with this restore, not race the ``current`` republish underneath it.
@@ -722,7 +713,7 @@ class RestoreBackup:
         try:
             async with self.lifecycle_lock.hold(server_id) as lock:
                 async with self.uow:
-                    server = await _load(self.uow, community_id, server_id)
+                    server = await load_server(self.uow, community_id, server_id)
                     backup = await self.uow.backups.get_by_id(backup_id)
                     if backup is None or backup.server_id != server_id:
                         raise BackupNotFoundError(str(backup_id.value))
@@ -897,7 +888,7 @@ class RestoreBackup:
 
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
+                server = await load_server(self.uow, community_id, server_id)
             if not server.is_quiescent():
                 return
             if not server.restore_incomplete:
@@ -1084,7 +1075,7 @@ class RestoreBackup:
         """
 
         async with self.uow:
-            server = await _load(self.uow, server.community_id, server.id)
+            server = await load_server(self.uow, server.community_id, server.id)
             # The file can be 4 MiB, so it is parsed on a thread.
             config = await asyncio.to_thread(
                 config_after_restore,
@@ -1671,14 +1662,14 @@ class DeleteBackup:
     ) -> None:
         # Another community's server is not found before the lock.
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the archive delete and the row
         # delete: a concurrent restore that republishes from this same backup, or a
         # delete-server pruning the working set, must serialize with the archive removal
         # rather than race it across the two transactions.
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                await _load(self.uow, community_id, server_id)
+                await load_server(self.uow, community_id, server_id)
                 backup = await self.uow.backups.get_by_id(backup_id)
                 if backup is None or backup.server_id != server_id:
                     raise BackupNotFoundError(str(backup_id.value))
@@ -1772,7 +1763,7 @@ class PruneScheduledBackups:
     ) -> list[Backup]:
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
+                server = await load_server(self.uow, community_id, server_id)
                 rows = await self.uow.backups.list_for_server(server_id)
             if server.backup_retention is None:
                 return []
@@ -2143,7 +2134,7 @@ class SetBackupRetention:
             keep_last=keep_last, daily=daily, weekly=weekly, monthly=monthly
         )
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
             written = await self.uow.servers.update_backup_retention(
                 server_id, policy.to_json(), only_if_unset=only_if_unset
             )
@@ -2167,7 +2158,7 @@ class ClearBackupRetention:
 
     async def __call__(self, *, community_id: CommunityId, server_id: ServerId) -> None:
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
             await self.uow.servers.update_backup_retention(server_id, None)
             await self.uow.commit()
 
@@ -2181,7 +2172,7 @@ async def _load_backup(
     """Load a community-scoped backup, 404ing an unknown or cross-server id."""
 
     async with uow:
-        await _load(uow, community_id, server_id)
+        await load_server(uow, community_id, server_id)
         backup = await uow.backups.get_by_id(backup_id)
         if backup is None or backup.server_id != server_id:
             raise BackupNotFoundError(str(backup_id.value))
@@ -2364,7 +2355,7 @@ class UploadBackup:
 
         # Another community's server is not found before the lock.
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the server check, the archive write
         # and the row commit, as CreateBackup does. Without it a DeleteServer landing
         # between the check and the write prunes the server's storage and removes it,
@@ -2372,7 +2363,7 @@ class UploadBackup:
         # received, so the lock never waits on the client's network.
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                await _load(self.uow, community_id, server_id)
+                await load_server(self.uow, community_id, server_id)
 
             # Store the archive BEFORE recording its row, as CreateBackup does. The
             # archive is stored verbatim, so its size is the body's and needs no read
@@ -2446,7 +2437,7 @@ class ServerBackupStatistics:
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> BackupStatistics:
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
             rows = await self.uow.backups.list_for_server(server_id)
         rows = await _backfill_null_sizes(
             self.uow, self.backup_store, community_id, server_id, rows

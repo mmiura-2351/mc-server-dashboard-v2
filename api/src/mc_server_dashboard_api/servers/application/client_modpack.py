@@ -18,6 +18,7 @@ from mc_server_dashboard_api.servers.application.client_modpack_zip import (
     stream_client_modpack,
     stream_zip,
 )
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.mrpack import (
     INDEX_FILENAME,
     LOADER_IDS,
@@ -27,7 +28,6 @@ from mc_server_dashboard_api.servers.domain.catalog_provider import CatalogProvi
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
-    ServerNotFoundError,
     UnsupportedPluginServerTypeError,
 )
 from mc_server_dashboard_api.servers.domain.loader_versions import LoaderVersions
@@ -49,9 +49,7 @@ def _is_client_mod(plugin: ServerPlugin) -> bool:
 async def _client_mods(
     uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
 ) -> tuple[Server, list[ServerPlugin]]:
-    server = await uow.servers.get_by_id(server_id)
-    if server is None or server.community_id != community_id:
-        raise ServerNotFoundError(str(server_id.value))
+    server = await load_server(uow, community_id, server_id)
     # Refuses a server type that takes no plugins.
     content_dir_for_server_type(server.server_type)
     plugins = await uow.plugins.list_for_server(server_id)
