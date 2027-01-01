@@ -17,10 +17,10 @@ const API_URL = process.env.MCD_E2E_API_URL ?? "http://127.0.0.1:8000";
 // and an IPv6 address.
 
 const NAME = "minecraft_builder_20";
-const EMAIL = "minecraft.builder.twenty@example-community.org";
-const JOIN_HOSTNAME = "survival-world.play.example-community.net";
+const EMAIL = "minecraft.builder.twenty@mail.example.org";
+const JOIN_HOSTNAME = "survival-world.minecraft-club.example.net";
 const TIMEZONE = "America/Los_Angeles";
-const IPV6 = "2400:4051:a1c0:2f00:8d4c:e7a2:5b1f:9c3e";
+const IPV6 = "2001:db8:85a3:1f2e:8d4c:e7a2:5b1f:9c3e";
 const AT = "2026-12-31T23:59:59Z";
 const WIDTHS = [768, 1024, 1280];
 

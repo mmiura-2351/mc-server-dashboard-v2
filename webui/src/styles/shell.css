@@ -622,8 +622,9 @@ body.col-resizing {
 }
 /* A button is as wide as its text even as a block, so a long join address would
  * run into the next column. The button is at most the cell's width, and a
- * longer address is cut with an ellipsis: the button's title holds the full
- * value, and a click copies it. */
+ * longer address is cut with an ellipsis. A click copies the address; the Java
+ * button's title holds it in full, and the Bedrock button's title names the
+ * port. */
 .dashboard-table table.data td .copyable {
   display: block;
   max-width: 100%;
