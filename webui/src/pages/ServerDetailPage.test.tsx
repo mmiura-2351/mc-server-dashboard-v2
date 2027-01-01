@@ -1384,30 +1384,30 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
   // Both the words of a known reason and the status of one this client does not
   // word name the reason the API sent. A start on that same Worker loses the
   // working set too while a player-group change is owed, unless that Worker
-  // finds the files damaged and keeps them.
+  // finds the files damaged and keeps them. A delete loses it as well.
   it.each([
     [
       "en",
       "transfer_failed",
-      /transfer_failed.*Host 9d4adc8c still holds.*starts on another host.*If it starts on the same host.*player-group change.*If that host finds the files damaged, it keeps them.*platform administrator has recovered the world/,
+      /transfer_failed.*Host 9d4adc8c still holds.*starts on another host.*If it starts on the same host.*player-group change.*Deleting the server also loses the changes since the last snapshot\..*If that host finds the files damaged, it keeps them.*platform administrator has recovered the world/,
     ],
     [
       "en",
       "invalid_state",
-      /invalid_state.*Host 9d4adc8c still holds.*starts on another host.*If it starts on the same host.*player-group change.*If that host finds the files damaged, it keeps them.*platform administrator has recovered the world/,
+      /invalid_state.*Host 9d4adc8c still holds.*starts on another host.*If it starts on the same host.*player-group change.*Deleting the server also loses the changes since the last snapshot\..*If that host finds the files damaged, it keeps them.*platform administrator has recovered the world/,
     ],
     [
       "ja",
       "transfer_failed",
-      /transfer_failed.*ホスト 9d4adc8c に残っています.*別のホストで起動すると.*元のホストで起動しても.*プレイヤーグループ.*元のホストがファイルの破損を検出した場合は、ファイルを保持し.*プラットフォーム管理者がワールドを復旧するまで/,
+      /transfer_failed.*ホスト 9d4adc8c に残っています.*別のホストで起動すると.*元のホストで起動しても.*プレイヤーグループ.*サーバーを削除した場合も、前回のスナップショット以降の変更は失われます。.*元のホストがファイルの破損を検出した場合は、ファイルを保持し.*プラットフォーム管理者がワールドを復旧するまで/,
     ],
     [
       "ja",
       "invalid_state",
-      /invalid_state.*ホスト 9d4adc8c に残っています.*別のホストで起動すると.*元のホストで起動しても.*プレイヤーグループ.*元のホストがファイルの破損を検出した場合は、ファイルを保持し.*プラットフォーム管理者がワールドを復旧するまで/,
+      /invalid_state.*ホスト 9d4adc8c に残っています.*別のホストで起動すると.*元のホストで起動しても.*プレイヤーグループ.*サーバーを削除した場合も、前回のスナップショット以降の変更は失われます。.*元のホストがファイルの破損を検出した場合は、ファイルを保持し.*プラットフォーム管理者がワールドを復旧するまで/,
     ],
   ] as const)(
-    "names the reason, the Worker that holds the working set, and a start there that loses it (%s, %s)",
+    "names the reason, the Worker that holds the working set, and a start there or a delete that loses it (%s, %s)",
     async (language, reason, body) => {
       mockApi.get.mockResolvedValue(failed(reason));
       setLanguage(language);
@@ -5031,6 +5031,53 @@ describe("ServerDetailPage delete (typed confirm)", () => {
       t("serverDetail.danger.deleteNotAtRest"),
     );
   });
+
+  // A server released without a confirmed final save may have its newest world
+  // only on the host that held it, and the delete packs the stored world and
+  // removes that host's copy. The dialog says so only while the failure is
+  // recorded.
+  it.each([
+    ["en", "transfer_failed", true],
+    ["en", null, false],
+    ["ja", "transfer_failed", true],
+    ["ja", null, false],
+  ] as const)(
+    "says the delete loses the changes since the last snapshot only while the final save is unconfirmed (%s, %s)",
+    async (language, failure, warns) => {
+      routeGet({
+        srv: {
+          observed_state: "stopped",
+          desired_state: "stopped",
+          assigned_worker_id: null,
+          final_snapshot_failure: failure,
+          final_snapshot_failed_worker_id: failure === null ? null : "worker-a",
+        },
+      });
+      setLanguage(language);
+      try {
+        renderPage();
+        await screen.findByText("survival");
+        openSettings();
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: t("serverDetail.danger.deleteButton"),
+          }),
+        );
+        const dialog = screen.getByRole("dialog", {
+          name: t("serverDetail.delete.dialogTitle"),
+        });
+        const loss = {
+          en: /deleting the server loses the changes since the last snapshot/,
+          ja: /削除すると前回のスナップショット以降の変更は失われます/,
+        }[language];
+        expect(loss.test(dialog.textContent ?? "")).toBe(warns);
+      } finally {
+        act(() => {
+          setLanguage("en");
+        });
+      }
+    },
+  );
 
   // The cache can still show the server released when the API finds it
   // assigned; the refusal toasts the one neutral release message every surface
