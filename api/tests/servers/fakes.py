@@ -119,6 +119,7 @@ from mc_server_dashboard_api.servers.domain.notifier import ServerNotifier
 from mc_server_dashboard_api.servers.domain.plugin import (
     CATALOG_SOURCES,
     PluginId,
+    PluginSource,
     ServerPlugin,
     has_enabled_geyser,
     row_before_change,
@@ -2058,6 +2059,19 @@ class FakePluginRepository(PluginRepository):
                     source_version_id=plugin.source_version_id,
                     version_number=plugin.version_number,
                 )
+        return None
+
+    async def find_catalog_version_by_sha512(
+        self, checksum_sha512: str, *, source: PluginSource, project_id: str
+    ) -> tuple[str, str | None] | None:
+        for plugin in self.by_id.values():
+            if (
+                plugin.checksum_sha512 == checksum_sha512
+                and plugin.source is source
+                and plugin.source_project_id == project_id
+                and plugin.source_version_id is not None
+            ):
+                return plugin.source_version_id, plugin.version_number
         return None
 
     async def find_sha256_by_sha512(self, checksum_sha512: str) -> str | None:

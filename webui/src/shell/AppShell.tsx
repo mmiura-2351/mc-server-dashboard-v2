@@ -14,6 +14,7 @@ import {
   t,
 } from "../i18n/index.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
+import { useCanCode } from "../permissions/useCan.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { dashboardPath, LANDING_PATH } from "../routes.ts";
 
@@ -28,12 +29,16 @@ interface NavSpec {
   labelKey: TranslationKey;
 }
 
-// Community-scoped nav for the community `cid`.
-function communityNav(cid: string): NavSpec[] {
+// Community-scoped nav for the community `cid`. Create server is listed only
+// for a member with `server:create` (WEBUI_SPEC.md 7.3).
+function communityNav(cid: string, canCreate: boolean): NavSpec[] {
   const base = dashboardPath(cid);
+  const create: NavSpec[] = canCreate
+    ? [{ to: `${base}/servers/new`, icon: "+", labelKey: "nav.createServer" }]
+    : [];
   return [
     { to: base, icon: "▦", labelKey: "nav.dashboard" },
-    { to: `${base}/servers/new`, icon: "+", labelKey: "nav.createServer" },
+    ...create,
     { to: `${base}/settings`, icon: "⚙", labelKey: "nav.settings" },
   ];
 }
@@ -187,6 +192,9 @@ function StorageBanner() {
 
 export function AppShell() {
   const { communityId } = useActiveCommunity();
+  // Denied while the permission set loads: the link stays hidden until the set
+  // allows it.
+  const canCreate = useCanCode("server:create");
   // The admin nav group renders only for platform admins. Same shared
   // current-user query the admin-route guard reads, so there is one fetch.
   const isAdmin = useCurrentUser().data?.is_platform_admin === true;
@@ -203,7 +211,7 @@ export function AppShell() {
           {communityId === null ? (
             <div className="nav-hint">{t("shell.noCommunities")}</div>
           ) : (
-            communityNav(communityId).map((item) => (
+            communityNav(communityId, canCreate).map((item) => (
               <NavItem key={item.to} {...item} />
             ))
           )}

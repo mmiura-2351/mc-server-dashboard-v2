@@ -219,6 +219,8 @@ export const ja: Record<TranslationKey, string> = {
   "dashboard.noRead": "このコミュニティのサーバーを表示する権限がありません。",
   "dashboard.empty": "まだサーバーがありません。",
   "dashboard.emptyHint": "最初のサーバーを作成して始めましょう。",
+  "dashboard.emptyHintNoCreate":
+    "サーバーを作成できるメンバーが追加すると、ここに表示されます。",
   "dashboard.createServer": "サーバーを作成",
   "dashboard.noWorker": "ホスト未割り当て",
   "dashboard.start": "起動",

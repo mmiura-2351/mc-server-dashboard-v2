@@ -107,7 +107,8 @@ function method(input: RequestInfo | URL, init?: RequestInit): string {
 function baseRoute(url: string): Response | undefined {
   if (url === "/api/users/me") return jsonResponse(ADMIN);
   if (url === "/api/communities") return jsonResponse(SWITCHER_COMMUNITIES);
-  if (url.endsWith("/me/permissions")) return jsonResponse({});
+  if (url.endsWith("/me/permissions"))
+    return jsonResponse({ permissions: [], grants: [] });
   if (url.startsWith("/api/admin/users")) return jsonResponse(USERS);
   return undefined;
 }

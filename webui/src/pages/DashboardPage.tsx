@@ -403,7 +403,10 @@ function Loaded({ communityId }: { communityId: string }) {
   if (servers.length === 0) {
     return (
       <DashboardChrome degraded={degraded}>
-        <EmptyState communityId={communityId} />
+        <EmptyState
+          communityId={communityId}
+          canCreate={can("server:create")}
+        />
       </DashboardChrome>
     );
   }
@@ -461,7 +464,22 @@ function Loaded({ communityId }: { communityId: string }) {
   );
 }
 
-function EmptyState({ communityId }: { communityId: string }) {
+// The create button and its hint are for a member with `server:create` only.
+function EmptyState({
+  communityId,
+  canCreate,
+}: {
+  communityId: string;
+  canCreate: boolean;
+}) {
+  if (!canCreate) {
+    return (
+      <div className="empty">
+        <div className="big">{t("dashboard.empty")}</div>
+        <p className="sub">{t("dashboard.emptyHintNoCreate")}</p>
+      </div>
+    );
+  }
   return (
     <div className="empty">
       <div className="big">{t("dashboard.empty")}</div>

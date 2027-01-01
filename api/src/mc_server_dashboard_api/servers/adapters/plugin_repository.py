@@ -320,6 +320,30 @@ class SqlAlchemyPluginRepository(PluginRepository):
             PluginSource(source), project_id, version_id, version_num
         )
 
+    async def find_catalog_version_by_sha512(
+        self, checksum_sha512: str, *, source: PluginSource, project_id: str
+    ) -> tuple[str, str | None] | None:
+        stmt = (
+            select(
+                ServerPluginModel.source_version_id,
+                ServerPluginModel.version_number,
+            )
+            .where(
+                ServerPluginModel.checksum_sha512 == checksum_sha512,
+                ServerPluginModel.source == source.value,
+                ServerPluginModel.source_project_id == project_id,
+                ServerPluginModel.source_version_id.is_not(None),
+            )
+            .order_by(ServerPluginModel.id)
+            .limit(1)
+        )
+        row = (await self._session.execute(stmt)).first()
+        if row is None:
+            return None
+        version_id, version_number = row
+        assert version_id is not None
+        return version_id, version_number
+
     async def find_sha256_by_sha512(self, checksum_sha512: str) -> str | None:
         stmt = (
             select(ServerPluginModel.sha256)
