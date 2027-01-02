@@ -85,7 +85,7 @@ class ReleaseHeldServer:
     ``store_generation`` reads the data plane's count of the uploads in flight,
     so the release refuses while one of the server from its Worker is still
     being received or committed. ``bedrock_tunnel_sync`` closes the server's
-    Bedrock tunnel once the release lands.
+    Bedrock tunnel once the release's COMMIT returns or raises.
     """
 
     uow: UnitOfWork
@@ -156,19 +156,26 @@ class ReleaseHeldServer:
                 if held is not None and session_ended:
                     await self.uow.servers.clear_final_snapshot_failure(server_id, held)
                     server.final_snapshot_failure = None
-                await self.uow.commit()
+                try:
+                    await self.uow.commit()
+                finally:
+                    # Close the Bedrock tunnel with the release, as every release
+                    # does. A server held while it reads unknown had no report of
+                    # its process gone, which would have closed it. Closed even
+                    # when the COMMIT raises: one whose answer was lost has landed,
+                    # and a retry then finds the server released and refuses it. A
+                    # COMMIT that did not land leaves the server held under its stop
+                    # intent, and its Worker's next accepted running report opens
+                    # the tunnel again.
+                    await self.bedrock_tunnel_sync.sync_observed(
+                        server_id=server_id,
+                        worker_id=worker_id,
+                        bedrock_port=server.bedrock_port,
+                        running=False,
+                    )
         # Its frame clears the refusal, so no later refusal is owed one for a
         # write whose COMMIT failed.
         self.unannounced_refusals.forget(server_id)
-        # Close the Bedrock tunnel with the release, as every release does. A server
-        # held while it reads unknown had no report of its process gone, which
-        # would have closed it.
-        await self.bedrock_tunnel_sync.sync_observed(
-            server_id=server_id,
-            worker_id=worker_id,
-            bedrock_port=server.bedrock_port,
-            running=False,
-        )
         # The release wrote these, and nothing else but the record of the hold
         # above.
         server.assigned_worker_id = None

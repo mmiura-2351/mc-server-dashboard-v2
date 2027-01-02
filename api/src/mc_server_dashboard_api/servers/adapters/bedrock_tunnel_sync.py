@@ -247,18 +247,37 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
         With the Bedrock gate off, a running server's tunnel is closed: no relay
         listens for it, and a Worker that had it open before the gate was turned off
         would dial for as long as the server runs.
+
+        A close whose read of the server's plugins fails goes ahead as if the server
+        loaded a Geyser. A close of a tunnel that was never opened finds no token to
+        revoke, and the Worker answers it as done. A skipped one leaves the token
+        valid, and after a release nothing else revokes it.
         """
 
-        plugins = await SqlAlchemyPluginRepository(session).list_for_server(server_id)
-        if not has_enabled_geyser(plugins):
-            _LOG.debug(
-                "bedrock tunnel sync skipped: the server loads no Geyser",
-                extra={"server_id": str(server_id.value)},
+        opening = running and self._bedrock_enabled
+        try:
+            plugins = await SqlAlchemyPluginRepository(session).list_for_server(
+                server_id
             )
-            return
+        except Exception:
+            if opening:
+                raise
+            _LOG.warning(
+                "could not read whether server %s loads a Geyser; closing its "
+                "bedrock tunnel anyway",
+                server_id.value,
+                exc_info=True,
+            )
+        else:
+            if not has_enabled_geyser(plugins):
+                _LOG.debug(
+                    "bedrock tunnel sync skipped: the server loads no Geyser",
+                    extra={"server_id": str(server_id.value)},
+                )
+                return
         fleet_worker_id = FleetWorkerId(str(worker_id.value))
         fleet_server_id = str(server_id.value)
-        if running and self._bedrock_enabled:
+        if opening:
             await self._open(
                 worker_id=fleet_worker_id,
                 server_id=fleet_server_id,
