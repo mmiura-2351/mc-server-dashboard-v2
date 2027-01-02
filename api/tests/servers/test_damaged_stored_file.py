@@ -7,10 +7,10 @@ from replacing the file. A store that is out fails the edit as before.
 
 Each test drives the real use case over the real seam and the real
 :class:`ObjectStorage`, on the in-memory S3 stub with the fault injected; only the
-database is a fake. The damaged object answers ``CopyObject`` with a 5xx and
-every other call, as SeaweedFS does while the lost chunk is not the first one the
-file reads: an upload and a save do not read the file, and a delete reads only its
-first chunk.
+database is a fake. The damaged object answers ``HEAD`` and answers ``CopyObject``
+with a 5xx. Its ``GET`` fails, as it does once the lost chunk is the first one the
+file reads, except for the delete: the delete reads the first chunk to tell a file
+from a folder, so it gets past that read only while that chunk is intact.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import datetime as dt
 import io
 import logging
 import uuid
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
@@ -102,10 +102,20 @@ async def _rig() -> _Rig:
     return rig
 
 
-def _damaged(op: str, key: str) -> bool:
-    """The copy of the file's object is answered with a fault."""
+def _is_the_file(key: str) -> bool:
+    return "/snapshots/" in key and key.endswith("/" + _FILE)
 
-    return op == "copy_object" and "/snapshots/" in key and key.endswith("/" + _FILE)
+
+def _damaged(op: str, key: str) -> bool:
+    """The file's copy is answered with a fault, and its read fails."""
+
+    return op in ("copy_object", "get_object") and _is_the_file(key)
+
+
+def _damaged_past_its_first_chunk(op: str, key: str) -> bool:
+    """The file's copy is answered with a fault, and it reads."""
+
+    return op == "copy_object" and _is_the_file(key)
 
 
 def _upload(rig: _Rig) -> Awaitable[object]:
@@ -162,18 +172,26 @@ async def test_uploading_a_good_copy_over_a_damaged_file_replaces_it(
     assert len(_not_kept(caplog)) == 1
 
 
-@pytest.mark.parametrize("edit", ["save", "delete"])
+@pytest.mark.parametrize(
+    ("edit", "damage"),
+    [
+        pytest.param(_save, _damaged, id="save"),
+        pytest.param(_delete, _damaged_past_its_first_chunk, id="delete"),
+    ],
+)
 async def test_a_damaged_file_can_be_saved_over_and_deleted(
-    edit: str, caplog: pytest.LogCaptureFixture
+    edit: Callable[[_Rig], Awaitable[object]],
+    damage: Fault,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     rig = await _rig()
-    rig.faults.when = _damaged
+    rig.faults.when = damage
 
     with caplog.at_level(logging.WARNING):
-        await {"save": _save, "delete": _delete}[edit](rig)
+        await edit(rig)
 
     rig.faults.clear()
-    if edit == "save":
+    if edit is _save:
         assert await rig.read(_FILE) == _GOOD
     else:
         with pytest.raises(ServerFileNotFoundError):
@@ -196,16 +214,22 @@ def _out_from_the_first_copy(fails: Fault) -> Fault:
     return _fault
 
 
-# As measured on SeaweedFS 4.59, the plain binary with the compose flags.
+# As measured on SeaweedFS 4.59.
 _OUTAGES: dict[str, tuple[type[Exception], Fault]] = {
     # Stopped, restarting or frozen: no answer to any call.
-    "no-answer": (ObjectStoreUnreachableError, lambda op, key: True),
-    # Its volume server or filer down: every call that reads or writes data is
-    # answered with a 5xx.
-    "answers-faults": (ObjectStoreUnavailableError, lambda op, key: True),
-    # A full disk: the copy and every PUT are answered with a 5xx; reads and
-    # DELETE still answer.
-    "refuses-writes": (
+    "stopped": (ObjectStoreUnreachableError, lambda op, key: True),
+    # Its filer down: every call is answered with a 5xx.
+    "filer-down": (ObjectStoreUnavailableError, lambda op, key: True),
+    # Its volume server down: every call that reads or writes data fails, while
+    # HEAD, LIST and DELETE still answer.
+    "volume-down": (
+        ObjectStoreUnavailableError,
+        lambda op, key: (
+            op in ("copy_object", "get_object", "put_object", "upload_multipart")
+        ),
+    ),
+    # A full disk: every call that writes data is answered with a 5xx.
+    "disk-full": (
         ObjectStoreUnavailableError,
         lambda op, key: op in ("copy_object", "put_object", "upload_multipart"),
     ),
