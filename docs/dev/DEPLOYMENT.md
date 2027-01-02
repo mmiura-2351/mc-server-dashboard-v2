@@ -138,7 +138,7 @@ install -m 600 .env.example .env
 | `POSTGRES_PASSWORD` | Database password | `openssl rand -base64 32` |
 | `MCD_API_AUTH__TOKEN__SIGNING_KEY` | JWT signing key (HS256, >= 32 bytes) | `openssl rand -base64 48` |
 | `MCD_API_CONTROL__WORKER_CREDENTIAL` | Shared secret authenticating the worker | `openssl rand -base64 48` |
-| `COMPOSE_PROFILES` | Active compose profiles; ships as `object` to run the SeaweedFS service. Set empty to drop it for the fs backend | leave as `object` (default) |
+| `COMPOSE_PROFILES` | Active compose profiles; ships as `object` to run the SeaweedFS service. Remove `object` from it to drop that service for the fs backend (Section 5) | leave as `object` (default) |
 | `MCD_API_STORAGE__OBJECT__ACCESS_KEY` | S3 access key for the object backend (required when `COMPOSE_PROFILES=object`) | `openssl rand -hex 16` |
 | `MCD_API_STORAGE__OBJECT__SECRET_KEY` | S3 secret key for the object backend (required when `COMPOSE_PROFILES=object`) | `openssl rand -hex 16` |
 | `MCSD_SCRATCH_DIR` | Absolute host path for the worker scratch dir | choose a path, e.g. `/opt/mcsd/scratch` |
@@ -2837,7 +2837,7 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > echo 'COMPOSE_PROFILES=object' >> .env
 > ```
 >
-> (fs deployments set `COMPOSE_PROFILES=` empty instead — see the caveat box
+> (fs deployments remove `object` from it instead — see the caveat box
 > above.)
 
 > **Caveat — the store owner marker.** The API records which database owns its
@@ -3419,8 +3419,8 @@ The files that configure the deployment are in none of them, and the block
 below does not copy them: `.env`, a `compose.override.yaml` beside
 `compose.yaml`, and the certificate files, the relay's in `MCD_RELAY_TLS_DIR`
 (Section 12) and, for a cross-host worker, the control plane's certificate,
-key and CA bundle (Section 8). Keep a copy of them off the host too. They can
-be recreated, but every setting must then be entered again.
+key and CA bundle (Section 8). Keep a copy of them off the host too: without
+one, every setting must be entered again.
 
 Back up the database with a logical dump, archive the storage volume, and copy
 the scratch entries below, with the `api` service stopped for all three, and
