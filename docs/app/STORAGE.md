@@ -1107,8 +1107,8 @@ A transfer is "proven complete" by the snapshot endpoint, not by `Storage`: it
 refuses a body with no `Content-Length`, counts the bytes it streams into
 staging, and aborts the staging, unpublished, when the count does not match
 (Section 8). There is no manifest. `Storage.commit_snapshot` cannot tell a
-complete transfer from a partial one; it refuses only a staging area that is
-missing or empty (below).
+complete transfer from a partial one: for completeness it checks only that the
+staging area exists and is not empty (below).
 
 An empty staging area is not a publishable transfer: a worker packing an empty
 working set is a bug signal, never a valid snapshot. `Storage.commit_snapshot`
@@ -2162,7 +2162,7 @@ recovery procedure above). No other automatic path reclaims it, because the dele
 reclaim deliberately excludes `.displaced-<id>` (Lifecycle, above). Treat it
 as one more world-sized copy under "Scratch capacity" above. What the decline
 buys is narrower: a `.displaced-<id>` tree never disappears on the success of a
-snapshot whose working directory a hydrate has replaced since the pack. That is
+snapshot whose working directory is no longer provably the one it packed. That is
 not a promise the tree is kept — the ordinary clock keeps running, and the next
 snapshot that succeeds for this id while the working directory is still the one it
 packed reclaims it (Lifecycle, above). What a
