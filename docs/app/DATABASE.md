@@ -89,7 +89,7 @@ The concrete migration toolchain is **Alembic**, with the migrations under
 ### 1.1 The installation id
 
 The `installation` table holds the database's own identity: one row, minted by
-the migration that creates the table (`0045_installation`) and never changed
+the migration that creates the table (`0045_installation`). Its id never changes
 afterwards.
 
 | Column | Type | Notes |
@@ -97,6 +97,7 @@ afterwards.
 | `singleton` | boolean PK | always `true` (CHECK), so the table holds at most one row |
 | `id` | uuid | the installation id, `gen_random_uuid()` at migration time |
 | `created_at` | timestamptz | when it was minted |
+| `store_marked_at` | timestamptz NULL | when this installation first had a store that carried its owner marker: the API's startup claim found or wrote one naming this id, or the claim command wrote one. Set once, never cleared. NULL until then, and on a database upgraded from before `0071_installation_store_marked` until its first API start that finds its own marker |
 
 *Rationale.* The API's GCs delete what no row of this database names, so the
 store they sweep must belong to this database alone. The store's owner marker
@@ -109,6 +110,13 @@ pointed at the source's store. Downgrading past `0045_installation` drops the id
 and upgrading again mints a new one, which an existing marker no longer names;
 so does upgrading a dump taken before `0045_installation`. The API reads the id
 once, at startup, so stop it before replacing its database.
+
+Once `store_marked_at` is set, an API start never claims a store that has no
+marker, empty or not: it may stand in for a store that is away, such as an absent
+mount or a wrong path or bucket, and claiming it would pass every check against
+the missing store. Only the claim command claims such a store then
+([`STORAGE.md`](STORAGE.md) Section 4.3). The record travels with the data like
+the id: a dump restored elsewhere, or a clone, carries it.
 
 ---
 

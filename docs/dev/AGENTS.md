@@ -99,10 +99,12 @@ rebuild ships.
     ([`../app/STORAGE.md`](../app/STORAGE.md) Section 4.3). It does not stop the
     probe's writes, which the live API then reclaims as orphans. On an
     unmarked store that holds objects (after the upgrade, or a deleted
-    marker), the probe claims it only if the up to three communities and
+    marker), the probe claims it only if its database has never had a
+    marked store, and the up to three communities and
     resource packs it samples from the store are rows of its own database
     (issue #3886). Its own communities do not match the live store's, so it
-    does not claim it. It does claim, become the owner and GC the live
+    does not claim it. A probe database that has never had a marked store
+    does claim, become the owner and GC the live
     objects when its own uploads to the live store are the lowest-sorted
     ones sampled, or when the store holds only JARs and plugin blobs and its
     database has a server or a resource pack. A probe whose database is a

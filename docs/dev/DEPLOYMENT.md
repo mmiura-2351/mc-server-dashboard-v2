@@ -661,7 +661,16 @@ and there is no automatic copy between them. After a switch, the API sees an emp
 store: existing servers have no published snapshot until they are re-hydrated or
 re-created, and existing backups are not visible. Migration tooling between
 backends is out of scope. Treat a backend switch on a deployment that holds real
-data as a deliberate cutover, and back up both volumes first.
+data as a deliberate cutover, and back up both volumes first. The API does not
+claim the new store either: its database has had a marked store, so a store
+without a marker may be one that is away (STORAGE.md Section 4.3). Until you run
+the claim command there and restart the API, every server delete answers 503
+and the GCs and sweeps do not run:
+
+```sh
+docker compose exec api python -m mc_server_dashboard_api.store_claim_cli
+docker compose restart api
+```
 
 ### Running the live SeaweedFS contract tests
 
@@ -910,7 +919,11 @@ no archive bytes and does not run the integrity sweep.
 - **`--apply` checks the store first.** It refuses with exit 2 unless the store
   owner marker names this database's installation (STORAGE.md Section 4.3). A
   store that is not this database's, such as a wrong bucket or fs root, holds
-  none of its archives, so every row would look dangling.
+  none of its archives, so every row would look dangling. Once the database has
+  had a marked store, an API started on such a store, or on an fs root whose
+  mount is absent, does not write its marker there, so the check holds across API
+  restarts. Do not run the claim command on such a store: it writes the marker
+  the check looks for.
 - **`--apply` checks the store again before each deletion.** If the store stops
   being this database's mid-pass, as when the fs root's mount drops or the
   bucket goes, the command stops with exit 2 and the same refusal. The rows it
@@ -928,7 +941,7 @@ The other exit statuses are the command's usual ones: 3 when the database failed
 or a lifecycle lock was lost. Rows already deleted stay deleted, so a re-run is
 safe.
 
-**What the marker check does not catch.** In three cases a HEAD can answer "not
+**What the marker check does not catch.** In four cases a HEAD can answer "not
 found" for an archive that exists while the marker still names this database's
 installation. `--apply` then deletes the row and keeps the archive:
 
@@ -942,8 +955,13 @@ installation. `--apply` then deletes the row and keeps the archive:
   fs root after a move to the object backend, or a stale copy of the root. This
   needs a configuration other than the API's; `docker compose exec api` runs the
   command with the API's own.
+- **The API claimed a stand-in for its store.** A database upgraded from a
+  version that did not record a marked store has no record until its first API
+  start that finds its own marker. If the store was away at that start, behind an
+  absent mount or a wrong path or bucket, the API claimed the stand-in
+  (STORAGE.md Section 4.3). The claim command run on a stand-in does the same.
 
-The dry run is the safeguard against all three: review its list before you
+The dry run is the safeguard against all four: review its list before you
 apply, as below.
 
 **Worked example: the #4086 rows.** While a store's disk was full (2026-10-14
