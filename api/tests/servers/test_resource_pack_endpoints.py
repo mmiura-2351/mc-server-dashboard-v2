@@ -38,6 +38,7 @@ from mc_server_dashboard_api.dependencies import (
     get_resource_pack_store,
     get_unassign_resource_pack,
     get_upload_resource_pack,
+    holds_server_update_in_any_community,
     require_server_update_in_any_community,
 )
 from mc_server_dashboard_api.http_streaming import ShortResponseBodyError
@@ -217,6 +218,9 @@ def _app(
     app.dependency_overrides.clear()
     user = make_user(is_platform_admin=is_admin)
     app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[holds_server_update_in_any_community] = lambda: (
+        require_upload_perm
+    )
     if require_upload_perm:
         app.dependency_overrides[require_server_update_in_any_community] = lambda: user
     else:

@@ -3363,7 +3363,12 @@
         "type": "object"
       },
       "ResourcePackListResponse": {
+        "description": "Every resource pack, and whether the caller may upload one.\n\n``can_upload`` is the rule ``POST /resource-packs`` enforces, evaluated for the\ncaller.",
         "properties": {
+          "can_upload": {
+            "title": "Can Upload",
+            "type": "boolean"
+          },
           "resource_packs": {
             "items": {
               "$ref": "#/components/schemas/ResourcePackResponse"
@@ -3373,7 +3378,8 @@
           }
         },
         "required": [
-          "resource_packs"
+          "resource_packs",
+          "can_upload"
         ],
         "title": "ResourcePackListResponse",
         "type": "object"
@@ -15607,7 +15613,7 @@
     },
     "/api/resource-packs": {
       "get": {
-        "description": "List all resource packs (authenticated).",
+        "description": "List all resource packs (authenticated), and whether the caller may upload.",
         "operationId": "list_resource_packs_api_resource_packs_get",
         "responses": {
           "200": {

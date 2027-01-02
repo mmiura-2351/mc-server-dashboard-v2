@@ -14,6 +14,8 @@ The tests cover:
   valid token + port;
 - a stopped one dispatches ``CloseBedrockTunnel``, and the token used to open
   it no longer validates;
+- a stop that releases the server from a disconnected Worker leaves its token
+  invalid too;
 - a non-Bedrock server, and a Bedrock-enabled server whose only Geyser copy is disabled,
   dispatch neither.
 
@@ -75,8 +77,10 @@ from mc_server_dashboard_api.servers.adapters.session_sink import ServersSession
 from mc_server_dashboard_api.servers.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as ServersUnitOfWork,
 )
+from mc_server_dashboard_api.servers.application.lifecycle import StopServer
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.domain.clock import Clock
+from mc_server_dashboard_api.servers.domain.control_plane import WorkerUnavailableError
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
@@ -94,7 +98,13 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 from mcsd.relay.v1 import relay_pb2 as relay_pb
 from tests.fleet.fakes import FakeClock as FleetFakeClock
-from tests.servers.fakes import FakeClock, FakeFileStore, FakeVersionValidator
+from tests.servers.fakes import (
+    FakeClock,
+    FakeControlPlane,
+    FakeFileStore,
+    FakeStoreGenerationReader,
+    FakeVersionValidator,
+)
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -386,6 +396,48 @@ async def test_stopped_bedrock_server_dispatches_close_and_invalidates_token(
         server_id.value
     )
     # The token minted at open no longer validates once the tunnel is closed.
+    assert not harness.bedrock_tunnel_table.validate(
+        server_id=str(server_id.value), bedrock_port=_BEDROCK_PORT, token=token
+    )
+
+
+async def test_stop_releasing_from_a_disconnected_worker_invalidates_token(
+    engine: AsyncEngine,
+) -> None:
+    # The Worker's session ends with the server running, so no report of the
+    # process gone ever closes the tunnel. The operator's stop cannot reach the
+    # Worker, and the second stop releases the server without it.
+    worker_id = uuid.uuid4()
+    server_id = await _create_running_server(
+        engine, bedrock_port=_BEDROCK_PORT, worker_id=worker_id
+    )
+    await _add_plugin(engine, _geyser_plugin(server_id, enabled=True))
+    harness = _Harness(engine, worker_id=worker_id)
+    await harness.record(server_id=server_id, state="running")
+    token = (await harness.queue.get()).api_command.open_bedrock_tunnel.token
+    await harness.sink.mark_worker_servers_unknown(worker_id=str(worker_id))
+    assert harness.bedrock_tunnel_table.validate(
+        server_id=str(server_id.value), bedrock_port=_BEDROCK_PORT, token=token
+    )
+    factory = create_session_factory(engine)
+    async with ServersUnitOfWork(factory) as uow:
+        row = await uow.servers.get_by_id(server_id)
+    assert row is not None
+    stop = StopServer(
+        uow=ServersUnitOfWork(factory, InProcessRealTimeEvents()),
+        control_plane=FakeControlPlane(
+            connected={WorkerId(worker_id): False}, raise_unavailable=True
+        ),
+        clock=harness.clock,
+        store_generation=FakeStoreGenerationReader(),
+        bedrock_tunnel_sync=harness.syncer,
+    )
+
+    with pytest.raises(WorkerUnavailableError):
+        await stop(community_id=row.community_id, server_id=server_id)
+    released = await stop(community_id=row.community_id, server_id=server_id)
+
+    assert released.assigned_worker_id is None
     assert not harness.bedrock_tunnel_table.validate(
         server_id=str(server_id.value), bedrock_port=_BEDROCK_PORT, token=token
     )

@@ -479,10 +479,15 @@ the snapshot and gives up what that snapshot would have saved.
 - FR-FILE-2: File operations follow the state-branching policy above: they act on
   the authoritative Storage copy when the server is stopped, and route to the
   Worker's live working set (over the control plane) when it is running.
-- FR-FILE-3: Each file edit is versioned: the system retains prior versions and
-  can roll a file back to any retained version. A version captured by a Files
-  edit, upload, delete or rollback records who made the change that replaced
-  it, and through which operation, and the file history shows them.
+- FR-FILE-3: The system retains prior versions of each file and can roll a file
+  back to any retained version. On a stopped server, each edit retains the
+  content it replaces. On a running server, the history keeps only the content
+  as of the last snapshot: an edit retains that content, not the live content it
+  replaces, so at most one edit between two snapshots adds a version, and none
+  does before a snapshot holds the file (STORAGE.md Section 5). A version
+  captured by a Files edit, upload, delete or rollback records who made the
+  change that replaced it, and through which operation, and the file history
+  shows them.
 - FR-FILE-4: Path-traversal protection is enforced inside the Storage adapter and
   on any Worker-side file access.
 

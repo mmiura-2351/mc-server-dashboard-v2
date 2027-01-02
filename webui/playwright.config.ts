@@ -38,10 +38,11 @@ const UI_URL = `http://${UI_HOST}:${UI_PORT}`;
 
 export default defineConfig({
   testDir: "./e2e",
-  // One spec at a time, with room for the network-backed version catalog. CI
-  // retries once to absorb a transient source blip.
+  // Four spec files at a time, one for each CPU of CI's runner, and the tests of
+  // one file in order. The timeouts leave room for the network-backed version
+  // catalog. CI retries once to absorb a transient source blip.
   fullyParallel: false,
-  workers: 1,
+  workers: 4,
   retries: process.env.CI ? 1 : 0,
   timeout: 60_000,
   expect: { timeout: 15_000 },
