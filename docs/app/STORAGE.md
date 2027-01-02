@@ -144,7 +144,7 @@ Notes:
   implemented.
 - `generation` is a plain-text marker holding **three** values: line 1 is the
   current authoritative working-set generation counter (a monotonically
-  increasing integer, starting at 1 after the first publish); line 2 (optional)
+  increasing integer, starting at 1 after the first publish or prune); line 2 (optional)
   is the **publisher id** the latest marker write recorded — after a commit,
   the id of the Worker whose commit wrote the marker, which produced `current`
   unless that commit's flip failed after its bump (below); after a restore, the
@@ -227,7 +227,7 @@ Notes:
   generation, and publisher are in agreement. A publish that declared no
   Worker id omits line 2 (no publisher claim, so the guard cannot prove a later
   publisher foreign and refuses no stale base on that ground). A
-  server that was never published has no `generation` marker; reading it in that
+  server that was never published or pruned has no `generation` marker; reading it in that
   state returns generation 0 / no publisher. A first publish that failed after its
   bump (a restore's or a first file's) leaves a marker with no pointer, the
   shape a prune leaves too. On object backends it is a single key
@@ -263,8 +263,10 @@ state, `DeleteServer` retains **exactly two** artifacts under the server directo
    prune in point 2, before any archive delete.) Selection is otherwise the literal
    latest-by-`created_at` **regardless of `health`** ("latest existing", not
    "latest healthy"): a QUARANTINED newest archive is still the one kept. The mandatory `final.tar.gz`
-   below is the safety net — it is strictly newer and is the recommended recovery
-   source if the retained backup is suspect.
+   below is the safety net and the recommended recovery source if the retained
+   backup is suspect. It holds the stored world as the delete found it, so it is
+   not always newer: after a restore of an older backup, it holds that older
+   world and what was published since.
 2. **The current working set, packed as `final.tar.gz`** — mandatory. The live
    `current/` snapshot is packed into a single self-contained `tar.gz` at the server
    root, then the unpacked working-set tree (`snapshots/`, `incoming/`, `versions/`,
@@ -334,8 +336,13 @@ committed wrote.
 archives in the server's prior directory. To recover the data, an operator creates
 a fresh server and **uploads** the chosen archive as a backup (the upload-backup
 flow, Section 3.3), then **restores** it — `restore_backup` republishes the `tar.gz`
-into the new server's `current/`. To reclaim the disk instead, delete the server
-directory tree.
+into the new server's `current/`. This works only for an archive within the
+upload gate's caps (Section 3.3): 8 GiB decompressed and 1,000,000 members.
+Both are constants in the code, not settings, and a forced restore is held to
+the 8 GiB as well. The delete packs `final.tar.gz` with no cap, so a working set
+past them (a snapshot can be up to 50 GiB, Section 8) leaves a `final.tar.gz`
+that this procedure cannot bring back. To reclaim the disk instead, delete the
+server directory tree.
 
 ---
 
@@ -384,14 +391,14 @@ authoritative-side stream and the atomic-publish handshake.
 | `open_hydrate_source(community_id, server_id) -> ReadStream` | Open a read stream over the current authoritative working set | The data plane reads from this to feed a Worker on start/relocation (hydrate). Reads `current/`. |
 | `begin_snapshot(community_id, server_id) -> SnapshotHandle` | Start an incoming snapshot transfer | Allocates an isolated `incoming/<transfer-id>/` staging area. |
 | `write_snapshot(handle, WriteStream, expected_base?)` | Stream the Worker's working set into staging | Writes only into staging, never `current/`. May be called incrementally. Staging a concurrent delete's prune removed mid-write is refused as `PrunedStoreError` (Section 4.1). |
-| `commit_snapshot(handle, *, publisher=None, expected_base=None, publisher_fence=None, declared_base=None) -> int` | Atomically publish the staged snapshot as the new authoritative copy; return the new generation | Atomic publish (Section 4). After return, `current/` reflects the complete transfer or the prior copy — never a partial. Bumps and returns the working-set generation counter (the new integer the Worker records as the generation its scratch is at) and records `publisher` (the producing Worker's id) alongside it in one atomic marker, read back via `current_publisher`. A `None` publisher records no id (the guard then cannot prove a later publisher foreign, so it refuses no stale base on that ground). `declared_base` (the base the publisher declared, issue #4005) rides in the same marker, read back via `settled_stamp`; the data plane passes the request's `X-Working-Set-Base-Generation`, and `None` records none. `expected_base` is the commit-time stale re-check: the generation the data-plane publish guard validated against before the upload stream (what `current` was at guard time). The commit re-reads the generation under the per-server publish/edit lock (Section 2 generation marker) and refuses with `StaleGenerationError` when it advanced past `expected_base` — another publish, a restore, an at-rest edit or a prune (`PrunedStoreError`, a subclass) that landed DURING the (multi-minute) upload window — so the just-bumped `current` is not clobbered; `None` skips the re-check. The data plane always passes the `current` it read at guard time, whether or not the Worker declared a base. `publisher_fence` is the caller's async check that the publisher may still publish, awaited once under the same lock immediately before the publish; `False` refuses with `PublisherFencedError`. The data plane passes its assignment fence here, because the commit's slow steps before the lock (the fs staging fsync, the object copy) can outlast a release and re-placement. The fence runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. Refuses with `IncompleteTransferError` if the transfer was not signalled complete. Refuses with `IntegrityCheckError` if the staged set contains corrupt `.mca` region files, using the single region rule set (Section 8): a non-4096-aligned tail is the normal on-disk shape of a 26.x world, not a tear, on any source — the byte-precise check catches realistic tears. Refuses with `MissingRegionsError` if the staged set dropped some-but-not-all `.mca` files of a still-live dimension (the partial-loss corruption signature) — a full-dimension delete (ALL regions of a dir gone) is allowed, only a partial loss is refused; the error carries the per-directory lost names (recovery in Section 4.5). Refused publishes do NOT bump the generation; the staging is discarded. |
+| `commit_snapshot(handle, *, publisher=None, expected_base=None, publisher_fence=None, declared_base=None) -> int` | Atomically publish the staged snapshot as the new authoritative copy; return the new generation | Atomic publish (Section 4). After return, `current/` reflects the complete transfer or the prior copy — never a partial. Bumps and returns the working-set generation counter (the new integer the Worker records as the generation its scratch is at) and records `publisher` (the producing Worker's id) alongside it in one atomic marker, read back via `current_publisher`. A `None` publisher records no id (the guard then cannot prove a later publisher foreign, so it refuses no stale base on that ground). `declared_base` (the base the publisher declared, issue #4005) rides in the same marker, read back via `settled_stamp`; the data plane passes the request's `X-Working-Set-Base-Generation`, and `None` records none. `expected_base` is the commit-time stale re-check: the generation the data-plane publish guard validated against before the upload stream (what `current` was at guard time). The commit re-reads the generation under the per-server publish/edit lock (Section 2 generation marker) and refuses with `StaleGenerationError` when it advanced past `expected_base` — another publish, a restore, an at-rest edit or a prune (`PrunedStoreError`, a subclass) that landed DURING the (multi-minute) upload window — so the just-bumped `current` is not clobbered; `None` skips the re-check. The data plane always passes the `current` it read at guard time, whether or not the Worker declared a base. `publisher_fence` is the caller's async check that the publisher may still publish, awaited once under the same lock immediately before the publish; `False` refuses with `PublisherFencedError`. The data plane passes its assignment fence here, because the commit's slow steps before the lock (the fs staging fsync, the object copy) can outlast a release and re-placement. The fence runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. Refuses with `IncompleteTransferError` a staging area that is missing or empty. It cannot tell whether the transfer was complete: the snapshot endpoint's count of the streamed bytes against `Content-Length` is that gate (Sections 4.1 and 8). Refuses with `IntegrityCheckError` if the staged set contains corrupt `.mca` region files, using the single region rule set (Section 8): a non-4096-aligned tail is the normal on-disk shape of a 26.x world, not a tear, on any source — the byte-precise check catches realistic tears. Refuses with `MissingRegionsError` if the staged set dropped some-but-not-all `.mca` files of a still-live dimension (the partial-loss corruption signature) — a full-dimension delete (ALL regions of a dir gone) is allowed, only a partial loss is refused; the error carries the per-directory lost names (recovery in Section 4.5). Refused publishes do NOT bump the generation; the staging is discarded. |
 | `abort_snapshot(handle)` | Discard an incomplete/failed transfer | Deletes the staging area; `current/` is untouched. Also the cleanup path for crash recovery (Section 4.3). |
-| `current_generation(community_id, server_id) -> int` | Return the current authoritative working-set generation | The counter `commit_snapshot` bumps, read back so the hydrate data plane can stamp the generation it serves (Section 8). Returns 0 when no snapshot has been published. |
+| `current_generation(community_id, server_id) -> int` | Return the current authoritative working-set generation | The counter `commit_snapshot` bumps, read back so the hydrate data plane can stamp the generation it serves (Section 8). Returns 0 while no `generation` marker has been written (Section 2). A prune writes one even for a server that never published. |
 | `settled_generation(community_id, server_id) -> int` | Return the generation once no publish is in progress | `current_generation` read under the per-server publish/edit lock, so it waits for a `commit_snapshot` that has passed its `publisher_fence` and not yet flipped. A caller that commits a state the fence refuses (another Worker assigned) before this read therefore sees every publish the fence let through. The servers context's skip-hydrate decision reads the marker this way (`settled_stamp`): read after the start's placement commits, it sees every publish that passed its assignment fence, so a late publish of the previous Worker's final snapshot cannot land after the skip-hydrate decision (#3552). The snapshot upload guard reads its base this way too (#3564). Every mutation of the published working set runs whole under that lock: a commit's or a restore's bump and flip, an at-rest edit's bump and write (rollback and first-file seeding included), and a prune. So the guard sees each one either not started or complete, and one completing after the read advances the generation, which `commit_snapshot`'s `expected_base` re-check refuses. |
-| `settled_stamp(community_id, server_id) -> GenerationStamp` | Return the whole generation marker once no publish is in progress | The generation, the publisher and the declared base (issue #4005) from one read of the marker, under the same lock as `settled_generation`. Generation 0 with neither when nothing was published. The servers context's skip-hydrate decision reads it ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1). |
+| `settled_stamp(community_id, server_id) -> GenerationStamp` | Return the whole generation marker once no publish is in progress | The generation, the publisher and the declared base (issue #4005) from one read of the marker, under the same lock as `settled_generation`. Generation 0 with neither while no marker has been written. The servers context's skip-hydrate decision reads it ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1). |
 | `current_publisher(community_id, server_id) -> str \| None` | Return the publisher the generation marker records | The id the latest write of the marker recorded: a `commit_snapshot` records its Worker, and a restore or an at-rest edit an API sentinel. Read back from the combined `generation` marker so the publish-time generation guard (Section 8) can allow a same-Worker re-publish (lost-response self-heal) while refusing a different-Worker stale publish (A→B→A). `None` when no snapshot has been published, or the last write recorded no publisher (a publish that sent no `X-Worker-Id`, or a prune) — in which case the guard cannot prove a foreign publisher and refuses no stale base on that ground. |
 | `check_current_health(community_id, server_id) -> WorkingSetReport \| None` | Structurally fsck the on-disk authoritative snapshot | Walk `current/` for corrupt `.mca` region files. On fs the walk holds a reader lease, which is per process, so a publish in another process can reclaim the snapshot under it: the API's, under the integrity-sweep CLI's walk. So once the walk ends, or fails with an I/O error, it re-reads `current`: moved by a publish, the new `current` is walked (issue #3537). Read-only — never mutates `current/`. Raises `NotFoundError` if no snapshot has been published, or if `current` is gone once the walk ends (a delete's prune). `None` means the backend **examined nothing** — the answer of an adapter with no local working set to walk (object, the Section 7.3 limitation), deliberately not a healthy report, so the sweep can tell "nothing was looked at" from "looked at and clean". A backend answering `None` answers it for every server, published or not, since it reads nothing that would tell the two apart; the `NotFoundError` clause is the contract of an adapter that does examine. |
-| `prune_to_final_snapshot(community_id, server_id, *, fence=None)` | Collapse the working set to one retained `final.tar.gz` and drop the tree | The `DeleteServer` reclaim path (Section 2.1). Packs `current/` then removes `snapshots/`, `incoming/`, `versions/`, and the `current` pointer; advances the generation before the pointer goes, so the generation never goes down even when the caller's row delete then fails — carrying the current publisher forward until the pointer is gone, so a pointer that survives a failed prune keeps the publish-time guard refusing a stale different-publisher upload, and clearing it afterwards; leaves `backups/`. The pointer/symlink is invalidated the instant `final.tar.gz` is durable, so a crash-retry is idempotent and never re-packs over a good final. Fail-closed on a pack failure; bypasses the `.mca` gate so a corrupt server stays deletable; no-op if nothing is published. `fence` is the caller's async check that it still holds the exclusion it started under (`DeleteServer` passes its lifecycle lock's, DATABASE.md Section 7), awaited once under the per-server lock after `final.tar.gz` is durable and before the generation advance, or before the GC when nothing is published; what it raises propagates with nothing removed or advanced. It runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. |
+| `prune_to_final_snapshot(community_id, server_id, *, fence=None)` | Collapse the working set to one retained `final.tar.gz` and drop the tree | The `DeleteServer` reclaim path (Section 2.1). Packs `current/` then removes `snapshots/`, `incoming/`, `versions/`, and the `current` pointer; advances the generation before the pointer goes, so the generation never goes down even when the caller's row delete then fails — carrying the current publisher forward until the pointer is gone, so a pointer that survives a failed prune keeps the publish-time guard refusing a stale different-publisher upload, and clearing it afterwards; leaves `backups/`. The pointer/symlink is invalidated the instant `final.tar.gz` is durable, so a crash-retry is idempotent and never re-packs over a good final. Fail-closed on a pack failure; bypasses the `.mca` gate so a corrupt server stays deletable; with nothing published there is nothing to pack, and it still removes `snapshots/`, `incoming/` and `versions/` and advances the generation, so an upload in flight is refused at commit (Section 2.1). `fence` is the caller's async check that it still holds the exclusion it started under (`DeleteServer` passes its lifecycle lock's, DATABASE.md Section 7), awaited once under the per-server lock after `final.tar.gz` is durable and before the generation advance, or before the GC when nothing is published; what it raises propagates with nothing removed or advanced. It runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. |
 
 The hydrate/snapshot **wire transport** (how `ReadStream`/`WriteStream` bytes
 cross the API↔Worker boundary) is the data plane (Section 8). `Storage` only
@@ -1096,11 +1103,12 @@ follows the same two-phase shape:
    what `current` resolves to. Only after it succeeds is the prior snapshot
    reclaimed.
 
-A transfer is "proven complete" before publish by the caller signalling
-end-of-stream plus an integrity check (size/manifest match between what the
-Worker sent and what landed in staging). The exact completeness signal is part of
-the data-plane contract (Section 8); `Storage.commit_snapshot` is the gate that
-refuses to publish without it.
+A transfer is "proven complete" by the snapshot endpoint, not by `Storage`: it
+refuses a body with no `Content-Length`, counts the bytes it streams into
+staging, and aborts the staging, unpublished, when the count does not match
+(Section 8). There is no manifest. `Storage.commit_snapshot` cannot tell a
+complete transfer from a partial one; it refuses only a staging area that is
+missing or empty (below).
 
 An empty staging area is not a publishable transfer: a worker packing an empty
 working set is a bug signal, never a valid snapshot. `Storage.commit_snapshot`
@@ -1682,9 +1690,10 @@ layer per the state-branching policy (REQUIREMENTS.md Section 6.9, Section 9
 decision 3: Storage file edits happen only on a stopped server that no Worker
 holds any more, while publish happens for a running server's snapshot, for a
 stop's final snapshot before that release, or during restore, which requires the
-same). The Storage adapter
-itself does not arbitrate concurrent publish and `write_file` on the same server;
-the application layer is responsible for not issuing them concurrently.
+same). The Storage adapter arbitrates them as well: both take the per-server
+lock, and a commit given `expected_base`, as the data plane always gives it, is
+refused with `StaleGenerationError` when an edit's bump landed during the
+upload (Section 2, generation marker; Section 3.1).
 
 **Accepted gap: multi-member edits are not crash-atomic.**
 Single-file mutations (`write_file`, `delete_file`) are atomic at file
@@ -1723,7 +1732,7 @@ of it is finished by hand or by the restore.
 
 When the missing-region gate refuses a snapshot publish, the Worker's `POST
 …/snapshot` returns `422 working_set_incomplete` and **`current/` keeps the prior
-good snapshot** — the corruption is contained, nothing is lost. The 422 body (and
+good snapshot** — the corruption is contained, and the store loses nothing. The 422 body (and
 the matching API log line) carries `affected_count`, a bounded `directories` list
 of `{directory, missing[]}` naming the lost `.mca` files per region dir, and
 `truncated` (true when the list was capped — treat it as a sample, not the
@@ -1778,7 +1787,8 @@ corruption cause:
   start the Worker re-hydrates from the reconciled `current/` (the generation
   bump from any authoritative edit — `api-edit` sentinel — makes `held < store`,
   forcing a fresh hydrate) and subsequent snapshots publish cleanly against the
-  trimmed world.
+  trimmed world. That hydrate replaces the play the Worker held since the last
+  good snapshot (below).
 - **Corruption (a crash truncated/dropped regions during save).** This is the
   signature the gate exists to catch. Recover the lost regions — restore a backup
   (Section 3.3, which bypasses this gate by design — a backup is a complete set)
@@ -1793,6 +1803,18 @@ generation, so the Worker always sees `held < store` on the next start and
 re-hydrates rather than reusing a stale scratch; see Section 3.3 `restore_backup`
 row). Subsequent snapshots then publish cleanly against the reconciled world.
 
+**Either way, the play since the last good snapshot is lost** unless you copy
+it first. It exists only in the Worker's scratch, `<worker.scratch_dir>/<id>`,
+which the stop's refused final snapshot left in place. The edit or the restore
+moves the store past it, so the next start runs the store's copy. On that
+Worker its hydrate sets the scratch aside at `.displaced-<id>`, only while that
+slot is free, and the first snapshot that publishes from that Worker afterwards
+deletes it (Section 4.6). The server's page says so: "The next start then loads
+the saved copy, so changes since the last successful snapshot are lost." To
+keep the play, copy `<worker.scratch_dir>/<id>` off the Worker before the next
+start. Section 4.6, operator recovery procedure, step 3, brings a copied working
+set back as a backup.
+
 ### 4.6 Worker `.displaced-<id>` trees: lifecycle, operator recovery, and cleanup
 
 #### What creates a `.displaced-<id>` tree
@@ -1800,9 +1822,20 @@ row). Subsequent snapshots then publish cleanly against the reconciled world.
 When a server's final stop snapshot **definitively fails** — refused by the
 integrity gate (Section 8), refused by the missing-region gate (Section 4.5), or
 otherwise non-transiently rejected — the Worker retains its scratch dir so the
-only copy of the world survives. On the **next start**, the `HydrateTrigger` does
-not overwrite that scratch dir with the authoritative snapshot; it **renames it
-aside**: the old scratch `<scratch>/<id>` is moved to `<scratch>/.displaced-<id>`
+only copy of the world survives. Not every next start touches it. A start
+assigned to that Worker skips the hydrate and runs those files in place while
+the store has not moved past the generation the Worker holds
+([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1), and an unpinned start
+prefers that Worker when the server's `final_snapshot_failure` names it and a
+start there would skip the hydrate (REQUIREMENTS.md FR-WRK-3, issue #6268). A
+start placed on another Worker hydrates there and leaves the scratch where it
+is. The scratch is displaced only by a hydrate **on that Worker**, such as a
+start there after a store write since the failure (an at-rest edit, a restore,
+or the owed player-group files a start writes before it places), or the
+reconciler's placement there of a server that should be running, which always
+hydrates. That hydrate (`HydrateTrigger`) does not overwrite the scratch dir
+with the authoritative snapshot; it **renames it aside**: the old scratch
+`<scratch>/<id>` is moved to `<scratch>/.displaced-<id>`
 before the new working set is unpacked in its place. The displaced tree is the
 retained-for-recovery copy of the world as it stood before the failed final
 snapshot. A set whose region check finds a corrupt region file is the exception: the
@@ -1878,9 +1911,18 @@ reclaimed only when a subsequent snapshot **succeeds** for the same server id
 (`sweepDisplaced`, called from both the running-id and stopped-id
 snapshot-success branches — the running-id branch reclaims only while the working
 directory is still the tree it packed, and either branch declines while another sweep for
-the id holds that id's slot claim, "when it declines" below): that success proves
-the store holds a state newer than the displaced world, making the local copy
-redundant. The sweep first **renames** the tree out of the slot, to
+the id holds that id's slot claim, "when it declines" below). **That success does
+not prove the store holds the displaced world.** After the hydrate that displaced
+the tree, the server runs the store's world, which is older when the failed final
+snapshot held play the store never got, and its snapshot publishes that. The sweep
+compares nothing, so it can delete the only copy of that play. The first snapshot
+that publishes from this Worker after that start does it: a backup of the running
+server, its stop's final snapshot, or a periodic one, which comes by default within
+an hour (`snapshot.default_interval_seconds`, or the server's own interval).
+To keep the world, copy `<scratch>/<id>` off the Worker **before** starting a server
+whose final snapshot failed. Once a start has displaced it, it is at
+`.displaced-<id>` only if the slot was free (oldest-wins, above), and only until
+that snapshot. The sweep first **renames** the tree out of the slot, to
 `<scratch>/.sweeping-<id>-<nonce>`, and only then removes it. Removing it in place would
 take seconds for a world-sized tree, and a hydrate landing inside that traversal would
 read the half-deleted tree as an occupied slot, keep it under oldest-wins and drop the live
@@ -1986,8 +2028,11 @@ WARN  displaced recovery tree for unknown/unassigned server found at boot; manua
 
 #### Operator recovery procedure
 
-1. **Identify the displaced tree.** The boot WARN gives the full path. Or scan the
-   Worker's `worker.scratch_dir` for directories matching `.displaced-*`.
+1. **Identify the displaced tree, and copy it off the Worker.** The boot WARN
+   gives the full path. Or scan the Worker's `worker.scratch_dir` for directories
+   matching `.displaced-*`. Copy it first: the next snapshot that publishes for the
+   server from this Worker deletes it, whether or not the store holds that world
+   (Lifecycle, above).
 2. **Assess the world.** The displaced tree is a plain working-set directory (the
    same layout the Worker normally holds in `<scratch>/<id>`). Its `.mcsd_generation`
    marker reads `v2 <generation> <mac>` (Section 8), so the generation the tree was
@@ -2006,44 +2051,31 @@ WARN  displaced recovery tree for unknown/unassigned server found at boot; manua
    `discarding the working set` on this server id to see whether newer branches existed.
    If a `swept by a concurrent snapshot` `INFO` follows that `WARN` (see "when it
    declines", below), the slot holds the set that hydrate displaced, not an older tree.
-3. **Recover the world.** Two options:
+3. **Recover the world.** Repack it as a new backup. Archive the displaced tree:
 
-   - **Repack as a new backup (recommended).** Archive the displaced tree:
+   ```sh
+   tar czf world.tar.gz -C <scratch>/.displaced-<id> \
+     --exclude='./.mcsd_generation*' .
+   ```
 
-     ```sh
-     tar czf world.tar.gz -C <scratch>/.displaced-<id> \
-       --exclude='./.mcsd_generation*' .
-     ```
+   A restore puts the archive's root at the server's root, so the archive holds
+   the tree's contents, not its directory: with the directory in it, the world ends
+   up one level too deep, and the next start generates a new one. The `--exclude`
+   leaves out the Worker's marker, whose name is reserved at the root (Section
+   3.4): with it, the upload is refused with `422 reserved_name`. For a working
+   set copied elsewhere, give its directory to `-C`.
 
-     A restore puts the archive's root at the server's root, so the archive holds
-     the tree's contents, not its directory: with the directory in it, the world ends
-     up one level too deep, and the next start generates a new one. The `--exclude`
-     leaves out the Worker's marker, whose name is reserved at the root (Section
-     3.4): with it, the upload is refused with `422 reserved_name`. For a working
-     set copied elsewhere, give its directory to `-C`.
+   Then upload `world.tar.gz` as a backup to a server (the upload-backup flow, `POST
+   /api/communities/{community_id}/servers/{server_id}/backups/upload`), and restore it
+   (`restore_backup`). This brings the world back into the authoritative store
+   and into a new or existing server — no manual SSH to the Worker host needed
+   once the tar is in hand. The upload takes an archive within the caps of
+   Section 3.3, 8 GiB decompressed and 1,000,000 members, and cannot take a
+   larger tree.
 
-     Then upload `world.tar.gz` as a backup to a server (the upload-backup flow, `POST
-     /api/communities/{community_id}/servers/{server_id}/backups/upload`), and restore it
-     (`restore_backup`). This brings the world back into the authoritative store
-     and into a new or existing server — no manual SSH to the Worker host needed
-     once the tar is in hand.
-
-   - **Copy directly into an existing server's scratch.** Stop the target server,
-     copy the displaced tree content into `<scratch>/<target-id>`, then start the
-     server. What decides whether that start hydrates over the copy is the target's
-     own marker, `<scratch>/<target-id>/.mcsd_generation`, which only the Worker can
-     write: it is believed only with a MAC under the Worker's key for that server id
-     (Section 8). A marker written or edited by hand, or one from another server's
-     tree, reads as generation 0. The displaced tree's own marker, brought along with
-     its content or by swapping the whole directory in, names the generation that
-     tree was at, which the store has since passed, unless the target is another
-     server, in which case it reads as 0. In all of those cases the start hydrates
-     over the copy. Keeping the target's own marker boots the copy only while that
-     marker still names the store's current generation. To make the next start
-     re-hydrate from the current store instead of the patched scratch, delete the
-     marker (`rm <scratch>/<target-id>/.mcsd_generation`): with no marker, the next
-     start always hydrates. **Use with care:** writing directly into the scratch
-     bypasses all integrity gates.
+   Copying the tree into a server's scratch is not a way back: after a stop
+   whose final snapshot published, that scratch and its marker are gone
+   (CONTROL_PLANE.md Section 4.1), so the next start hydrates over the copy.
 
 4. **Remove the displaced tree.** Once recovery is confirmed and the world is
    safely in the store (or the world is genuinely not needed), delete the
@@ -2066,8 +2098,9 @@ The displaced tree is safe to delete **after** confirming at least one of:
   data is expendable).
 
 Do **not** delete the displaced tree speculatively: it may be the only copy of the
-world, and the next authoritative snapshot for this server would have GC'd it for
-free.
+world. Nor count on it staying: the next snapshot that publishes for this server
+from this Worker deletes it whether or not the store holds that world (Lifecycle,
+above).
 
 #### When a snapshot sweeps a displaced tree — and when it declines
 
@@ -2079,14 +2112,13 @@ when it finds that claim already held. Those are the checks; a sweep is best-eff
 every step besides, so a tree also survives a sweep that simply failed.
 
 A running-id periodic snapshot for server id S succeeds and calls `sweepDisplaced`
-even if S had a stop→failed-final→re-place→hydrate sequence in between: the
-new scratch for S (delivered by the hydrate) is the current authoritative world,
-so sweeping `.displaced-S` at that snapshot is correct — the displaced tree is
-not the only copy any more. The integrity checks (Section 8) gate the publish, so a
-genuinely torn new scratch is refused and the displaced tree is retained until a
-clean snapshot lands. This sequence is a micro-edge handled by construction: the recovery
-insurance (`sweepDisplaced` only on success) and the integrity gate together keep
-the displaced tree alive exactly as long as it is needed.
+even if S had a stop→failed-final→re-place→hydrate sequence in between. The new
+scratch for S is the store's world that hydrate delivered, older than the
+displaced tree when the failed final snapshot held play the store never got, and
+the sweep removes `.displaced-S` all the same: it can be the only copy of that
+play when it goes (Lifecycle, above). The integrity checks (Section 8) gate the
+publish, so a genuinely torn new scratch is refused and the displaced tree is
+retained until a clean snapshot lands.
 
 A second, narrower sequence is why the running-id branch pins the working directory's
 identity before it sweeps. A running-id snapshot takes no per-server reservation, so the
@@ -2094,7 +2126,8 @@ success that triggers `sweepDisplaced` for S may belong to an **older, already-d
 than to the stream that currently owns S — and the tree it would remove is then one a NEW
 stream's re-placement hydrate has just created. The exposed window is small (the dropped
 stream's upload is cancelled with its stream, so only the brief post-upload tail can still
-sweep), but the tree removed there is not redundant: it holds the published state **plus**
+sweep), but the tree removed there is the recovery copy that hydrate has just made:
+it holds the published state **plus**
 whatever the world progressed since that snapshot's *pack* — auto-save resumes before the
 upload, and the racing stop's shutdown save lands after it. That bound assumes the racing
 hydrate *created* the tree; under oldest-wins a hydrate that finds the slot
@@ -2128,10 +2161,11 @@ after such a skip keeps the tree until an operator removes it by hand (step 4 of
 recovery procedure above). No other automatic path reclaims it, because the deleted-server
 reclaim deliberately excludes `.displaced-<id>` (Lifecycle, above). Treat it
 as one more world-sized copy under "Scratch capacity" above. What the decline
-buys is the reverse guarantee: a `.displaced-<id>` tree never disappears on a snapshot
-success that published some *other* tree. That is not a promise the tree is kept —
-the ordinary clock keeps running, and the next snapshot that succeeds for this id while
-the working directory is still the one it packed reclaims it (Lifecycle, above). What a
+buys is narrower: a `.displaced-<id>` tree never disappears on the success of a
+snapshot whose working directory a hydrate has replaced since the pack. That is
+not a promise the tree is kept — the ordinary clock keeps running, and the next
+snapshot that succeeds for this id while the working directory is still the one it
+packed reclaims it (Lifecycle, above). What a
 decline adds is **no deadline of its own**: recovery (the procedure above) races nothing
 but that ordinary reclaim, so it does not have to be done inside the window this skip
 opened.
@@ -3455,8 +3489,9 @@ verification; vanilla (SHA-1), Paper (SHA-256), forge (SHA-1, the installer's
 sibling `.sha1`), and neoforge (SHA-256, the installer's sibling `.sha256`) are
 verified against their published digest before pooling.
 
-**Proven-complete gate (FR-DATA-6).** `commit_snapshot` only publishes a staged
-transfer the data plane signalled complete (Section 4.1). The signal is the HTTP
+**Proven-complete gate (FR-DATA-6).** The snapshot endpoint is the gate, not
+`commit_snapshot`, which cannot tell a complete transfer from a partial one
+(Section 4.1). The signal is the HTTP
 `Content-Length`: the snapshot endpoint refuses a body with no length, and after
 streaming the body into staging it verifies the streamed byte count equals
 `Content-Length`. On any mismatch (or a mid-transfer failure / client
