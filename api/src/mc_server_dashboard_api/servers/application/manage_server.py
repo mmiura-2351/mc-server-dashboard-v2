@@ -1328,8 +1328,8 @@ class DeleteServer:
                 refusal = await self.ownership.refusal()
                 if refusal is not None:
                     _logger.warning(
-                        "deleting the server refused: %s; nothing was removed and the "
-                        "row stays",
+                        "deleting the server refused, with nothing removed and the row "
+                        "kept, since %s",
                         refusal,
                         extra={"server_id": str(server_id.value)},
                     )

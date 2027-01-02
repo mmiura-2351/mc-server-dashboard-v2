@@ -795,8 +795,8 @@ class RestoreBackup:
                     refusal = await self.ownership.refusal()
                     if refusal is not None:
                         _LOG.warning(
-                            "restore of backup %s: its archive is missing, but %s; "
-                            "no verdict written",
+                            "restore of backup %s: its archive is missing, and no "
+                            "verdict was written, since %s",
                             backup_id.value,
                             refusal,
                         )
