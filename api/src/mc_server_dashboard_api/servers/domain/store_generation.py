@@ -37,12 +37,15 @@ class StoreStamp:
     ``publisher`` is the id of the Worker whose snapshot made ``generation``, or
     an API sentinel for a restore or an at-rest edit. ``base`` is the generation
     that Worker declared its scratch was at when it packed; only a
-    snapshot publish records one.
+    snapshot publish records one. ``flipped`` is true when the snapshot commit
+    that wrote the stamp flipped the store's current working set to its upload:
+    one whose flip failed names its Worker over the working set from before.
     """
 
     generation: int
     publisher: str | None = None
     base: int | None = None
+    flipped: bool = False
 
 
 def may_skip_hydrate(

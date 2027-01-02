@@ -80,18 +80,25 @@ _LOG = logging.getLogger(__name__)
 
 
 async def _unpublished_before(
-    uow: UnitOfWork, server_id: ServerId
+    uow: UnitOfWork, server_id: ServerId, worker_id: WorkerId
 ) -> list[UnpublishedGroupFile]:
-    """The player files launches wrote into the Worker's set, read before a snapshot.
+    """The player files ``worker_id``'s set holds, read before a snapshot of it.
 
-    Read before the snapshot is dispatched, so each is in the set it captures: a
-    snapshot of a running server takes no reservation on the Worker, and a restart
-    can write the files while its body still packs the set from before. A launch
-    since records its files again with a new token, which the clear then leaves.
+    Only the records that name ``worker_id``: its set holds their files as the last
+    launch there wrote or kept them. A record that names no Worker stays, as the
+    final snapshot's release leaves it. Read before the snapshot is dispatched, so
+    each is in the set it captures: a snapshot of a running server takes no
+    reservation on the Worker, and a restart can write the files while its body
+    still packs the set from before. A launch since records its files again with a
+    new token, which the clear then leaves.
     """
 
     async with uow:
-        return await uow.groups.list_unpublished(server_id)
+        return [
+            record
+            for record in await uow.groups.list_unpublished(server_id)
+            if record.worker_id == worker_id
+        ]
 
 
 async def _record_published(
@@ -307,7 +314,9 @@ class RunSnapshotCadenceTick:
         """
 
         assert server.assigned_worker_id is not None
-        unpublished = await _unpublished_before(uow, server.id)
+        unpublished = await _unpublished_before(
+            uow, server.id, server.assigned_worker_id
+        )
         try:
             outcome = await self.control_plane.snapshot(
                 worker_id=server.assigned_worker_id,
@@ -379,10 +388,8 @@ class SnapshotServer:
                 # No Worker holds the working set; nothing to snapshot.
                 raise ServerNotFoundError(str(server_id.value))
             worker_id = server.assigned_worker_id
-            unpublished = await self.uow.groups.list_unpublished(server_id)
+        unpublished = await _unpublished_before(self.uow, server_id, worker_id)
 
-        # ``unpublished`` is read before the dispatch, as the periodic tick reads it
-        # (``_unpublished_before``).
         outcome = await self.control_plane.snapshot(
             worker_id=worker_id,
             community_id=community_id,

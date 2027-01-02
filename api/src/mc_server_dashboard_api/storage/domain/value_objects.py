@@ -95,12 +95,22 @@ class GenerationStamp:
 
     ``generation`` and ``publisher`` are lines 1 and 2. ``base`` (line 3) is the
     base generation the publisher declared, written only by a snapshot commit
-    that declared one; every other write of the marker drops it.
+    that declared one; every other write of the marker drops it. ``snapshot``
+    (line 4) is the snapshot a snapshot commit that names its publisher writes
+    the marker for, before it flips ``current`` to it; every other write drops
+    it.
+
+    ``flipped`` is not in the marker. :meth:`Storage.settled_stamp` sets it when
+    ``current`` names ``snapshot``: the commit that wrote the marker published the
+    world ``current`` holds. A commit whose flip failed leaves the marker naming
+    its Worker while ``current`` still holds the world from before.
     """
 
     generation: int
     publisher: str | None = None
     base: int | None = None
+    snapshot: str | None = None
+    flipped: bool = False
 
 
 @dataclass(frozen=True)

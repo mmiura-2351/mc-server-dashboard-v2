@@ -631,6 +631,7 @@ class _World:
             uow=FakeUnitOfWork(servers=self.repo),
             control_plane=self.cp,
             clock=FakeClock(_NOW),
+            store_generation=FakeStoreGenerationReader(),
         )(community_id=self.community, server_id=self.server_id)
 
     def after_jar_and_next_read(self, hook: Hook) -> None:
