@@ -895,8 +895,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # one. Every GC and sweep below re-reads it and refuses to run unless it
         # names this installation, so a store shared with another database is
         # never diffed against this one. A store this API did not claim does not
-        # stop the app: serving and uploads go on, only the destructive passes
-        # and server deletes refuse.
+        # stop the app: serving and uploads go on, only the destructive passes,
+        # server deletes and the steps a killed restore or plugin change left
+        # refuse.
         session_factory = create_session_factory(engine)
         await store_ownership.claim(
             await read_installation_id(session_factory),

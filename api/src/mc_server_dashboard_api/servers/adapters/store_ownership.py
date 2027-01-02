@@ -1,7 +1,8 @@
 """Storage-backed adapter for the servers :class:`StoreOwnership` Port.
 
-A restore and a server delete ask the owner marker on the request path, where a
-store outage is answered as one: a marker read that fails raises the storage
+A restore, a server delete and the steps an interrupted restore or plugin change
+left ask the owner marker, on the request path too, where a store outage is
+answered as one: a marker read that fails raises the storage
 ``StorageUnavailableError``, translated here to
 :class:`BackupStorageUnavailableError` as the backup seam translates its own
 reads.
