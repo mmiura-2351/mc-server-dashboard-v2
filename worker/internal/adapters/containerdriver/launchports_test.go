@@ -18,10 +18,11 @@ import (
 // reach any port on the Worker host's loopback. With no network,
 // RCON is published on no fixed host port, so that every server on the Worker
 // can hold its own, and RCON is dialed at the host port the daemon reports after
-// the start. The launch container also carries its RCON container
-// port as a label, which the startup sweep dials an orphan at once the Worker
-// that recorded it is gone. Both launches record them: a JAR server's at Start,
-// a Forge server's after its install.
+// the start. The Bedrock tunnel likewise sends datagrams to the host port the
+// daemon published Geyser's UDP port on. The launch container also carries its
+// RCON container port as a label, which the startup sweep dials an orphan at once
+// the Worker that recorded it is gone. Both launches record them: a JAR server's
+// at Start, a Forge server's after its install.
 func TestDialsUseThePortsPublishedAtLaunch(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -97,6 +98,10 @@ func TestDialsUseThePortsPublishedAtLaunch(t *testing.T) {
 			if got, err := d.RconAddr("s1"); got != rconAddr || err != nil {
 				t.Errorf("RCON address = %q, %v, want the published %s", got, err, rconAddr)
 			}
+			geyserAddr := "127.0.0.1:" + fakeAssignedUDPHostPort
+			if got, err := d.GeyserAddr("s1"); got != geyserAddr || err != nil {
+				t.Errorf("Geyser address = %q, %v, want the published %s", got, err, geyserAddr)
+			}
 			// The graceful stop's own RCON dial goes to the published port too.
 			go drainClosed(inst.Events())
 			if err := inst.Stop(context.Background(), true); err != nil {
@@ -120,7 +125,10 @@ func TestDialsUseThePortsPublishedAtLaunch(t *testing.T) {
 // A start that carries ports publishes them, not the ones server.properties names
 // when the launch container is created. The file is the server's
 // own to rewrite, and a Forge installer runs the server's code with the working
-// set mounted before the launch container is created.
+// set mounted before the launch container is created. With no network the launch
+// also publishes Geyser's UDP port on the loopback with no fixed host port, for
+// the daemon to assign one: every server's Geyser is reached at the same
+// container port.
 func TestLaunchPublishesTheSpecPorts(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -164,6 +172,7 @@ func TestLaunchPublishesTheSpecPorts(t *testing.T) {
 			want := []PortMapping{
 				{ContainerPort: "26590", HostIP: "0.0.0.0", HostPort: "26590"},
 				{ContainerPort: "26591", HostIP: rconBindIP, HostPort: ""},
+				{ContainerPort: "19132", HostIP: "127.0.0.1", HostPort: "", UDP: true},
 			}
 			if !slices.Equal(launch.Ports, want) {
 				t.Errorf("launch Ports = %v, want the spec's %v", launch.Ports, want)

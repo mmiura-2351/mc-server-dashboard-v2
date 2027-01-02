@@ -2025,7 +2025,8 @@ async def _delete(
         except (ServerDeleteIncompleteError, BackupStorageUnavailableError) as exc:
             # The row stays. Either the server's Storage changed, or the store
             # failed the delete, as it does on every try while a file of the
-            # world cannot be read. The recorder writes in its own transaction,
+            # world cannot be read or its owner marker does not name this
+            # database. The recorder writes in its own transaction,
             # outside the failed one and without the lifecycle lock. The failed
             # step's error then answers, as it does when nothing was removed.
             await recorder.record(
@@ -2058,9 +2059,10 @@ async def _delete(
         raise _conflict("server_busy") from exc
     except BackupStorageUnavailableError as exc:
         # The mandatory final-snapshot pack and the archive enumeration that
-        # follows both drive the object store. The delete is fail-closed — the row is
-        # untouched — so a store outage is a transient 503 the caller retries once the
-        # store is back, not a generic 500.
+        # follows both drive the object store, and a store whose owner marker does not
+        # name this database is refused before anything is removed. The delete is
+        # fail-closed — the row is untouched — so a store outage is a transient 503 the
+        # caller retries once the store is back, not a generic 500.
         raise _service_unavailable("storage_unavailable") from exc
 
 

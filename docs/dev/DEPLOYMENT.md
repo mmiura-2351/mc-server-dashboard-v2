@@ -1835,8 +1835,8 @@ Inside each server's container it is 25575, which is never a game port (see
   `networks.servers.name`, so a stack brought up under another project name
   keeps the two in step): the worker attaches each
   MC container to that user-defined network and dials RCON at the container's
-  name over the network. There is **no host RCON publication** — RCON never
-  leaves the docker network. This is required for the containerized worker, whose
+  name over the network, as its Bedrock tunnel does Geyser's UDP port. There is
+  **no host RCON or Geyser publication** — neither leaves the docker network. This is required for the containerized worker, whose
   own loopback is not the host loopback where a published RCON port would land.
   `mcsd-servers` is pinned as a second network, separate from the
   control-plane `mcsd`, and the `worker` service is attached to both so it shares
@@ -1845,9 +1845,10 @@ Inside each server's container it is 25575, which is never a game port (see
   (a `docker network create` network, as the pinned `mcsd-servers` is): the
   default `bridge` has no container-name DNS, so pointing this at `bridge` lets
   the attach succeed but the RCON dial silently fails.
-- **Unset** (bare-metal worker): RCON is published to the host loopback
-  (`127.0.0.1`), on a port the Docker daemon assigns per server, and dialed
-  there.
+- **Unset** (bare-metal worker): RCON and Geyser's UDP port are published to
+  the host loopback (`127.0.0.1`), each on a port the Docker daemon assigns per
+  server, and dialed there ([`../app/BEDROCK_TUNNEL.md`](../app/BEDROCK_TUNNEL.md)
+  Section 2).
 
 ## 8. TLS guidance
 
@@ -2881,7 +2882,10 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > the store are rows of its database. A store holding only JARs and plugin
 > blobs is claimed if the database has a server or a resource pack. That covers
 > an existing deployment. Any other store is left unclaimed: the API logs an
-> ERROR that names the store, serves as usual, and reclaims nothing. A store
+> ERROR that names the store and reclaims nothing. It serves as usual, except
+> that every server delete, and the restore of a backup whose archive is
+> missing, answer 503 `storage_unavailable`
+> ([`../app/STORAGE.md`](../app/STORAGE.md) Section 7.3). A store
 > that still holds a deleted community's objects is one case. If this database
 > does own that store, claim it once and restart the API:
 >

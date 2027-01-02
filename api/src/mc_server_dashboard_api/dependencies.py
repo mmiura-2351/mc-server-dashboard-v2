@@ -241,6 +241,9 @@ from mc_server_dashboard_api.servers.adapters.mojang_player_directory import (
 from mc_server_dashboard_api.servers.adapters.store_generation import (
     StorageGenerationReader,
 )
+from mc_server_dashboard_api.servers.adapters.store_ownership import (
+    StorageStoreOwnership,
+)
 from mc_server_dashboard_api.servers.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as ServersUnitOfWork,
 )
@@ -2813,7 +2816,8 @@ def get_delete_server(
     """Assemble the :class:`DeleteServer` use case (server:delete).
 
     Binds the Storage backup seam so the delete can prune the server's archives and
-    pack its working set into the retained final tar.gz, the
+    pack its working set into the retained final tar.gz, the store owner marker the
+    lifespan claimed, which the delete asks before its prune, the
     fleet tunnel-credential table so the delete forgets the server's Bedrock
     tunnel credential, and the fleet control plane so the delete is
     reported to the connected Workers, which reclaim what they hold for the server. The
@@ -2825,6 +2829,7 @@ def get_delete_server(
     return DeleteServer(
         uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events),
         backup_store=backup_store,
+        ownership=StorageStoreOwnership(request.app.state.store_ownership),
         lifecycle_lock=get_lifecycle_lock(request),
         bedrock_tunnel=get_bedrock_tunnel_credentials(request),
         deleted_server_reclaim=FleetDeletedServerReclaim(
@@ -2901,6 +2906,7 @@ def get_restore_backup(
     return RestoreBackup(
         uow=ServersUnitOfWork(session_factory),
         backup_store=backup_store,
+        ownership=StorageStoreOwnership(request.app.state.store_ownership),
         lifecycle_lock=get_lifecycle_lock(request),
         file_store=file_store,
         cache=cache,

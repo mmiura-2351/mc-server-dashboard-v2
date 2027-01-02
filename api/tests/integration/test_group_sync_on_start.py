@@ -82,6 +82,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 from tests.servers.contract_table import worker_status
 from tests.servers.fakes import FakeClock, FakeControlPlane, FakeJarProvisioner
 from tests.storage.helpers import drain, read_tar
+from tests.store_ownership import FakeStoreOwnership
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -233,6 +234,7 @@ class _World:
         await RestoreBackup(
             uow=self.uow(),
             backup_store=StorageBackupStoreAdapter(storage=self.storage),
+            ownership=FakeStoreOwnership(),
             file_store=self.files,
             clock=FakeClock(_NOW),
         )(

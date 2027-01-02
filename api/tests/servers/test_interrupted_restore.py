@@ -73,6 +73,7 @@ from tests.servers.fakes import (
     FakeStoreGenerationReader,
     FakeUnitOfWork,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 12, 25, 12, 0, tzinfo=dt.timezone.utc)
 _COMMUNITY = CommunityId(uuid.uuid4())
@@ -124,6 +125,7 @@ class _World:
         self.restore = RestoreBackup(
             uow=self.uow,
             backup_store=archive,
+            ownership=FakeStoreOwnership(),
             file_store=self.files,
             cache=FakePluginCacheStore(),
             clock=FakeClock(_NOW),

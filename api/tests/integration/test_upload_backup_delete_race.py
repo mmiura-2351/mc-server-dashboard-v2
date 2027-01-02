@@ -81,6 +81,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 )
 from tests.servers.fakes import FakeClock, FakeFileStore, FakeVersionValidator
 from tests.storage.helpers import tar_stream
+from tests.store_ownership import FakeStoreOwnership
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -242,6 +243,7 @@ async def test_server_delete_in_the_upload_window_waits_for_the_publication(
     delete = DeleteServer(
         uow=ServersUnitOfWork(factory, InProcessRealTimeEvents()),
         backup_store=store,
+        ownership=FakeStoreOwnership(),
         lifecycle_lock=lock,
     )
     deletes: list[asyncio.Task[None]] = []
@@ -322,6 +324,7 @@ async def test_upload_behind_a_server_delete_is_refused_as_not_found(
         DeleteServer(
             uow=ServersUnitOfWork(factory, InProcessRealTimeEvents()),
             backup_store=store,
+            ownership=FakeStoreOwnership(),
             lifecycle_lock=lock,
         )(community_id=server.community_id, server_id=server.id)
     )

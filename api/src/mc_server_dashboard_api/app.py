@@ -208,6 +208,9 @@ from mc_server_dashboard_api.servers.adapters.store_capacity import (
 from mc_server_dashboard_api.servers.adapters.store_generation import (
     StorageGenerationReader,
 )
+from mc_server_dashboard_api.servers.adapters.store_ownership import (
+    StorageStoreOwnership,
+)
 from mc_server_dashboard_api.servers.adapters.store_references import (
     SqlAlchemyStoreDatabase,
 )
@@ -960,6 +963,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await RestoreBackup(
                 uow=ServersUnitOfWork(create_session_factory(engine)),
                 backup_store=StorageBackupStoreAdapter(storage=storage),
+                ownership=StorageStoreOwnership(store_ownership),
                 lifecycle_lock=PgLifecycleLock(engine=engine),
                 file_store=StorageFileStoreAdapter(storage=storage),
                 cache=plugin_cache_store,
@@ -1023,9 +1027,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # dispatches through it. The lifecycle use cases reach it via the adapter.
         # An EXPIRED answer to a server's latest stop that arrives after the
         # dispatch timed out goes into the shared refusal journal, so the
-        # reconciler replays that stop on the short grace.
+        # reconciler replays that stop on the short grace. A periodic or
+        # on-demand snapshot's success that arrives that late records its
+        # declared held generation in the registry.
         control_plane_state = ControlPlaneState(
-            late_stop_sink=ServersLateStopResultSink(app.state.stop_dispatch_refusals)
+            late_stop_sink=ServersLateStopResultSink(app.state.stop_dispatch_refusals),
+            registry=registry,
         )
         # Process-wide per-server exclusion over the stop convergence flows:
         # every StopServer — HTTP, schedule runner, reconciler, and the

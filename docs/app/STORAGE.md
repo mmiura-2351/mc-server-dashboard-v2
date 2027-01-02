@@ -962,8 +962,8 @@ paths are not part of this Port.
 | `open_file_stream(community_id, server_id, rel_path) -> ReadStream` | Open a chunked read stream over one file in `current/` | The per-file analogue of `open_hydrate_source`: a large single-file download streams without buffering the whole file in RAM. Same lease contract — the live snapshot is resolved and the active-reader lease taken on the FIRST iteration, released on finish/early-close/error (Section 4.3). `NotFoundError` for a missing file or unpublished snapshot. |
 | `list_dir(community_id, server_id, rel_path) -> [entry]` | Browse a directory in `current/` | Same path validation. |
 | `open_search_view(community_id, server_id) -> view` | `list_dir` and `read_file` for a file search | Answers as those two do. The object backend holds one client, one lease and one listing of the snapshot for the whole search (issue #5790). |
-| `write_file(community_id, server_id, rel_path, bytes \| BinaryIO, origin=None, keep_version=True)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting, recording `origin` beside it when one is given; `keep_version=False` captures nothing, for a managed plugin jar. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
-| `delete_file(community_id, server_id, rel_path, origin=None, keep_version=True)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit, recording `origin` beside it when one is given; `keep_version=False` captures nothing, for a managed plugin jar. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
+| `write_file(community_id, server_id, rel_path, bytes \| BinaryIO, origin=None, keep_version=True)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting, recording `origin` beside it when one is given. The capture replaces the version of the file's last edit when that edit failed before it changed anything (Section 5). `keep_version=False` captures nothing, for a managed plugin jar. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
+| `delete_file(community_id, server_id, rel_path, origin=None, keep_version=True)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit, recording `origin` beside it when one is given, and replacing a failed last edit's version as `write_file` does. `keep_version=False` captures nothing, for a managed plugin jar. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
 | `delete_dir(community_id, server_id, rel_path)` | Recursively delete a directory subtree from `current/` | **No** per-file version capture: file versioning (Section 5) is the fine-grained single-file mechanism, whereas whole-subtree recovery is what backups (Section 3.3) exist for; capturing a version per member of a large subtree would be a storage-amplification bomb. Missing dir → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). **Not crash-atomic across the subtree:** fs uses `rmtree` (per-member unlinks); object uses a per-object delete loop. A crash mid-op leaves a partially deleted subtree at the advanced generation (Section 4.4 accepted gap). |
 | `rename_file(community_id, server_id, from_path, to_path)` | Rename/move a single file within `current/` | **No** version capture on either side: a rename does not change the content, so retaining versions would waste storage; the caller's content-addressed cache (plugin JARs) or backups cover recovery. Missing source → `NotFoundError`. A file already at the destination is replaced; a directory there → `PathOccupiedError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a copy+delete pair — not crash-atomic (Section 4.4). |
 | `rename_dir(community_id, server_id, from_path, to_path)` | Rename/move a directory within `current/` | **No** per-file version capture (same reasoning as `delete_dir`). Missing source dir → `NotFoundError`. Never replaces: any entry already at the destination — a file, or a directory, empty or not — → `PathOccupiedError`, with nothing moved (issue #3030). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a per-object copy+delete loop — not crash-atomic (Section 4.4). |
@@ -1541,16 +1541,18 @@ reason as `detail`), the plugin-cache GC, the resource-pack GC and the row-less
 archive reclaim (at startup and on the sweep loop). A refused pass
 deletes nothing and logs an ERROR on every pass, naming the marker and both
 installation ids. Everything
-else continues: serving, uploads, publishes, backups. Readiness (`/readyz`) is
+else continues: serving, uploads, publishes, backups, and restores that find
+their archive. A server delete, and a restore that finds no archive, refuse with
+503 (Section 7.3). Readiness (`/readyz`) is
 not affected either, because the data path still works; a refused pass only
 stops reclaiming space and orphaned staging, which the ERROR reports. A marker
 removed while the API runs is not written again until the next start or the
 claim command, and the passes refuse until a marker names this installation
 again; an API that claimed the store at startup then resumes at its next pass.
 An API that left the store unclaimed at startup keeps refusing until it
-restarts. The passes that do not diff the store against the
-database are not gated: the backup retention prune and the post-delete prune
-remove the objects of rows this database holds, by their ids.
+restarts. The backup retention prune does not diff the store against the
+database and is not gated: it removes the archives of rows this database holds,
+by their ids.
 
 The API reads its installation id once, at startup, and compares every pass
 against that. **Stop the API before replacing its database**: an API left running
@@ -1682,8 +1684,9 @@ start's owed player files or a game-port change: its repeat writes nothing, so
 only the failed attempt's bump tells the Worker. Every file route answers an
 outage `503 storage_unavailable`, because a repeat converges (#3317). A
 repeated write, upload, make-dir or rollback finishes the edit; the version a
-rollback restores is still there, as a failed edit evicts no version (Section
-5, issue #4475). A repeated delete or rename finishes it too, or answers what
+rollback restores is still there, as a failed edit prunes no version (Section
+5, issue #4475), unless it is a failed edit's version that the file already
+equals (Section 5). A repeated delete or rename finishes it too, or answers what
 stands: a `404` once the source is gone, a `409 destination_exists` while both
 names stand. A plugin change reads
 the working set back: one whose jar's change landed keeps its row and answers
@@ -2504,16 +2507,50 @@ prefix of the same name coexist.
 **An edit prunes only once it has landed** (issue #4475). `write_file` and
 `delete_file` capture the prior content before the generation bump, but prune
 the ring only after the mutation (on object, after the pointer rewrite too).
-An edit that fails before then has captured a version and evicted none. The
+An edit that fails before then has captured a version and pruned none. The
 oldest version, which may be the one a rollback restores, is still there, so
-the repeat converges. So the ring may be one over its size after a failed edit,
-and each further failed edit can add one more. When the prune after a landed
-edit fails (on fs, any I/O error; on object, an outage or a refusal), it is
-logged rather than reported, as the post-publish cleanup is (issue #3269): the
-edit is published, and failing it would invite a repeat that captures one more
-version or, for a delete, answers a miss. That leaves the ring over its size too. The next edit of the file that captures a version
+the repeat converges. So the ring may be one over its size after a failed edit;
+its repeat replaces that version rather than adding one (below). When the prune
+after a landed edit fails (on fs, any I/O error; on object, an outage or a
+refusal), it is logged rather than reported, as the post-publish cleanup is
+(issue #3269): the edit is published, and failing it would invite a repeat that
+captures one more version or, for a delete, answers a miss. That leaves the
+ring over its size too. The next edit of the file that captures a version
 prunes the whole excess. `retain_file_version` changes nothing in `current/`,
 so it prunes right after its capture.
+
+**A repeat replaces the version a failed edit kept** (issue #6396).
+`write_file` and `delete_file` mark the version they capture as pending, from
+before they copy it until the edit has succeeded, right before its prune, so
+the next capture of the file finds a mark only after an edit that failed, even
+one whose copy landed but reported a failure. When that version is still the
+newest and the file still equals it, that edit changed nothing and the version
+records no change: the capture removes it (the origin first, as the prune does)
+before it keeps its own. The mark moves to the new version only after the
+compare and any removal, so a capture that fails at either leaves the mark to
+the next one; a mark whose copy never landed names no version, and the next
+capture removes none. However often an edit fails that way, the edit that lands
+leaves the ring that a single edit leaves, with its own id, and so its date,
+and its origin. Until then the failed edit's version lists like any other, with
+that edit's origin. A rollback to it changes nothing in the file; if that
+rollback fails, its repeat finds the version replaced and answers a miss. Every
+other version records a change that landed and stays, even when the file equals
+it, as after a delete undone by a rollback or a write of the same bytes. An
+edit that failed after its change landed, as at a failed pointer rewrite or a
+lost answer, keeps its mark, and its version still stays: after a write the
+file no longer equals it, and after a delete the file is missing, so the next
+edit of it captures nothing, and an edit that captures nothing (the file is
+missing, a link, or `keep_version=False`) drops the file's mark. Only a
+restore, a snapshot commit or a rename that brings that content back before the
+next capture lets the capture remove it. The repeat of such a write keeps the
+new content as a version too, which evicts one more of the oldest versions than
+a single edit does, however often it is repeated. The mark is kept in the API
+process's memory, under the server lock, which is in-process too (Section 2). A
+restart forgets every mark, and the first capture after it keeps its own
+version beside a failed edit's, as on any edit. On the object backend, a
+capture that finds a mark costs a `LIST` of the ring, a `HEAD` of the file, a
+`GET` of both when their sizes match, and, when it removes the version, a
+`DELETE` of it and of its sidecar. A capture with no mark costs nothing more.
 
 **Crash-safe capture.** The version capture keeps its temp inside
 `versions/`: the prior content is streamed into a dot-prefixed temp sibling
@@ -3093,7 +3130,9 @@ A restore can also find no archive at all, a dangling row (issue #4824). The
 store raises `NotFoundError`, which the servers seam translates to
 `BackupNotFoundError` for the restore as for the probe. The restore use case
 then records `UNREADABLE`, as the sweep does for that row, and answers the same
-409. Only a backup row that does not exist answers 404 `not_found`.
+409. Only a backup row that does not exist answers 404 `not_found`. It records
+the verdict only while the owner marker names this database's installation,
+as the sweep does (below, issue #6407).
 
 **The object backend's local spools.** This backend spools whole archives in the
 API's temp directory while it works: a backup, a restore, a backup health check, a
@@ -3169,6 +3208,24 @@ this database's installation. It checks the marker before the pass and again
 before a missing archive marks its backup, so a store that goes away mid-pass
 stops it. Either way it exits 2. A store the API did not claim (Section 4.3) is
 refused too, until it is claimed.
+
+**A restore and a server delete check it too** (issue #6407). Neither may take
+a missing object for a fact while the store may be gone. A restore that finds
+no archive reads the marker before it marks the backup `unreadable`. A server
+delete reads it on every attempt, once the server is found at rest and before
+its pack: a store that went away holds no `current` to pack and no archive to
+keep, as if the server had never published, and the delete would drop the rows
+and leave the world and the archives in the store with no `final.tar.gz` and
+no kept-archive record (Section 2.1). While the marker does not name this
+database's installation, or is missing, the restore writes no
+verdict, the delete changes nothing and keeps the rows, and both answer 503
+`storage_unavailable`. A WARNING in the API log names the marker's refusal. A
+marker read that fails, as in a store outage, answers the same 503, and writes
+no verdict either. Both go on once the store is back: the backup restores, and a repeat of the
+delete packs the world. A store this API process did not claim at startup is
+refused in the same way, so until it is claimed and the API restarted, every
+server delete answers 503, and so does the restore of a backup whose archive is
+really gone.
 
 **Dangling-row repair.** The sweep marks a row with no archive `unreadable` but
 never deletes it. `integrity_sweep_cli --delete-dangling` is the repair (issue

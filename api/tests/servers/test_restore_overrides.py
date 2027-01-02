@@ -27,6 +27,7 @@ from tests.servers.fakes import (
     FakeUnitOfWork,
 )
 from tests.servers.test_catalog import _COMMUNITY, _NOW, _server
+from tests.store_ownership import FakeStoreOwnership
 
 _LIMITS = {
     "memory_limit_mb": 2048,
@@ -53,6 +54,7 @@ class _World:
         self._restore = RestoreBackup(
             uow=self.uow,
             backup_store=archives,
+            ownership=FakeStoreOwnership(),
             file_store=self.files,
             cache=FakePluginCacheStore(),
             clock=FakeClock(_NOW),

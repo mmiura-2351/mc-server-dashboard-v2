@@ -658,6 +658,11 @@ async def drop_published_group_files(
     the holder over the working set from before, and drops nothing.
     The stamp is read only for a record that names a holder and a generation. The
     clear is token-guarded, as every clear is.
+
+    The drop commits at once, so the caller must have staged nothing before it.
+    The caller's store write after it names the API as the store's publisher, so a
+    start that fails after that write could not take the decision again, and the
+    next start would carry the file.
     """
 
     named = [
@@ -673,6 +678,7 @@ async def drop_published_group_files(
     published = [record for record in named if record.published_in(store)]
     if published:
         await uow.groups.clear_unpublished(server_id, published)
+        await uow.commit()
 
 
 @dataclass(frozen=True)

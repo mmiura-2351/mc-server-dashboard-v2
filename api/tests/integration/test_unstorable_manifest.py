@@ -43,6 +43,7 @@ from tests.servers.fakes import (
     FakeFileStore,
     FakePluginCacheStore,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -129,6 +130,7 @@ async def test_a_restore_that_brings_such_a_jar_finishes(
     await RestoreBackup(
         uow=_uow(engine),
         backup_store=archives,
+        ownership=FakeStoreOwnership(),
         file_store=files,
         clock=FakeClock(_NOW),
     )(community_id=server.community_id, server_id=server.id, backup_id=backup.id)

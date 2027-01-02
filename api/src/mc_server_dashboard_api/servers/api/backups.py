@@ -847,7 +847,8 @@ async def restore_backup(
         )
         raise _integrity_error("working_set_corrupt") from exc
     except BackupStorageUnavailableError as exc:
-        # The store could not serve the archive read back. No verdict
+        # The store could not serve the archive read back, or found no archive while
+        # its owner marker does not name this database or cannot be read. No verdict
         # about the backup — unlike BackupCorruptError above, nothing is quarantined
         # — so it is a transient 503 the caller retries, not a generic 500.
         await _record_failure(

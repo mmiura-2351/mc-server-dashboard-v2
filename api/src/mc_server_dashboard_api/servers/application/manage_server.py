@@ -51,6 +51,7 @@ from mc_server_dashboard_api.servers.domain.deleted_server_reclaim import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    BackupStorageUnavailableError,
     FileTooLargeError,
     InvalidCpuAllocationError,
     InvalidMemoryLimitError,
@@ -108,6 +109,7 @@ from mc_server_dashboard_api.servers.domain.snapshot_cadence import (
     SNAPSHOT_INTERVAL_CONFIG_KEY,
     override_from_config,
 )
+from mc_server_dashboard_api.servers.domain.store_ownership import StoreOwnership
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
     JAR_DELIVERED_CONFIG_FIELD,
@@ -1263,6 +1265,13 @@ class DeleteServer:
     server after the delete is then told apart from the kept one, and the row-less
     archive reclaim deletes it past its grace.
 
+    A store that is not this database's holds no world and no archive of the server,
+    as for a server that never published, and neither does one that goes away, as an
+    fs root whose mount drops or a bucket that is gone. So once the server is found at
+    rest, and before the prune, the delete asks ``ownership`` whether the store is this
+    database's (STORAGE.md Section 4.3). A refusal raises
+    :class:`BackupStorageUnavailableError`, with nothing changed.
+
     The Storage work happens before the row delete, so a failure or crash in between
     leaves the row with its Storage pruned, and the delete is retried. For that, once
     the pack is durable and before the prune removes anything, the row is marked
@@ -1281,6 +1290,7 @@ class DeleteServer:
 
     uow: UnitOfWork
     backup_store: BackupArchiveStore
+    ownership: StoreOwnership
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
     # Forgets the server's in-memory Bedrock tunnel credential on delete: a stale entry
     # would keep validating for a server that is gone. A no-op by default, so non-relay
@@ -1305,6 +1315,17 @@ class DeleteServer:
                     raise ServerNotStoppedError(str(server_id.value))
                 if server.assigned_worker_id is not None:
                     raise ServerAssignedError(str(server_id.value))
+            # A store that is not this database's has nothing to pack either, so the
+            # delete asks before the prune. Not in the fence: the fs prune holds a
+            # worker thread while it awaits it, and the fs marker read needs another.
+            refusal = await self.ownership.refusal()
+            if refusal is not None:
+                _logger.warning(
+                    "deleting the server refused, with nothing changed, since %s",
+                    refusal,
+                    extra={"server_id": str(server_id.value)},
+                )
+                raise BackupStorageUnavailableError(str(server_id.value))
             # What this delete has changed in Storage, for a failure before its row
             # delete commits. The audit row has no column for it, so the steps are
             # logged.

@@ -87,6 +87,7 @@ from tests.servers.fakes import (
     FakeUnitOfWork,
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
+from tests.store_ownership import FakeStoreOwnership
 
 _CREDENTIAL = "test-worker-credential"
 _NOW = dt.datetime(2026, 11, 22, 12, 0, tzinfo=dt.timezone.utc)
@@ -258,6 +259,7 @@ def test_a_restore_during_the_final_snapshot_is_refused_and_the_snapshot_lands(
     restore = RestoreBackup(
         uow=uow,
         backup_store=backup_store,
+        ownership=FakeStoreOwnership(),
         file_store=StorageFileStoreAdapter(storage=storage),
         cache=FakePluginCacheStore(),
         clock=FakeClock(_NOW),

@@ -80,6 +80,7 @@ from tests.servers.fakes import (
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.storage.helpers import read_tar, tar_stream
+from tests.store_ownership import FakeStoreOwnership
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -197,6 +198,7 @@ async def test_failed_delete_commit_never_lowers_the_store_generation(
         await DeleteServer(
             uow=_FailingCommitUnitOfWork(factory, InProcessRealTimeEvents()),
             backup_store=StorageBackupStoreAdapter(storage=storage),
+            ownership=FakeStoreOwnership(),
         )(community_id=server.community_id, server_id=server.id)
     assert isinstance(exc_info.value.cause, _CommitFailed)
 
@@ -243,6 +245,7 @@ async def test_a_row_left_by_a_failed_delete_refuses_writes_and_its_pack_is_kept
         await DeleteServer(
             uow=_FailingCommitUnitOfWork(factory, InProcessRealTimeEvents()),
             backup_store=StorageBackupStoreAdapter(storage=storage),
+            ownership=FakeStoreOwnership(),
         )(community_id=server.community_id, server_id=server.id)
     assert read_tar(final.read_bytes()) == world
 
@@ -268,7 +271,9 @@ async def test_a_row_left_by_a_failed_delete_refuses_writes_and_its_pack_is_kept
         )(community_id=server.community_id, server_id=server.id, accept_eula=True)
 
     await DeleteServer(
-        uow=_uow(), backup_store=StorageBackupStoreAdapter(storage=storage)
+        uow=_uow(),
+        backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
     )(community_id=server.community_id, server_id=server.id)
     async with ServersUnitOfWork(factory) as uow:
         assert await uow.servers.get_by_id(server.id) is None

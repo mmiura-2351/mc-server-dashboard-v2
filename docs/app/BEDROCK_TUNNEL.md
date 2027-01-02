@@ -72,10 +72,28 @@ RELAY (public):
    |  QUIC connection (Worker-initiated, outbound, RFC 9221 DATAGRAM frames)
    v
 WORKER (NAT-hidden):
-   QUIC client -> UDP to <container>:19132 (docker network)
+   QUIC client -> UDP to the container's Geyser port (below)
    v
 MC container: Geyser (+ Floodgate), RakNet :19132 -> local Java server
 ```
+
+How the Worker reaches the container's Geyser port depends on the Worker's
+`driver.container.network` ([`CONFIGURATION.md`](CONFIGURATION.md) Section
+6.3):
+
+- **Set** (the compose stack): the Worker sends to `<container name>:19132`
+  over that network. The port is not published on the host.
+- **Unset** (a Worker outside compose): the container driver publishes the
+  container's `19132/udp` on the host loopback (`127.0.0.1`), at a port the
+  Docker daemon assigns per container. It reads that port back after the start,
+  and the Worker sends there. Every launch container publishes it, whether the
+  server loads Geyser or not: the start command does not say, and the Worker
+  learns that a server takes Bedrock players only when the API opens its
+  tunnel.
+
+The Worker always sends to container port `19132/udp`. Nothing in the system
+configures the port Geyser listens on, so a Geyser that listens on another port
+is not reached in either topology.
 
 The relay's role mirrors the Java tunnel listener
 (`relay/internal/tunnel/listener.go`) but over QUIC instead of TLS/TCP, and
