@@ -20,6 +20,7 @@ from typing import Any
 from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.platform_properties import (
     assigned_resource_pack,
+    read_assigned_resource_pack,
     read_properties,
     refuse_platform_key_change,
 )
@@ -1133,6 +1134,9 @@ class UpdateServer:
             updated,
             at_rest=True,
             seeded=server.game_port is not None,
+            resource_pack=await read_assigned_resource_pack(
+                self.uow, server_id=server.id, public_base_url=self.public_base_url
+            ),
             written=frozenset() if server.game_port is None else {SERVER_PORT_KEY},
         )
 

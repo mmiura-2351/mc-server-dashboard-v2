@@ -795,20 +795,30 @@ def start_properties_seed(
     the password line in the first bytes of their line buffer after the seed
     (:data:`_RCON_PASSWORD_ALPHABET`). Past the password line's length they can
     hold the pack's lines, whose hexadecimal digits can complete an escape cut
-    off there, which :func:`changed_platform_managed_keys` does not model.
+    off there: :func:`changed_platform_managed_keys` models them, given the pack.
     """
 
     seed = new_server_properties(game_port=game_port, rcon_password=rcon_password)
+    return _resource_pack_seed_lines(resource_pack) + seed
+
+
+def _resource_pack_seed_lines(resource_pack: ResourcePackProperties | None) -> bytes:
+    """The lines of *resource_pack* a start's seed begins with, as an assign
+    writes them (:func:`set_resource_pack_properties`), or none without a pack.
+
+    :func:`start_properties_seed` renders the seed with them, and
+    :func:`changed_platform_managed_keys` models that start with the same lines.
+    """
+
     if resource_pack is None:
-        return seed
-    pack_lines = set_resource_pack_properties(
+        return b""
+    return set_resource_pack_properties(
         b"",
         url=resource_pack.url,
         sha1=resource_pack.sha1,
         require=resource_pack.require,
         prompt=resource_pack.prompt,
     )
-    return pack_lines + seed
 
 
 def with_new_server_defaults(content: bytes) -> bytes:
@@ -1276,6 +1286,8 @@ def changed_platform_managed_keys(
     at_rest: bool = False,
     seeded: bool = False,
     written: AbstractSet[str] = frozenset(),
+    resource_pack: ResourcePackProperties | None = None,
+    as_written: bool = False,
 ) -> list[str]:
     """Return the platform-managed keys *incoming* changes relative to *current*.
 
@@ -1304,10 +1316,13 @@ def changed_platform_managed_keys(
     it throws, it is the properties read before the throw that count: a server up to
     Minecraft 1.13.2 starts with them. They are compared on the file as a start with a
     seed leaves it (:func:`_seeded_start`), which is the file each start of a server
-    with an assigned port (*seeded*) launches on but for the resource-pack lines the
-    seed of a server with a pack carries, which the modelled seed leaves out, and
-    without *seeded* on the file as written as well: such a server starts on that
-    until a port is assigned to it. A
+    with an assigned port (*seeded*) launches on, and without *seeded* on the file as
+    written as well: such a server starts on that until a port is assigned to it. The
+    modelled seed begins with the lines of *resource_pack*, the pack that start seeds,
+    as the real seed does (:func:`start_properties_seed`): those Javas hold them in
+    their line buffer when they read the file's lines after them, and an escape cut
+    off at the end of a line can complete from them. ``None`` models a server with no
+    pack. A
     change that leaves such a Java reading a key as :func:`_parse` reads it, or as it
     read it before the write, is not reported: a write that repairs a file it throws on
     is never refused, nor a faithful edit of a file it already reads otherwise.
@@ -1344,21 +1359,23 @@ def changed_platform_managed_keys(
     Instead each Java 7, 8 and 11 must read them as :func:`_parse` does, the
     value the platform wrote or none, in the same files as above, whatever it
     read before the write. Such a write may leave the file as it was, so
-    byte-identical files are read then too.
+    byte-identical files are read then too. With *as_written*, they must read them
+    so in *incoming* as written as well, *seeded* or not: a resource-pack door
+    verifies the file it leaves, as well as the file a start makes of it.
     """
 
     if current == incoming and not written:
         return []
     seed = None
     if _OLDER_JAVA_DIFFERS.search(current) or _OLDER_JAVA_DIFFERS.search(incoming):
-        # The seed a start renders, less the resource-pack lines of a server with
-        # a pack, with a fresh password for its port as well:
+        # The seed a start renders: the pack's lines byte for byte, then the port
+        # and RCON lines, with a fresh password for its port as well:
         # values no line of the file can name, so none can pass for the seed's.
         # Java 7, 8 and 11 complete an escape cut off at the end of a line from
         # the password line left in their line buffer, where no character of a
         # password completes one, so they read the same keys whatever it is.
         password = new_rcon_password()
-        seed = set_rcon_properties(
+        seed = _resource_pack_seed_lines(resource_pack) + set_rcon_properties(
             _set_property(b"", SERVER_PORT_KEY, password), password=password
         )
     current_values, current_start = _managed_values_and_start(current, seed)
@@ -1379,6 +1396,15 @@ def changed_platform_managed_keys(
                 _last_values(incoming_values),
                 written,
             )
+        elif as_written:
+            parsed = _last_values(incoming_values)
+            after = _older_java_readings(incoming, parsed, PLATFORM_MANAGED_KEYS)
+            changed |= {
+                key
+                for java in _OLDER_JAVA_VERSIONS
+                for key in written
+                if after[java].get(key) != parsed.get(key)
+            }
         started = _older_java_changes(
             current_start,
             _last_values(_platform_managed_values(_properties(current_start))),

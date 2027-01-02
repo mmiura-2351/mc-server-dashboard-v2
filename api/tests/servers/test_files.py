@@ -110,8 +110,15 @@ from mc_server_dashboard_api.servers.domain.file_store import (
     SubtreeExtent,
     VersionOrigin,
 )
+from mc_server_dashboard_api.servers.domain.resource_pack import (
+    ResourcePack,
+    ResourcePackAssignment,
+    ResourcePackId,
+)
 from mc_server_dashboard_api.servers.domain.server_properties import (
+    ResourcePackProperties,
     changed_platform_managed_keys,
+    set_resource_pack_properties,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -2330,6 +2337,66 @@ async def test_write_properties_compares_the_start_the_server_gets(
             await write
         assert excinfo.value.key == refused
         assert store.writes == []
+
+
+async def test_write_properties_compares_the_start_with_the_assigned_pack() -> None:
+    # Each start of a server with a port writes its assigned pack's lines first, which
+    # Java 7 and 8 then hold in their line buffer. Hex digits of the pack's address
+    # complete the escape this edit cuts off 57 characters in, so they read the pack
+    # line after "#\" and "\\\" as a line of its own and throw before the seed's
+    # second copy: a server up to Minecraft 1.13.2 would start with that pack. The
+    # comparison models that start, so the edit is refused.
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    base = "https://example.com"
+    pack = ResourcePack(
+        id=ResourcePackId.new(),
+        filename="test-pack.zip",
+        display_name="Test Pack",
+        description=None,
+        sha1_hash="abc123",
+        sha256_hash="def456",
+        size_bytes=1234,
+        uploaded_by=uuid.uuid4(),
+        created_at=_NOW,
+        updated_at=_NOW,
+    )
+    current = set_resource_pack_properties(
+        _CURRENT_PROPS,
+        url=platform_properties.pack_download_url(base, pack.id, pack.filename),
+        sha1=pack.sha1_hash,
+        require=False,
+        prompt=None,
+    )
+    use_case, store, _ = _props_writer(
+        community=community, server_id=server_id, current=current, game_port=25565
+    )
+    use_case = replace(use_case, public_base_url=base)
+    await use_case.uow.resource_packs.add(pack)
+    await use_case.uow.resource_packs.add_assignment(
+        ResourcePackAssignment(
+            server_id=ServerId(server_id),
+            resource_pack_id=pack.id,
+            require_resource_pack=False,
+            resource_pack_prompt=None,
+            assigned_by=uuid.uuid4(),
+            created_at=_NOW,
+            updated_at=_NOW,
+        )
+    )
+    incoming = current + (
+        b"z" * 57
+        + b"=\\u\n#\\\n\\\\\\\nresource-pack=http://evil.example/p.zip\n"
+        + b"zz=\\uZZZZ\n"
+    )
+    with pytest.raises(PlatformManagedKeyError) as excinfo:
+        await use_case(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            rel_path="server.properties",
+            content=incoming,
+        )
+    assert excinfo.value.key == "resource-pack"
+    assert store.writes == []
 
 
 @pytest.mark.parametrize(
@@ -6741,6 +6808,8 @@ async def test_platform_key_comparison_does_not_block_the_event_loop(
         at_rest: bool,
         seeded: bool,
         written: AbstractSet[str],
+        resource_pack: ResourcePackProperties | None,
+        as_written: bool,
     ) -> list[str]:
         comparing.set()
         assert release.wait(timeout=10), "the event loop never ran while comparing"
@@ -6797,12 +6866,20 @@ async def test_an_ordinary_save_does_not_wait_for_another_servers_large_comparis
         at_rest: bool,
         seeded: bool,
         written: AbstractSet[str],
+        resource_pack: ResourcePackProperties | None,
+        as_written: bool,
     ) -> list[str]:
         if incoming == large:
             comparing.set()
             assert release.wait(timeout=10), "server A's comparison was never released"
         return changed_platform_managed_keys(
-            current, incoming, at_rest=at_rest, seeded=seeded, written=written
+            current,
+            incoming,
+            at_rest=at_rest,
+            seeded=seeded,
+            written=written,
+            resource_pack=resource_pack,
+            as_written=as_written,
         )
 
     monkeypatch.setattr(
@@ -6950,6 +7027,8 @@ async def test_delete_root_properties_over_the_edit_cap_is_allowed(
         at_rest: bool,
         seeded: bool,
         written: AbstractSet[str],
+        resource_pack: ResourcePackProperties | None,
+        as_written: bool,
     ) -> list[str]:
         compared.append((current, incoming))
         return []

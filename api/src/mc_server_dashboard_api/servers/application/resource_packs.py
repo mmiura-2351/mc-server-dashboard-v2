@@ -301,7 +301,10 @@ async def _refuse_unstartable_properties(content: bytes, server: Server) -> None
 
 
 async def _refuse_misread_pack_keys(
-    current: bytes, content: bytes, server: Server
+    current: bytes,
+    content: bytes,
+    server: Server,
+    resource_pack: ResourcePackProperties | None,
 ) -> None:
     """Refuse the ``server.properties`` ``content`` an assign or an unassign
     leaves in place of ``current``, when a Java the server may run on would
@@ -313,9 +316,11 @@ async def _refuse_misread_pack_keys(
     with a port drops the pack lines only as Java 9 and later read them, so a
     pack line placed or cleared as those read the file could leave a server up
     to Minecraft 1.16 with another pack. The file is read as the files guard
-    reads a write (:func:`refuse_platform_key_change`).
-    :class:`PlatformManagedKeyError`, before the assignment row or the file
-    changes.
+    reads a write (:func:`refuse_platform_key_change`), with the next start's
+    seed beginning with the lines of *resource_pack*, the pack the door leaves
+    assigned, or none, and each Java must also read the pack keys as ``content``
+    writes them. :class:`PlatformManagedKeyError`, before the assignment row or
+    the file changes.
     """
 
     await refuse_platform_key_change(
@@ -324,6 +329,8 @@ async def _refuse_misread_pack_keys(
         at_rest=True,
         seeded=server.game_port is not None,
         written=RESOURCE_PACK_KEYS,
+        resource_pack=resource_pack,
+        as_written=True,
     )
 
 
@@ -392,20 +399,21 @@ class AssignResourcePack:
             )
 
             url = pack_download_url(public_base_url, pack.id, pack.filename)
+            # The pack values come from THIS call's arguments, never from the
+            # assignment row: the row is upserted below, so reading it here would
+            # give the previous assignment.
+            assigned = ResourcePackProperties(
+                url=url,
+                sha1=pack.sha1_hash,
+                require=require_resource_pack,
+                prompt=resource_pack_prompt,
+            )
             if props is None:
-                # The pack values come from THIS call's arguments, never from the
-                # assignment row: the row is upserted below, so reading it here
-                # would write the previous assignment.
                 new_props = apply_platform_properties(
                     b"",
                     game_port=server.game_port,
                     rcon_password=self.token_generator(),
-                    resource_pack=ResourcePackProperties(
-                        url=url,
-                        sha1=pack.sha1_hash,
-                        require=require_resource_pack,
-                        prompt=resource_pack_prompt,
-                    ),
+                    resource_pack=assigned,
                 )
             else:
                 new_props = set_resource_pack_properties(
@@ -424,7 +432,7 @@ class AssignResourcePack:
             if props is not None:
                 # A file written from scratch holds no line but the platform's, so
                 # only an existing one is judged.
-                await _refuse_misread_pack_keys(props, new_props, server)
+                await _refuse_misread_pack_keys(props, new_props, server, assigned)
 
             now = self.clock.now()
             assignment = ResourcePackAssignment(
@@ -527,7 +535,7 @@ class UnassignResourcePack:
                 # No Java may read a pack once the assignment goes, whether the
                 # clear writes the file or leaves it as it is.
                 await _refuse_misread_pack_keys(
-                    props, props if cleared is None else cleared, server
+                    props, props if cleared is None else cleared, server, None
                 )
             # The rewrite and the row delete behind it rely on the lifecycle lock.
             await lock.ensure_held()

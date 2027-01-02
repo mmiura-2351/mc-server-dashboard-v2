@@ -1516,16 +1516,25 @@ _SEEDED_PROPS = (
 _COMMENT_THEN_BACKSLASH = b"#\\\n\\\\\n"
 _COMMENT_THEN_CONTINUATION = b"#\\\n\\\\\\\n"
 _EVIL_PACK = b"resource-pack=http://evil.example/p.zip\n"
+# A line cut off at "\u" 57 characters in, then the pack line after "#\" and
+# "\\\", then a line every Java throws on. A start's seed leaves hex digits of
+# the address of a pack at _BASE_URL in Java 7 and 8's line buffer there, which
+# complete the escape: they read on, take the pack line as a line of its own, and
+# throw before the seed's second copy, so a server up to Minecraft 1.13.2 starts
+# with that pack.
+_PACK_ADDRESS_COMPLETES_AN_ESCAPE = (
+    b"z" * 57 + b"=\\u\n#\\\n\\\\\\\n" + _EVIL_PACK + b"zz=\\uZZZZ\n"
+)
 
 
 @pytest.mark.parametrize(
     ("door", "props", "refused"),
     [
-        ("assign", _SEEDED_PROPS + _COMMENT_THEN_BACKSLASH, False),
+        ("assign", _SEEDED_PROPS + _COMMENT_THEN_BACKSLASH, True),
         (
             "assign",
             _SEEDED_PROPS + _COMMENT_THEN_BACKSLASH + b"resource-pack=old\n",
-            False,
+            True,
         ),
         (
             "unassign",
@@ -1560,6 +1569,19 @@ _EVIL_PACK = b"resource-pack=http://evil.example/p.zip\n"
             + b"motd=y\n",
             False,
         ),
+        (
+            "assign",
+            # The pack lines an earlier assign wrote, which the assign rewrites in
+            # place, then a password line that leaves "z" where the escape is cut
+            # off: as written, Java 7 and 8 throw there, after the pack lines.
+            b"server-port=25565\nenable-rcon=true\nrcon.port=25575\n"
+            b"resource-pack=old\nresource-pack-sha1=old\nrequire-resource-pack=false\n"
+            + b"rcon.password="
+            + b"z" * 60
+            + b"\nmotd=x\n"
+            + _PACK_ADDRESS_COMPLETES_AN_ESCAPE,
+            True,
+        ),
     ],
     ids=[
         "assign-1_appended_after_a_dangling_continuation",
@@ -1569,19 +1591,20 @@ _EVIL_PACK = b"resource-pack=http://evil.example/p.zip\n"
         "assign-4_a_later_line_only_java_7_and_8_read",
         "assign-such_lines_off_the_pack_keys",
         "unassign-such_lines_off_the_pack_keys",
+        "assign-the_seed_s_pack_address_completes_an_escape",
     ],
 )
 async def test_a_resource_pack_door_refuses_a_file_java_7_or_8_reads_another_pack_in(
     door: str, props: bytes, refused: bool
 ) -> None:
-    # Each start drops the file's pack lines as Java 9 and later read them, and writes
-    # the assignment's before and after the rest, in lines every Java reads. So a pack
-    # line the door places that Java 7 and 8 read otherwise (1, 2) does not stop it. A
-    # line only they read as a pack key is kept by the start: in the refused forms,
-    # Java 7 and 8 would read another pack once the platform's lines are placed or
-    # cleared, and the door is refused, with the key and before the file or the
-    # assignment row changes. Lines they read otherwise elsewhere in the file do not
-    # stop either door.
+    # After an assign every Java must read the pack the platform wrote, and after an
+    # unassign none: in the file the door leaves, and in the file a start makes of it,
+    # which drops the file's pack lines as Java 9 and later read them and writes the
+    # assignment's before and after the rest. In the refused forms, Java 7 and 8 would
+    # read another pack, or none, in one of the two, and the door is refused, with the
+    # key and before the file or the assignment row changes. In the last, they would
+    # only in the start, once the seed's pack lines fill their line buffer. Lines they
+    # read otherwise elsewhere in the file do not stop either door.
     server = _at_rest_server(game_port=25565)
     servers = FakeServerRepository()
     servers.seed(server)

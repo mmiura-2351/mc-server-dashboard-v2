@@ -2512,6 +2512,7 @@ def get_write_file(
         control_plane=control_plane,
         file_store=file_store,
         lifecycle_lock=get_lifecycle_lock(request),
+        public_base_url=get_settings(request).server.public_base_url or "",
     )
 
 
@@ -2553,6 +2554,7 @@ def get_rollback_file(
         uow=ServersUnitOfWork(session_factory),
         file_store=file_store,
         lifecycle_lock=get_lifecycle_lock(request),
+        public_base_url=get_settings(request).server.public_base_url or "",
     )
 
 
@@ -2567,6 +2569,7 @@ def get_upload_file(
         uow=ServersUnitOfWork(session_factory),
         file_store=file_store,
         lifecycle_lock=get_lifecycle_lock(request),
+        public_base_url=get_settings(request).server.public_base_url or "",
     )
 
 
@@ -2743,6 +2746,7 @@ def get_rename_file(
         uow=ServersUnitOfWork(session_factory),
         file_store=file_store,
         lifecycle_lock=get_lifecycle_lock(request),
+        public_base_url=get_settings(request).server.public_base_url or "",
     )
 
 
