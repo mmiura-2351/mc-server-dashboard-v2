@@ -31,9 +31,13 @@ the stop-leg checkpoint exactly when it is the last chance to capture the world.
   reason is ``not_4096_aligned``, the only alignment-derived verdict.
 * Per present chunk: the sector offset must clear both header sectors and start
   before EOF; the compression scheme must be known; the declared length must be
-  >= 1 and fit its own sector allocation (``length <= sector_count*4096 - 4``, the
-  capacity-consistency check); and it must fit byte-precisely within the real file
-  (``offset*4096 + 4 + length <= size``). The byte-precise EOF bound — not the
+  >= 1 and, for a sector count below 255, fit its own sector allocation
+  (``length <= sector_count*4096 - 4``, the capacity-consistency check); and it
+  must fit byte-precisely within the real file
+  (``offset*4096 + 4 + length <= size``). A count of 255 is exempt from the
+  capacity check: Forge for Minecraft 1.12.2-1.14.4 saves a chunk of more than 255
+  sectors with the count capped at 255 and the real length in the chunk's length
+  field, so only the EOF bound checks it. The byte-precise EOF bound — not the
   whole-file sector ceiling ``offset + sector_count <= size // 4096``, whose integer
   division drops the partial final sector — lets a valid unpadded tail pass while
   still catching a trailing chunk whose declared length overruns EOF.
@@ -69,6 +73,8 @@ _ENTRY_COUNT = 1024
 _LOCATION_TABLE_SIZE = _ENTRY_COUNT * 4  # 4096: the first header sector.
 _HEADER_SECTORS = 2  # location table + timestamp table.
 _CHUNK_PREFIX = 5  # 4-byte big-endian length + 1-byte compression scheme.
+# The largest one-byte sector count, and Forge's cap for a larger chunk.
+_CAPPED_SECTOR_COUNT = 255
 
 # Known chunk compression schemes (the Anvil format): 1=gzip, 2=zlib, 3=none,
 # 4=lz4. The 0x80 bit flags an external ``.mcc`` payload (the chunk is too large
@@ -174,16 +180,18 @@ def _check_region(size: int, fh: BinaryIO) -> ReasonCode | None:
             return ReasonCode.BAD_COMPRESSION
 
         # The length prefix counts the compression byte plus the compressed stream
-        # and must be positive (length>=1). It must ALSO fit within the chunk's
-        # declared sectors: MC always allocates
-        # ``sector_count = ceil((4+length)/4096)``, so ``length <= sector_count*4096-4``
+        # and must be positive (length>=1). Below a count of 255 it must ALSO fit
+        # within the chunk's declared sectors: ``length <= sector_count*4096-4``
         # holds for every healthy chunk (len=346, cnt=1 is the live-server evidence) and
         # a declared length overrunning its own sector allocation into a neighbor chunk
-        # is a torn-header signature — at zero false-reject cost.
+        # is a torn-header signature. A count of 255 bounds nothing: Forge stores a
+        # chunk of more than 255 sectors with the count capped there, so only the EOF
+        # bound below applies, and a torn length at count 255 that still ends inside
+        # the file passes. Each entry is judged alone; no rule compares entries.
         if length < 1:
             return ReasonCode.TRUNCATED_CHUNK
         available = sector_count * _SECTOR - 4
-        if length > available:
+        if sector_count < _CAPPED_SECTOR_COUNT and length > available:
             return ReasonCode.TRUNCATED_CHUNK
         # The trailing chunk may sit in a partial final sector, so its length must ALSO
         # fit byte-precisely within the real file (offset*4096 + 4 + length <= size):
