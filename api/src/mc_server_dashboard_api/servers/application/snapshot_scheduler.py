@@ -61,6 +61,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidSnapshotIntervalError,
     ServerNotFoundError,
 )
+from mc_server_dashboard_api.servers.domain.groups import UnpublishedGroupFile
 from mc_server_dashboard_api.servers.domain.snapshot_cadence import (
     MAX_OVERRIDE_SECONDS,
     effective_interval_seconds,
@@ -78,15 +79,38 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 _LOG = logging.getLogger(__name__)
 
 
-async def _clear_final_snapshot_failure(uow: UnitOfWork, server: Server) -> None:
-    """Clear the failure ``server`` was read with: its snapshot published."""
+async def _unpublished_before(
+    uow: UnitOfWork, server_id: ServerId
+) -> list[UnpublishedGroupFile]:
+    """The player files launches wrote into the Worker's set, read before a snapshot.
 
-    if server.final_snapshot_failure is None:
+    Read before the snapshot is dispatched, so each is in the set it captures: a
+    snapshot of a running server takes no reservation on the Worker, and a restart
+    can write the files while its body still packs the set from before. A launch
+    since records its files again with a new token, which the clear then leaves.
+    """
+
+    async with uow:
+        return await uow.groups.list_unpublished(server_id)
+
+
+async def _record_published(
+    uow: UnitOfWork, server: Server, unpublished: list[UnpublishedGroupFile]
+) -> None:
+    """Record that a snapshot of ``server`` published.
+
+    Clears the failure ``server`` was read with, and the records of the player files
+    read before the snapshot (:func:`_unpublished_before`): the store holds them now.
+    """
+
+    if server.final_snapshot_failure is None and not unpublished:
         return
     async with uow:
-        await uow.servers.clear_final_snapshot_failure(
-            server.id, server.final_snapshot_failure
-        )
+        if server.final_snapshot_failure is not None:
+            await uow.servers.clear_final_snapshot_failure(
+                server.id, server.final_snapshot_failure
+            )
+        await uow.groups.clear_unpublished(server.id, unpublished)
         await uow.commit()
 
 
@@ -283,6 +307,7 @@ class RunSnapshotCadenceTick:
         """
 
         assert server.assigned_worker_id is not None
+        unpublished = await _unpublished_before(uow, server.id)
         try:
             outcome = await self.control_plane.snapshot(
                 worker_id=server.assigned_worker_id,
@@ -320,7 +345,7 @@ class RunSnapshotCadenceTick:
             )
             await record_corrupt_working_set(uow, server, outcome)
             return
-        await _clear_final_snapshot_failure(uow, server)
+        await _record_published(uow, server, unpublished)
         if server.observed_state is ObservedState.CRASHED:
             # The at-rest branch dropped the scratch after this publish, so the
             # next trigger would only be refused working_set_absent. A start the
@@ -354,7 +379,10 @@ class SnapshotServer:
                 # No Worker holds the working set; nothing to snapshot.
                 raise ServerNotFoundError(str(server_id.value))
             worker_id = server.assigned_worker_id
+            unpublished = await self.uow.groups.list_unpublished(server_id)
 
+        # ``unpublished`` is read before the dispatch, as the periodic tick reads it
+        # (``_unpublished_before``).
         outcome = await self.control_plane.snapshot(
             worker_id=worker_id,
             community_id=community_id,
@@ -364,5 +392,5 @@ class SnapshotServer:
             raise dispatch_failure(
                 server_id=server_id, kind="SnapshotServer", outcome=outcome
             )
-        await _clear_final_snapshot_failure(self.uow, server)
+        await _record_published(self.uow, server, unpublished)
         return server

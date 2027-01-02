@@ -9,8 +9,9 @@ rows and runs reads but never commits — commit is the unit of work's job
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 
-from sqlalchemy import delete, literal, select
+from sqlalchemy import delete, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +21,7 @@ from mc_server_dashboard_api.servers.adapters.group_models import (
     PlayerGroupModel,
     ServerGroupModel,
     ServerGroupSyncPendingModel,
+    ServerGroupSyncUnpublishedModel,
 )
 from mc_server_dashboard_api.servers.adapters.integrity import (
     translate_integrity_error,
@@ -34,8 +36,13 @@ from mc_server_dashboard_api.servers.domain.groups import (
     PendingGroupSync,
     Player,
     PlayerGroup,
+    UnpublishedGroupFile,
 )
-from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    CommunityId,
+    ServerId,
+    WorkerId,
+)
 
 
 class SqlAlchemyGroupRepository(GroupRepository):
@@ -282,6 +289,89 @@ class SqlAlchemyGroupRepository(GroupRepository):
                     ServerGroupSyncPendingModel.server_id == server_id.value,
                     ServerGroupSyncPendingModel.kind == pending.kind.value,
                     ServerGroupSyncPendingModel.token == pending.token,
+                )
+            )
+
+    async def mark_unpublished(
+        self, server_id: ServerId, kinds: Iterable[GroupKind], worker_id: WorkerId
+    ) -> None:
+        # From the server row, key-share locked, for the reasons
+        # ``mark_sync_pending`` gives: a deleted server is skipped.
+        for kind in sorted(set(kinds), key=lambda k: k.value):
+            server = (
+                select(
+                    ServerModel.id,
+                    literal(kind.value).label("kind"),
+                    literal(uuid.uuid4()).label("token"),
+                    literal(worker_id.value).label("worker_id"),
+                )
+                .where(ServerModel.id == server_id.value)
+                .with_for_update(key_share=True, read=True)
+            )
+            stmt = pg_insert(ServerGroupSyncUnpublishedModel).from_select(
+                ["server_id", "kind", "token", "worker_id"], server
+            )
+            await self._session.execute(
+                stmt.on_conflict_do_update(
+                    constraint="pk_server_group_sync_unpublished",
+                    set_={
+                        "token": stmt.excluded.token,
+                        "worker_id": stmt.excluded.worker_id,
+                    },
+                )
+            )
+
+    async def list_unpublished(self, server_id: ServerId) -> list[UnpublishedGroupFile]:
+        stmt = (
+            select(
+                ServerGroupSyncUnpublishedModel.kind,
+                ServerGroupSyncUnpublishedModel.token,
+                ServerGroupSyncUnpublishedModel.worker_id,
+            )
+            .where(ServerGroupSyncUnpublishedModel.server_id == server_id.value)
+            .order_by(ServerGroupSyncUnpublishedModel.kind)
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return [
+            UnpublishedGroupFile(
+                kind=GroupKind(k), token=t, worker_id=None if w is None else WorkerId(w)
+            )
+            for k, t, w in rows
+        ]
+
+    async def hold_unpublished(
+        self,
+        server_id: ServerId,
+        held: list[UnpublishedGroupFile],
+        worker_id: WorkerId,
+    ) -> None:
+        for record in held:
+            await self._session.execute(
+                update(ServerGroupSyncUnpublishedModel)
+                .where(
+                    ServerGroupSyncUnpublishedModel.server_id == server_id.value,
+                    ServerGroupSyncUnpublishedModel.kind == record.kind.value,
+                    ServerGroupSyncUnpublishedModel.token == record.token,
+                )
+                .values(worker_id=worker_id.value)
+            )
+
+    async def release_unpublished(self, server_id: ServerId) -> None:
+        await self._session.execute(
+            update(ServerGroupSyncUnpublishedModel)
+            .where(ServerGroupSyncUnpublishedModel.server_id == server_id.value)
+            .values(worker_id=None)
+        )
+
+    async def clear_unpublished(
+        self, server_id: ServerId, published: list[UnpublishedGroupFile]
+    ) -> None:
+        for record in published:
+            await self._session.execute(
+                delete(ServerGroupSyncUnpublishedModel).where(
+                    ServerGroupSyncUnpublishedModel.server_id == server_id.value,
+                    ServerGroupSyncUnpublishedModel.kind == record.kind.value,
+                    ServerGroupSyncUnpublishedModel.token == record.token,
                 )
             )
 

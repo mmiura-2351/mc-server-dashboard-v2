@@ -55,6 +55,7 @@ from mc_server_dashboard_api.servers.domain.groups import (
     Player,
     PlayerGroup,
     render_ops_json,
+    render_whitelist_json,
 )
 from mc_server_dashboard_api.servers.domain.jar_provisioner import (
     JarProvisioner,
@@ -258,9 +259,10 @@ async def test_start_removes_an_operator_removed_while_the_server_ran() -> None:
         ("hydrate", _WORKER, server.id),
         ("start", _WORKER, server.id),
     ]
-    # The store write applied it, and the hydrate delivers it: the start carries
-    # nothing for the Worker to write.
-    assert cp.start_edits == [()]
+    # The store write applied it, and the hydrate delivers it. The start carries
+    # it too, as it carries every owed file.
+    [edits] = cp.start_edits
+    assert _owed_ops(edits) == []
     assert await uow.groups.list_sync_pending(server.id) == []
 
 
@@ -493,7 +495,8 @@ async def test_place_and_start_applies_owed_files_before_it_hydrates() -> None:
         ("hydrate", _WORKER, server.id),
         ("start", _WORKER, server.id),
     ]
-    assert cp.start_edits == [()]
+    [edits] = cp.start_edits
+    assert _owed_ops(edits) == []
     assert await uow.groups.list_sync_pending(server.id) == []
 
 
@@ -1179,3 +1182,376 @@ async def test_an_adopt_arm_interrupted_before_its_commit_leaves_the_files_owed(
     assert [p.kind for p in await uow.groups.list_sync_pending(server.id)] == [
         GroupKind.OP
     ]
+
+
+_OTHER_WORKER = WorkerId(uuid.uuid4())
+_GUEST = Player(uuid.uuid4(), "guest")
+
+
+class _WorkerSets(FakeControlPlane):
+    """The server's working set on each Worker, as far as its files go.
+
+    A hydrate copies the store's files onto the Worker, a start or restart writes
+    the files it carries over that Worker's set, and ``launched`` keeps the files
+    each start launched. A snapshot publishes the player files of the Worker's set
+    to the store, which advances the store's generation as a publish does, unless
+    ``save_fails``.
+    """
+
+    def __init__(self, store: _VersionedFileStore) -> None:
+        super().__init__(place_to=_WORKER)
+        self._store = store
+        self.sets: dict[WorkerId, dict[str, bytes]] = {}
+        self.launched: list[dict[str, bytes]] = []
+        self.save_fails = False
+
+    def place_on(self, worker_id: WorkerId) -> None:
+        self._place_to = worker_id
+
+    async def hydrate(
+        self,
+        *,
+        worker_id: WorkerId,
+        community_id: CommunityId,
+        server_id: ServerId,
+        timeout_seconds: float | None = None,
+    ) -> CommandOutcome:
+        outcome = await super().hydrate(
+            worker_id=worker_id, community_id=community_id, server_id=server_id
+        )
+        self.sets[worker_id] = dict(self._store.files)
+        return outcome
+
+    async def start(
+        self,
+        *,
+        worker_id: WorkerId,
+        server_id: ServerId,
+        server_type: ServerType,
+        jar_relpath: str,
+        minecraft_version: str,
+        memory_limit_bytes: int,
+        cpu_millis: int,
+        edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
+    ) -> CommandOutcome:
+        outcome = await super().start(
+            worker_id=worker_id,
+            server_id=server_id,
+            server_type=server_type,
+            jar_relpath=jar_relpath,
+            minecraft_version=minecraft_version,
+            memory_limit_bytes=memory_limit_bytes,
+            cpu_millis=cpu_millis,
+            edits=edits,
+            server_properties_seed=server_properties_seed,
+        )
+        self.sets[worker_id].update({edit.rel_path: edit.content for edit in edits})
+        self.launched.append(dict(self.sets[worker_id]))
+        return outcome
+
+    async def restart(
+        self,
+        *,
+        worker_id: WorkerId,
+        server_id: ServerId,
+        edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
+    ) -> CommandOutcome:
+        outcome = await super().restart(
+            worker_id=worker_id,
+            server_id=server_id,
+            edits=edits,
+            server_properties_seed=server_properties_seed,
+        )
+        self.sets[worker_id].update({edit.rel_path: edit.content for edit in edits})
+        return outcome
+
+    async def snapshot(
+        self,
+        *,
+        worker_id: WorkerId,
+        community_id: CommunityId,
+        server_id: ServerId,
+        final: bool = False,
+        hold: dt.datetime | None = None,
+    ) -> CommandOutcome:
+        outcome = await super().snapshot(
+            worker_id=worker_id,
+            community_id=community_id,
+            server_id=server_id,
+            final=final,
+            hold=hold,
+        )
+        if self.save_fails:
+            return CommandOutcome(
+                status=CommandStatus.TRANSFER_FAILED, message="upload refused"
+            )
+        for path in ("ops.json", "whitelist.json"):
+            if path in self.sets[worker_id]:
+                await self._store.write_file(
+                    community_id=community_id,
+                    server_id=server_id,
+                    rel_path=path,
+                    content=self.sets[worker_id][path],
+                )
+        return outcome
+
+
+def _stop(
+    uow: FakeUnitOfWork, store: _VersionedFileStore, cp: FakeControlPlane
+) -> StopServer:
+    return StopServer(
+        store_generation=store, uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+    )
+
+
+async def _attach_at_rest(
+    uow: FakeUnitOfWork,
+    store: _VersionedFileStore,
+    server: Server,
+    kind: GroupKind,
+    players: list[Player],
+) -> PlayerGroup:
+    group = PlayerGroup(
+        id=GroupId.new(),
+        community_id=_COMMUNITY,
+        name=GroupName(f"{kind.value}-group"),
+        kind=kind,
+        players=players,
+    )
+    uow.groups.seed(group)
+    await AttachGroup(uow=uow, file_store=store)(
+        community_id=_COMMUNITY, group_id=group.id, server_id=server.id
+    )
+    return group
+
+
+async def _removed_then_restarted(
+    uow: FakeUnitOfWork, store: _VersionedFileStore, cp: _WorkerSets, *, by: str
+) -> Server:
+    """An operator is removed while the server runs, and a restart applies it.
+
+    The op group, attached at rest, lists the kept operator and the removed one,
+    and the server started on Worker A with both. While it runs the removed one
+    leaves the group, or the group itself, the server's last op group, is detached
+    or deleted. The restart then writes the new ops.json into A's working set only.
+    """
+
+    server = _server()
+    uow.servers.seed(server)
+    group = await _attach_at_rest(
+        uow, store, server, GroupKind.OP, [_KEPT, Player(_REMOVED, "removed")]
+    )
+    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    if by == "remove_player":
+        await RemovePlayer(uow=uow, file_store=store)(
+            community_id=_COMMUNITY, group_id=group.id, player_uuid=_REMOVED
+        )
+    elif by == "detach_group":
+        await DetachGroup(uow=uow, file_store=store)(
+            community_id=_COMMUNITY, group_id=group.id, server_id=server.id
+        )
+    else:
+        await DeleteGroup(uow=uow, file_store=store)(
+            community_id=_COMMUNITY, group_id=group.id
+        )
+    await RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+    return server
+
+
+async def _change_at_rest(
+    uow: FakeUnitOfWork, store: _VersionedFileStore, server: Server, change: str
+) -> None:
+    """A write at rest that moves the store past Worker A's working set."""
+
+    if change == "file_edit":
+        await store.write_file(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            rel_path="server.properties",
+            content=b"motd=edited\n",
+        )
+    else:
+        await _attach_at_rest(uow, store, server, GroupKind.WHITELIST, [_GUEST])
+
+
+async def _failed_save_then_change_at_rest_then_start(
+    *, by: str, change: str
+) -> _WorkerSets:
+    uow = FakeUnitOfWork()
+    store = _VersionedFileStore()
+    cp = _WorkerSets(store)
+    server = await _removed_then_restarted(uow, store, cp, by=by)
+    cp.save_fails = True
+    await _stop(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    await _change_at_rest(uow, store, server, change)
+
+    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+
+    # The store moved past A's working set, so the start hydrated the store's.
+    assert cp.dispatched[-2:] == [
+        ("hydrate", _WORKER, server.id),
+        ("start", _WORKER, server.id),
+    ]
+    return cp
+
+
+@pytest.mark.parametrize("change", ["file_edit", "whitelist_attach"])
+async def test_a_removed_operator_stays_out_after_a_failed_save_and_a_change_at_rest(
+    change: str,
+) -> None:
+    cp = await _failed_save_then_change_at_rest_then_start(
+        by="remove_player", change=change
+    )
+
+    assert json.loads(cp.launched[-1]["ops.json"]) == render_ops_json([_KEPT])
+
+
+@pytest.mark.parametrize("change", ["file_edit", "whitelist_attach"])
+@pytest.mark.parametrize("by", ["detach_group", "delete_group"])
+async def test_the_last_op_group_stays_gone_after_a_failed_save_and_a_change_at_rest(
+    by: str, change: str
+) -> None:
+    cp = await _failed_save_then_change_at_rest_then_start(by=by, change=change)
+
+    assert json.loads(cp.launched[-1]["ops.json"]) == render_ops_json([])
+
+
+@pytest.mark.parametrize("by", ["detach_group", "delete_group"])
+async def test_a_skipped_hydrate_after_the_last_op_group_went_at_rest_launches_none(
+    by: str,
+) -> None:
+    # An empty op group is attached at rest, so the store's ops.json is []. An
+    # operator joins while the server runs, and a restart writes them into Worker
+    # A's set only. The final save fails. The group is then detached or deleted at
+    # rest: the file it owes is the [] the store holds, so nothing is written, and
+    # the start skips the hydrate and runs A's set.
+    uow = FakeUnitOfWork()
+    store = _VersionedFileStore()
+    cp = _WorkerSets(store)
+    server = _server()
+    uow.servers.seed(server)
+    group = await _attach_at_rest(uow, store, server, GroupKind.OP, [])
+    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    await AddPlayer(uow=uow, file_store=store)(
+        community_id=_COMMUNITY,
+        group_id=group.id,
+        player_uuid=_REMOVED,
+        username="removed",
+    )
+    await RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+    cp.save_fails = True
+    await _stop(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    generation = store.generation
+    if by == "detach_group":
+        await DetachGroup(uow=uow, file_store=store)(
+            community_id=_COMMUNITY, group_id=group.id, server_id=server.id
+        )
+    else:
+        await DeleteGroup(uow=uow, file_store=store)(
+            community_id=_COMMUNITY, group_id=group.id
+        )
+    assert store.generation == generation
+
+    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+
+    assert cp.dispatched[-1] == ("start", _WORKER, server.id)
+    assert cp.dispatched.count(("hydrate", _WORKER, server.id)) == 1
+    assert json.loads(cp.launched[-1]["ops.json"]) == render_ops_json([])
+
+
+async def test_a_clean_stop_keeps_an_operator_added_in_game() -> None:
+    # A restart applies a group change on Worker A. An operator is then added in
+    # game, and the stop's final save publishes A's set. The start after it owes
+    # nothing, so it launches the published file as the game left it.
+    uow = FakeUnitOfWork()
+    store = _VersionedFileStore()
+    cp = _WorkerSets(store)
+    server = await _removed_then_restarted(uow, store, cp, by="remove_player")
+    in_game = Player(uuid.uuid4(), "opped-in-game")
+    cp.sets[_WORKER]["ops.json"] = json.dumps(
+        render_ops_json([_KEPT, in_game])
+    ).encode()
+    await _stop(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+
+    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+
+    assert cp.dispatched[-2:] == [
+        ("hydrate", _WORKER, server.id),
+        ("start", _WORKER, server.id),
+    ]
+    assert cp.start_edits[-1] == ()
+    assert json.loads(cp.launched[-1]["ops.json"]) == render_ops_json([_KEPT, in_game])
+
+
+async def test_a_second_restart_keeps_an_operator_added_in_game() -> None:
+    # A restart applies a group change on Worker A, and an operator is then added
+    # in game. No change is owed since, so a second restart relaunches A's set as
+    # the game left it.
+    uow = FakeUnitOfWork()
+    store = _VersionedFileStore()
+    cp = _WorkerSets(store)
+    server = await _removed_then_restarted(uow, store, cp, by="remove_player")
+    in_game = Player(uuid.uuid4(), "opped-in-game")
+    cp.sets[_WORKER]["ops.json"] = json.dumps(
+        render_ops_json([_KEPT, in_game])
+    ).encode()
+
+    await RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+
+    assert json.loads(cp.sets[_WORKER]["ops.json"]) == render_ops_json([_KEPT, in_game])
+
+
+async def test_a_start_on_another_worker_after_the_worker_is_lost() -> None:
+    # A player leaves the op and whitelist groups while the server runs, and a
+    # restart writes both files into Worker A's set only. A is then lost before
+    # its next save: the server is released with no final snapshot, and starts on
+    # Worker B. B still holds the set an earlier run whose final save failed left,
+    # at the store's generation, so the start runs it without a hydrate.
+    uow = FakeUnitOfWork()
+    store = _VersionedFileStore()
+    cp = _WorkerSets(store)
+    server = _server()
+    uow.servers.seed(server)
+    removed = Player(_REMOVED, "removed")
+    groups = [
+        await _attach_at_rest(uow, store, server, kind, [_KEPT, removed])
+        for kind in (GroupKind.OP, GroupKind.WHITELIST)
+    ]
+    cp.sets[_OTHER_WORKER] = dict(store.files)
+    cp.record_held_generation(
+        worker_id=_OTHER_WORKER, server_id=server.id, generation=store.generation
+    )
+    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    for group in groups:
+        await RemovePlayer(uow=uow, file_store=store)(
+            community_id=_COMMUNITY, group_id=group.id, player_uuid=_REMOVED
+        )
+    await RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+    stored = await uow.servers.get_by_id(server.id)
+    assert stored is not None
+    stored.desired_state = DesiredState.STOPPED
+    stored.observed_state = ObservedState.STOPPED
+    stored.assigned_worker_id = None
+    uow.servers.seed(stored)
+    cp.place_on(_OTHER_WORKER)
+
+    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+
+    assert cp.dispatched[-2:] == [
+        ("restart", _WORKER, server.id),
+        ("start", _OTHER_WORKER, server.id),
+    ]
+    assert json.loads(cp.launched[-1]["ops.json"]) == render_ops_json([_KEPT])
+    assert json.loads(cp.launched[-1]["whitelist.json"]) == render_whitelist_json(
+        [_KEPT]
+    )

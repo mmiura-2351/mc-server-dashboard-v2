@@ -27,6 +27,10 @@ from mc_server_dashboard_api.servers.application.catalog import (
     capture_catalog_dependencies,
     side_from_modrinth,
 )
+from mc_server_dashboard_api.servers.application.catalog_deps import (
+    ProvidedSet,
+    provided_set,
+)
 from mc_server_dashboard_api.servers.application.plugin_java import (
     PluginJavaIncompatibleError,
 )
@@ -2725,6 +2729,34 @@ async def test_list_plugin_dependencies_counts_a_jar_that_provides_the_project_i
 
     assert [(d.project_id, d.installed) for d in deps] == [("dep-1", True)]
     assert checklist.missing_catalog_deps == []
+
+
+async def test_list_plugin_dependencies_does_not_check_the_set_on_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    threads: list[threading.Thread] = []
+
+    def recorded(plugins: list[ServerPlugin]) -> ProvidedSet:
+        threads.append(threading.current_thread())
+        return provided_set(plugins)
+
+    monkeypatch.setattr(catalog_module, "provided_set", recorded)
+    uow = FakeUnitOfWork()
+    server = _server()
+    uow.servers.seed(server)
+    plugin = _plugin(server_id=server.id, source_version_id="ver-1")
+    uow.plugins.seed(plugin)
+    ver, _ = _version(version_id="ver-1")
+    catalog = FakeCatalogProvider()
+    catalog.seed_project(_project(), [ver])
+
+    await ListPluginDependencies(uow=uow, catalog=catalog)(
+        community_id=_COMMUNITY, server_id=server.id, plugin_id=plugin.id
+    )
+
+    assert len(threads) == 1
+    # Nor on the default executor, which every storage call shares.
+    assert threads[0].name.startswith("plugin-check")
 
 
 async def test_install_from_catalog_stores_sha256_and_caches_blob() -> None:

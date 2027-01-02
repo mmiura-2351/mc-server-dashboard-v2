@@ -13609,7 +13609,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/release-without-snapshot": {
       "post": {
-        "description": "Release a server its Worker holds after refusing the final snapshot.\n\nOr one whose final snapshot keeps meeting the end of the Worker's session\n(``final_snapshot_failure`` = ``session_ended``).\n\nNot a ``/stop`` parameter: ``force`` only cuts the shutdown short (it skips the\nflush and the RCON stop), while this gives up the progression since the last\nsnapshot, so it has its own route, audit operation and confirmation. It sends the\nWorker nothing.",
+        "description": "Release a server its Worker holds after refusing the final snapshot.\n\nOr one whose final snapshot keeps meeting the end of the Worker's session\n(``final_snapshot_failure`` = ``session_ended``).\n\nNot a ``/stop`` parameter: ``force`` only cuts the shutdown short (it skips the\nflush and the RCON stop), while this gives up the progression since the last\nsnapshot, so it has its own route, audit operation and confirmation. It sends the\nWorker nothing but the close of the server's Bedrock tunnel, as every release does.",
         "operationId": "release_server_without_snapshot_api_communities__community_id__servers__server_id__release_without_snapshot_post",
         "parameters": [
           {
