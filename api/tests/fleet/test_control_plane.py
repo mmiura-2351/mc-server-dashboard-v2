@@ -1150,7 +1150,8 @@ async def test_periodic_snapshot_timeout_does_not_clear_final_snapshot_hold() ->
     #   2. The user stops S; the stop flow holds the row, then dispatches the FINAL
     #      snapshot (final=True), which also times out and HOLDS the assignment.
     #   3. The periodic's late TRANSFER_FAILED arrives — it must clear NOTHING (only
-    #      the final snapshot is tracked); the final's own late result clears.
+    #      the final snapshot is tracked for the hold); the final's own late result
+    #      clears.
     sink = _RecordingLateSnapshotSink()
     # Just past the expiry margin, so both snapshots are sent before they time
     # out: a budget inside the margin is dropped unsent.
@@ -1187,8 +1188,8 @@ async def test_periodic_snapshot_timeout_does_not_clear_final_snapshot_hold() ->
             )
         final_cmd = (await call.read()).api_command.command_id
 
-        # Step 3a: the PERIODIC command's late result arrives. It was never tracked
-        # (only the final snapshot is), so it must clear NOTHING.
+        # Step 3a: the PERIODIC command's late result arrives. Only the final
+        # snapshot is tracked for the hold, so it must clear NOTHING.
         await harness.state.resolve(
             periodic_cmd, worker, _failed_transfer_result(), received_at=_T0
         )
@@ -1246,9 +1247,9 @@ async def test_cancelled_final_snapshot_dispatch_clears_on_late_result() -> None
     ]
 
 
-async def test_cancelled_periodic_snapshot_dispatch_leaves_no_late_record() -> None:
-    # Only the stop-flow FINAL snapshot promotes a record. A cancelled PERIODIC snapshot
-    # dispatch is simply forgotten — its late result clears nothing.
+async def test_cancelled_periodic_snapshot_dispatch_clears_no_hold() -> None:
+    # Only the stop-flow FINAL snapshot promotes a record the sink reads. A cancelled
+    # PERIODIC snapshot dispatch's late result clears nothing.
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
     control_plane = GrpcControlPlane(state, clock=FakeClock(_T0), timeout_seconds=5.0)

@@ -1648,13 +1648,11 @@ start hydrate when it need not. That hydrate is not free. It replaces the Worker
 scratch with the store's copy, and keeps the old scratch at most as a recovery tree
 that a later successful snapshot there removes (STORAGE.md Section 4.6). When the
 scratch is ahead of the store, as after a crash or a stop whose final snapshot
-failed, the start therefore loses the play since the store's copy. So the API
-records every proof it gets, and nothing it cannot prove. The snapshot case is the
-one where only the Worker can supply the proof, so the API does not infer it.
-Whether the Worker still holds what it published depends on which branch it took —
-a running-id snapshot keeps the scratch, a stopped-id one GCs it and then holds
-nothing at all —
-and that choice is made Worker-side from its own instance map. A server observed
+failed, the start therefore loses the play since the store's copy. The snapshot
+case is the one where only the Worker can supply the proof, so the API does not
+infer it. Whether the Worker still holds what it published depends on which branch
+it took — a running-id snapshot keeps the scratch, a stopped-id one GCs it and then
+holds nothing at all — and that choice is made Worker-side from its own instance map. A server observed
 **crashed** under `desired=running` reaches the stopped-id branch with no race
 involved, since the crash drops the instance from that map. So the Worker states the
 outcome rather than the API guessing it, and states it from the *same fact that
