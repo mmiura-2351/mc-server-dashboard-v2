@@ -486,7 +486,8 @@ derivation above and this section.
   enumerated in RELAY.md Section 17: active tunnels/flows gauges, flow lifecycle counters, datagram
   throughput and drops by reason, tunnel open/reject outcomes, UDP bind
   failures, and the shared per-IP cap rejections
-  (`relay_ipcaps_rejections_total{listener="bedrock",kind}`) for the new-flow
-  cap. The active-flows gauge decrements on both idle eviction and tunnel
+  (`relay_ipcaps_rejections_total{listener="bedrock",kind}`): the new-flow
+  rate cap as `kind="rate"`, and, under one `kind="conn"`, the concurrent-flow
+  cap and the QUIC listener's handshake cap (Section 8). The active-flows gauge decrements on both idle eviction and tunnel
   teardown, so an abandoned flow table does not leak it. Every label is a
   bounded enum -- no per-client-IP/source-address label.

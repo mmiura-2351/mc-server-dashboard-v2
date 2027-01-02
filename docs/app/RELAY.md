@@ -98,7 +98,7 @@ second credential/config surface. The relay is purpose-built and small.
 |---|---|
 | **`relay/`** (top-level Go module, sibling of `worker/`) | Public data path. Accepts player TCP on the game listener, parses the handshake, resolves the hostname via the API, accepts the Worker's dial-back on the tunnel listener, and splices the two connections. Reports sessions to the API. Holds no persistent state. |
 | **`api/`** | Control plane and source of truth. Serves the `RelayService` gRPC service (on the same gRPC listener as `WorkerService`), dispatches the `TunnelDial` command on the Worker stream, and owns the `slug` column, the `game_session` table, and a retention prune loop. |
-| **`worker/`** | One relay-specific command handler: `TunnelDial` — dial the relay's tunnel endpoint, present a token, splice to the local game port. No relay-specific config, no additional persistent connections, stateless. |
+| **`worker/`** | One relay-specific command handler: `TunnelDial` — dial the relay's tunnel endpoint, present a token, splice to the local game port. With Bedrock on, two more handlers, `OpenBedrockTunnel` and `CloseBedrockTunnel`, and one QUIC connection to the relay per running Bedrock server ([`BEDROCK_TUNNEL.md`](BEDROCK_TUNNEL.md)). No relay-specific config, stateless. |
 
 The relay is a **separate Go service** (Section 16): all game
 traffic is a data path, so it must not share a process with the API — an API
@@ -110,7 +110,9 @@ Workers dial into it).
 
 The relay is **stateless** in the REQUIREMENTS.md Section 3 sense: its only state
 is in-flight TCP sessions and a short-lived status cache. Restarting it drops
-active player connections (players reconnect) and loses nothing else.
+active player connections (players reconnect). A restart while the API is
+unreachable, or a crash, also loses the session events not yet reported: a
+session whose start was among them gets no `game_session` row.
 
 ---
 
@@ -247,9 +249,10 @@ on the same Worker. Per-session connections let the kernel's TCP stack do
 flow control and congestion handling per player, isolate failures, and reduce
 the relay and Worker to dumb `io.Copy` splices. The cost — one extra TLS
 handshake per join, and one outbound NAT entry per active player — is
-negligible at this system's scale (NFR-SCALE-1). There is **no persistent
-Worker↔relay connection**; the only always-on channel is the
-Worker↔API gRPC stream.
+negligible at this system's scale (NFR-SCALE-1). For Java there is **no
+persistent Worker↔relay connection**; the only always-on channel is the
+Worker↔API gRPC stream. Bedrock adds one persistent QUIC connection per running
+Bedrock server ([`BEDROCK_TUNNEL.md`](BEDROCK_TUNNEL.md)).
 
 **`TunnelDial`** — an `ApiCommand` payload on the control-plane
 stream (CONTROL_PLANE.md Section 5):
@@ -484,8 +487,9 @@ stay out of the history. Two caveats are inherent to a thin UDP
 forwarder and accepted: `player_uuid` / `username` are null (Floodgate identity
 is Geyser-side, invisible to the relay) while `player_ip` is the client's true
 UDP source; and `started_at` is the promotion time (~≤1 s after connect) while
-`ended_at` lags the true disconnect by up to `flowIdleTimeout` (60 s, the
-idle-eviction window). Java and Bedrock sessions are labelled honestly:
+`ended_at` lags the true disconnect by 60 to 75 s: a flow is evicted once it has
+carried no datagram for `flowIdleTimeout` (60 s), checked every 15 s, and a reply
+from Geyser to the gone client keeps it alive longer. Java and Bedrock sessions are labelled honestly:
 `SessionStart.source` (a `SessionSource` enum — `JAVA` / `BEDROCK`) is set by
 the relay and persisted in the `game_session.source` column.
 
@@ -497,7 +501,8 @@ role-restricted.
 
 **Retention**: `relay.session_retention_days` (API config, default **90**).
 A prune loop in the API (the standard background-loop pattern, e.g.
-`reconciler_loop`) deletes rows older than the window. Rows also cascade away
+`reconciler_loop`) deletes rows older than the window. It runs only while
+`relay.enabled` is on. Rows also cascade away
 when their server is deleted.
 
 ---
@@ -541,7 +546,7 @@ see `docs/dev/DEPLOYMENT.md`
 | Failure | Effect | Recovery |
 |---|---|---|
 | **Relay restart/crash** | All active player sessions drop (every session's splice lives in the relay). Worst blast radius in the design — accepted for one relay; multiple relays are not provided (Section 17). | Players reconnect; tunnels re-establish per session. An orderly stop reports each dropped session's `End` before exiting (Section 17); after a crash, orphaned open `game_session` rows are closed at the next `Register`. |
-| **API down** | Existing sessions unaffected (splices are relay↔worker, no API in the data path). Bedrock sessions too: a connected Bedrock tunnel outlives the API restart that revokes its token, and the new API process sends the Worker a new one; a Bedrock tunnel whose connection drops before then cannot reconnect until it arrives (BEDROCK_TUNNEL.md Section 3). New joins fail: relay disconnects with an in-protocol "try again shortly" reason. Status answered from cache while it lasts; cache-miss pings get the stopped-style response with a "dashboard unavailable" MOTD. | Joins resolve again once the relay's connection to the API is back. The relay's retry after a failed `Register` has that connection try the API at once, so it is back by the relay's next `Register` at the latest: at most 30 s after the API answers when a `Register` failed during the outage, and at most 60 s, the re-register interval, when none did. Both bounds hold only if the API's name kept resolving: while it does not, gRPC's name resolver keeps a backoff of its own, which the relay does not cut short. A restarted API process, though, holds no relay registration (Section 6) and answers `STOPPED` for every running server until the relay registers again: up to about 60 s after the API is back, or as soon as the relay's connection is back when a `Register` failed during the outage. Each server's Worker must also have reconnected and reported it `running`; `docs/dev/DEPLOYMENT.md` [Reconciler grace after a worker or API restart](../dev/DEPLOYMENT.md#reconciler-grace-after-a-worker-or-api-restart) says what Java and Bedrock players see until then. |
+| **API down** | Existing sessions unaffected (splices are relay↔worker, no API in the data path). Bedrock sessions too: a connected Bedrock tunnel outlives the API restart that revokes its token, and the new API process sends the Worker a new one; a Bedrock tunnel whose connection drops before then cannot reconnect until it arrives (BEDROCK_TUNNEL.md Section 3). New joins fail: relay disconnects with an in-protocol "try again shortly" reason. Status answered from cache while it lasts; cache-miss pings get the stopped-style response with a "dashboard unavailable" MOTD. A relay that has not registered since it started, such as one started during the outage, has no base domain yet, so it closes every login and ping with no answer. | Joins resolve again once the relay's connection to the API is back. The relay's retry after a failed `Register` has that connection try the API at once, so it is back by the relay's next `Register` at the latest: at most 30 s after the API answers when a `Register` failed during the outage, and at most 60 s, the re-register interval, when none did. Both bounds hold only if the API's name kept resolving: while it does not, gRPC's name resolver keeps a backoff of its own, which the relay does not cut short. A restarted API process, though, holds no relay registration (Section 6) and answers `STOPPED` for every running server until the relay registers again: up to about 60 s after the API is back, or as soon as the relay's connection is back when a `Register` failed during the outage. Each server's Worker must also have reconnected and reported it `running`; `docs/dev/DEPLOYMENT.md` [Reconciler grace after a worker or API restart](../dev/DEPLOYMENT.md#reconciler-grace-after-a-worker-or-api-restart) says what Java and Bedrock players see until then. |
 | **Worker process dies mid-session** | Its tunnel connections die with it, so its players drop — even though the MC containers keep running (tunnel sockets are owned by the Worker process). Same blast-radius class as a Worker restart. | The restarted Worker's orphan sweep stops and removes those containers before it registers, and players rejoin once the reconciler has started each server again (`docs/dev/DEPLOYMENT.md` [Reconciler grace after a worker or API restart](../dev/DEPLOYMENT.md#reconciler-grace-after-a-worker-or-api-restart)). |
 | **Worker never dials back** (crashed between command and dial, token expired) | Relay times out at 10 s, player gets Login Disconnect "could not reach the server". The Worker's `CommandResult` error (if any) is logged API-side. | Player retries. |
 | **Slug renamed mid-session** | No effect; the hostname is only consulted at join time. | — |
@@ -593,11 +598,12 @@ see `docs/dev/DEPLOYMENT.md`
 backend server's `server.properties` when running behind the relay.
 
 The relay proxies player connections, so the Minecraft server sees the
-**relay's IP** as every player's source address, not the player's real IP.
+tunnel's local address, the **Worker's** side of its connection to the game
+port (Section 8), as every player's source address, not the player's real IP.
 When `prevent-proxy-connections=true`, the server sends that source IP to
 Mojang's `hasJoined` session endpoint for verification; Mojang compares it
 against the IP the client authenticated from. Because these two
-IPs differ (relay vs. player), **online-mode authentication fails** and
+IPs differ (tunnel vs. player), **online-mode authentication fails** and
 players are kicked.
 
 The default value is `false`, so most vanilla servers work out-of-the-box.
@@ -646,6 +652,10 @@ config, wiring at the edge.
 | `metrics.listen` | `127.0.0.1:9090` | Metrics/health listener address. Loopback by default so the endpoint is never exposed on the public interface without an explicit choice. Via `MCD_RELAY_METRICS_LISTEN`. |
 | `log.level` / `log.format` | as Worker | Standard logging keys. `log.level` takes `debug`, `info`, `warn` or `error`, as on the Worker; any other value stops the relay at startup. As on the Worker, every log line the relay writes goes through the handler and no control character is written raw ([`CONFIGURATION.md`](CONFIGURATION.md) Section 6.4): its own records, the standard `log` package's (as `WARN` records), grpc-go's (errors only unless `GRPC_GO_LOG_SEVERITY_LEVEL` asks for more), the metrics server's own errors as `ERROR` records, and the error it exits on (`relay failed`). |
 
+A `0` in any of the per-IP caps above (`game.max_conns_per_ip`,
+`game.joins_per_ip_per_second`, `tunnel.max_conns_per_ip` and the three
+`bedrock.*_per_ip*` keys) turns that cap off.
+
 A blank (empty or whitespace-only) value of a required key or of
 `api.tls.ca_file` counts as unset, per the secret-blank rule of
 [`CONFIGURATION.md`](CONFIGURATION.md) Section 3.
@@ -669,13 +679,14 @@ authoritative persistence reference):
 
 - **`server.slug`** — `TEXT NOT NULL`, `UNIQUE` deployment-wide. (Distinct from
   the per-community `UNIQUE(community_id, name)` on display names.)
-- **`game_session`** — one row per accepted login session:
+- **`game_session`** — one row per accepted login session, and per Bedrock
+  flow the relay promotes to a session (Section 8):
 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | UUID PK | Relay-minted session id (idempotency key). |
 | `server_id` | UUID FK → `server.id` `ON DELETE CASCADE`, NULL | Indexed with `started_at` for the newest-first listing; sessions die with the server. |
-| `hostname` | TEXT NULL | The slug actually used at join (slugs are renameable; this is the hostname as typed at join time, unaffected by a later rename). |
+| `hostname` | TEXT NULL | The slug actually used at join (slugs are renameable; this is the hostname as typed at join time, unaffected by a later rename). An empty string, not NULL, on a Bedrock row: the relay sees no hostname there. The Sessions view shows a blank cell for it, where it shows `—` for NULL. |
 | `player_ip` | INET NULL | The player's source address as seen by the relay. |
 | `username` | TEXT NULL | Claimed in Login Start (Section 8). |
 | `player_uuid` | UUID NULL | Claimed; present on protocols that send it. |

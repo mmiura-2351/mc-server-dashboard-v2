@@ -2625,7 +2625,7 @@ class FsStorage(Storage):
         try:
             current = self._current_dir(community_id, server_id)
         except NotFoundError:
-            # No live ``current`` symlink: nothing to pack. This is also the no-op
+            # No live ``current`` symlink: nothing to pack. This is also the
             # branch a retried delete lands in (the symlink is unlinked the instant
             # final.tar.gz is durable, below), so it must never re-pack — it only GCs
             # any leftover working-set tree, leaving exactly backups/ + the (possibly
