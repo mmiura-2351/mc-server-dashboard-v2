@@ -2247,11 +2247,17 @@ class StartServer:
         rather than overwrite it, a crash reason included.
 
         No player file is owed again here. The marks the start read stand, since no
-        launch cleared them. An instance this Worker turns out to run is adopted by
-        the write of ``running`` that clears the row's ``awaiting_hydrate``, which
-        owes the files then (:func:`owe_group_files_of_adopted_instance`), and
-        nothing publishes from this Worker before that. A start here that hydrates
-        instead launches the store's files as the last snapshot published them.
+        launch cleared them. While the row's ``awaiting_hydrate`` stands, nothing
+        publishes from this Worker but an upload that passed the data plane's check
+        before the mark was set. A re-sent start whose hydrate finds an instance
+        running here, or this Worker's ``running`` report, adopts it with the write
+        that clears the mark, which owes the files then
+        (:func:`owe_group_files_of_adopted_instance`). A re-sent start that hydrates
+        and launches runs the store's files as the last snapshot published them. One
+        that skips the hydrate (:func:`_skips_hydrate`), as it can after a keep by
+        ``place_and_start``, which always hydrates, clears the mark before its start:
+        a refusal of that start over a running instance adopts nothing and owes
+        nothing.
         """
 
         observed_at = server.updated_at

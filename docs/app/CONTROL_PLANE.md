@@ -1222,17 +1222,26 @@ Notes:
   where the server read a stale `running`. A stop whose dispatch fails is sent
   again rather than released under the instance on the strength of a stale
   `stopped`. The keep owes no player file again (issue #6439). The marks the
-  start read stand, since no launch cleared them, and nothing publishes from
-  that Worker while the server awaits its hydrate (the next note). If the
+  start read stand, since no launch cleared them. While the server awaits its
+  hydrate, nothing publishes from that Worker but an upload that passed the
+  data plane's check before the mark was set (the next two notes). An upload
+  that the keep's wait for the Worker's uploads ran out on can be one. If the
   re-sent start's hydrate or the Worker's `running` report then finds the
   server running there, that write adopts the instance and owes every
-  group-managed file (the previous note). Once the reservation, orphan,
-  leftover or queue clears, the re-sent start hydrates and launches there,
-  with the player files the store holds: as the last snapshot published them,
-  operators added with `/op` and players added with `/whitelist add` in the
-  game included, with the owed group changes written over them. If the
-  Worker's session ends instead, the server waits for it as any of its
-  servers does, until an operator stop releases it (Section 4.4).
+  group-managed file (the previous note). A re-sent start skips the hydrate
+  instead when the API records that Worker holding the store's generation or
+  a newer one, or the base of its own publish of the store's. That can follow
+  a keep by the reconciler's placement, which hydrates whatever the Worker
+  holds. The skip clears the mark before the start is sent, so if the Worker
+  refuses that start because the server runs there, the write of `running`
+  adopts nothing and owes nothing: the instance runs on that working set,
+  and the marks the start read still stand. Once the
+  reservation, orphan, leftover or queue clears, the re-sent start hydrates
+  and launches there, with the player files the store holds: as the last
+  snapshot published them, operators added with `/op` and players added with
+  `/whitelist add` in the game included, with the owed group changes written
+  over them. If the Worker's session ends instead, the server waits for it as
+  any of its servers does, until an operator stop releases it (Section 4.4).
   Every other answer to a hydrate gives the Worker back. `TRANSFER_FAILED`
   comes after both checks passed, with the reservation held through the
   transfer. The one site that answers it before them needs a Worker with no

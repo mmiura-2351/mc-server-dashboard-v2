@@ -1137,9 +1137,13 @@ working set started that instance, and its snapshots publish its own files. A
 start that keeps its Worker without learning whether such an instance runs
 there (its hydrate refused `BUSY`, `UNAVAILABLE` or `EXPIRED`, left
 unanswered, or not sent because the wait for that Worker's uploads ran out)
-records no row: while the mark stands nothing publishes from that Worker, and
-a retry that hydrates and launches there keeps the in-game changes the last
-snapshot published (#6439).
+records no row: while the mark stands nothing publishes from that Worker but
+an upload that passed the data plane's check before the mark was set, and a
+retry that hydrates and launches there keeps the in-game changes the last
+snapshot published (#6439). A retry that skips the hydrate clears the mark
+before its start, so when the Worker refuses that start because the server
+runs there, the write of `observed=running` adopts nothing and records no row
+either.
 
 #### `server_group_sync_pending`
 

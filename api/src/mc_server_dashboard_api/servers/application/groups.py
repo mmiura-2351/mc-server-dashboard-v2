@@ -57,8 +57,11 @@ What the launch paths do with the owed files:
   and its snapshots publish its own files, so that write owes them again: the
   marks the start read, and every file a group manages
   (:func:`owe_group_files_of_adopted_instance`). A start kept on a Worker that may
-  run such an instance owes nothing more: nothing publishes from that Worker
-  before the adoption, and a launch there that hydrates runs the store's files.
+  run such an instance owes nothing more: until the mark clears, nothing publishes
+  from that Worker but an upload that passed the data plane's check before the
+  mark was set, and a launch there that hydrates runs the store's files. A launch
+  there that skips the hydrate clears the mark before its start, so a refusal of
+  that start over a running instance adopts nothing and owes nothing.
 
 **Unpublished files.** A file a launch wrote into a Worker's working set reaches
 the store only with a snapshot of that set. Until one publishes, the store holds the
@@ -708,9 +711,12 @@ async def owe_group_files_of_adopted_instance(
     of the file, or by the launch of another instance.
 
     A start that keeps a Worker which may run an instance owes nothing more until
-    then. While the mark stands nothing publishes from that Worker, and a start
-    there that hydrates launches the store's files as the last snapshot published
-    them, with what the game changed in them.
+    then. While the mark stands, nothing publishes from that Worker but an upload
+    that passed the data plane's check before the mark was set, and a start there
+    that hydrates launches the store's files as the last snapshot published them,
+    with what the game changed in them. One that skips the hydrate clears the mark
+    before its start, so a refusal of that start over a running instance adopts
+    nothing and does not come here.
     """
 
     attached = await groups.list_groups_for_server(server_id)
