@@ -384,8 +384,9 @@ class WorkingSetStore(abc.ABC):
         Atomic publish (STORAGE.md Section 4): move staging into a fresh
         ``snapshots/<id>/``, flip the ``current`` symlink atomically, fsync the
         parent, then reclaim the superseded snapshot. After return, ``current/``
-        reflects the complete transfer or the prior copy — never a partial. Refuses
-        an un-signalled-complete transfer with
+        reflects the staged set or the prior copy, never a mix of the two. It cannot
+        tell whether the transfer was complete: the snapshot endpoint's byte count is
+        that gate. Refuses a missing or empty staging area with
         :class:`~.errors.IncompleteTransferError`, except that staging a concurrent
         delete's prune removed, before the commit or during its lock-free steps, is
         refused with :class:`~.errors.PrunedStoreError`.
@@ -468,7 +469,8 @@ class WorkingSetStore(abc.ABC):
 
         The counter :meth:`commit_snapshot` bumps, read back so the hydrate data
         plane can stamp the generation it serves onto the transfer. A server with no
-        published snapshot (never committed) is generation 0, the same value the
+        generation marker yet is generation 0; a prune writes one even for a server
+        that never published. 0 is the same value the
         Worker records for an empty/never-hydrated working set, so the reconciler's
         ``worker-gen < store-gen`` comparison treats "nothing published" and "nothing
         held" consistently.

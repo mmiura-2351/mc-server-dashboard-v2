@@ -42,8 +42,10 @@ deletion holding it locked its own ``user`` rows before it, and a write locks no
 ``user`` row except, when it inserts a membership or a grant, the account's row
 ``FOR KEY SHARE`` for the foreign-key check, which conflicts only with
 ``FOR UPDATE``. The last-Owner guard's lock on the Owner assignments is taken by
-no transaction that takes this lock or any ``user`` row lock, and a deletion that
-is not refused cascades no Owner assignment: its account owns no community.
+no transaction that takes a ``user`` row lock. The one that also takes this lock,
+community's ``SetMemberRoles``, takes this one first, so it never waits for this
+lock while it holds the guard's. A deletion that is not refused cascades no Owner
+assignment: its account owns no community.
 
 **Key namespace.** The two-key form ``pg_advisory_xact_lock(int4, int4)``: the
 first key is :data:`ACCOUNT_WRITE_LOCK_CLASS`, the second a 32-bit fold of the

@@ -165,12 +165,29 @@ def _working_set_put(name: str) -> Any:
     )
 
 
+def _cut_off_at_an_empty_folder() -> Callable[[str, str], bool]:
+    """The store stops answering once the adapter has put the empty folder at a new
+    file's path, before it deletes that folder and stores the file: what a kill there
+    leaves (``_forget_removed_folder``)."""
+
+    put = False
+
+    def _fault(op: str, key: str) -> bool:
+        nonlocal put
+        cut_off = put
+        put = put or (op == "put_object" and key.endswith("/"))
+        return cut_off
+
+    return _fault
+
+
 class _Rig:
     """An at-rest server whose working set and jar cache sit on a faultable store."""
 
     def __init__(self, *, server_type: ServerType = ServerType.VANILLA) -> None:
         self.faults = Faults()
-        factory = faulty_s3_factory(FakeS3Store(), self.faults)
+        self.backing = FakeS3Store()
+        factory = faulty_s3_factory(self.backing, self.faults)
         self.storage = ObjectStorage(factory)
         self.files = StorageFileStoreAdapter(storage=self.storage)
         self.cache = ObjectPluginCacheStore(factory)
@@ -204,6 +221,15 @@ class _Rig:
 
     async def read(self, rel_path: str) -> bytes:
         return await self.files.read_file(**self.scope, rel_path=rel_path)
+
+    def keys_below(self, folder: str) -> list[str]:
+        """What the store holds below ``folder`` of the working set, by path."""
+
+        return sorted(
+            key.partition("/" + folder + "/")[2]
+            for key in self.backing.objects
+            if "/snapshots/" in key and "/" + folder + "/" in key
+        )
 
     async def generation(self) -> int:
         reader = StorageGenerationReader(
@@ -291,6 +317,72 @@ async def test_rename_interrupted_after_its_copy_answers_a_repeat_conflict() -> 
     rig.faults.clear()
     with pytest.raises(FileAlreadyExistsError):
         await rename(**rig.scope, from_path="notes.txt", to_path="renamed.txt")
+
+
+async def test_a_folder_rename_cut_off_at_a_new_files_empty_folder_is_finished_by_a_repeat() -> (  # noqa: E501
+    None
+):
+    """Cut off there, the rename leaves the source whole and, below the new name, only
+    the empty folder's key, which is no file's. The name stays free, so the repeat
+    moves the folder."""
+
+    rig = _Rig()
+    await rig.seed({"data/a.txt": b"a"})
+    rename = RenameFile(uow=rig.uow, file_store=rig.files)
+    rig.faults.when = _cut_off_at_an_empty_folder()
+
+    with pytest.raises(ServerFileStorageUnavailableError):
+        await rename(**rig.scope, from_path="data", to_path="extra")
+
+    rig.faults.clear()
+    assert rig.keys_below("extra") == ["a.txt/"]
+
+    await rename(**rig.scope, from_path="data", to_path="extra")
+
+    assert await rig.read("extra/a.txt") == b"a"
+    assert rig.keys_below("extra") == ["a.txt"]
+
+
+async def test_an_extract_cut_off_at_a_new_folders_empty_folder_is_finished_by_a_repeat() -> (  # noqa: E501
+    None
+):
+    """Cut off there, the extract leaves only the empty folder's key below the new
+    folder. It is no file's, so every read finds no folder there, and the repeat
+    writes the members."""
+
+    rig = _Rig()
+    await rig.seed({"eula.txt": b"eula=true\n"})
+    upload = UploadFile(uow=rig.uow, file_store=rig.files)
+    delete = DeleteFile(uow=rig.uow, file_store=rig.files)
+    archive = _zip({"a.txt": b"first", "b.txt": b"second"})
+    rig.faults.when = _cut_off_at_an_empty_folder()
+
+    async def _extract() -> None:
+        await upload(
+            **rig.scope,
+            dir_path="extra",
+            filename="pack.zip",
+            content=io.BytesIO(archive),
+            extract=True,
+        )
+
+    with pytest.raises(ServerFileStorageUnavailableError):
+        await _extract()
+
+    rig.faults.clear()
+    assert rig.keys_below("extra") == ["a.txt/"]
+    root = await rig.files.list_dir(**rig.scope, rel_path=".")
+    assert "extra" not in [entry.name for entry in root]
+    assert not await rig.files.path_exists(**rig.scope, rel_path="extra")
+    with pytest.raises(ServerFileNotFoundError):
+        await rig.files.list_dir(**rig.scope, rel_path="extra")
+    with pytest.raises(ServerFileNotFoundError):
+        await delete(**rig.scope, rel_path="extra")
+
+    await _extract()
+
+    assert await rig.read("extra/a.txt") == b"first"
+    assert await rig.read("extra/b.txt") == b"second"
 
 
 def _start(rig: _Rig, control_plane: FakeControlPlane) -> StartServer:
