@@ -2937,13 +2937,9 @@ async def test_a_cached_blob_with_another_sha512_is_a_cache_miss(
     assert catalog.downloads == [version.files[0].url]
 
 
-async def test_cache_hit_does_not_reupload_blob() -> None:
-    """A cache hit skips the upload.
-
-    The real object-store adapter's ``put`` skips the upload when the blob already
-    exists (dedup-on-ingest), so a put would not protect the blob from the GC.
-    ``RunPluginCacheGc`` re-checks live() before each delete instead.
-    """
+async def test_cache_hit_writes_the_blob_again() -> None:
+    """A cache hit skips the download and writes the blob again, which restarts its
+    store time for the plugin-cache GC."""
     uow = FakeUnitOfWork()
     server = _server()
     uow.servers.seed(server)
@@ -2954,8 +2950,9 @@ async def test_cache_hit_does_not_reupload_blob() -> None:
     catalog.seed_project(project, [version])
 
     sha256 = hashlib.sha256(content).hexdigest()
-    cache = FakePluginCacheStore()
+    cache = FakePluginCacheStore(clock=lambda: _NOW)
     cache.blobs[sha256] = content
+    cache.modified_at[sha256] = _NOW - dt.timedelta(days=1)
     prior = _plugin(
         server_id=ServerId.new(),
         checksum_sha512=version.files[0].sha512,
@@ -2977,8 +2974,8 @@ async def test_cache_hit_does_not_reupload_blob() -> None:
         version_id="ver-1",
     )
     assert plugin.sha256 == sha256
-    # No put call on the cache-hit path (the blob already exists).
-    assert cache.puts == []
+    assert catalog.downloads == []
+    assert cache.modified_at[sha256] == _NOW
 
 
 async def test_cache_blob_deleted_after_lookup_falls_back_to_download() -> None:
