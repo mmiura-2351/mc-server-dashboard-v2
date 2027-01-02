@@ -63,6 +63,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import re
 import tomllib
 import zipfile
 import zlib
@@ -802,10 +803,12 @@ def _parse_forge_like(raw: str) -> ParsedManifest | None:
 
 def _parse_paper(raw: str) -> ParsedManifest | None:
     """A ``paper-plugin.yml``, whose dependencies Paper reads from
-    ``dependencies.server`` alone: ``depend`` and ``softdepend`` are not read in it."""
+    ``dependencies.server``, or from the legacy list under ``dependencies``:
+    ``depend`` and ``softdepend`` are not read in it."""
 
-    data = _parse_plugin_yaml(raw, levels=_PAPER_MAPPING_LEVELS)
-    return _plugin_manifest(data, _paper_server_dependencies(data))
+    anchors: dict[str, dict[str, object]] = {}
+    data = _parse_plugin_yaml(raw, levels=_PAPER_MAPPING_LEVELS, anchors=anchors)
+    return _plugin_manifest(data, _paper_server_dependencies(data, anchors))
 
 
 def _parse_bukkit(raw: str) -> ParsedManifest | None:
@@ -841,35 +844,77 @@ def _plugin_manifest(
     )
 
 
-# The ``required`` values Paper reads as false: Configurate's ``BooleanSerializer``
-# takes ``false``, ``f``, ``no``, ``n`` and ``0`` in any case, and SnakeYAML reads
-# ``off`` as false before it.
+# The boolean values Paper reads as false: Configurate's ``BooleanSerializer`` takes
+# ``false``, ``f``, ``no``, ``n`` and ``0`` in any case, and SnakeYAML reads ``off`` as
+# false before it. It takes an integer zero for false too, and SnakeYAML reads the
+# YAML 1.1 forms of one, such as ``00``, ``0x0`` or ``0b0``, as zero (``_YAML_ZERO``).
 _PAPER_FALSE = frozenset({"false", "f", "no", "n", "0", "off"})
+_YAML_ZERO = re.compile(r"[-+]?(?:0b_*0+[0_]*|0x_*0+[0_]*|0(?:_*0+[0_]*)?)")
 
 
-def _paper_server_dependencies(data: dict[str, object]) -> list[dict[str, object]]:
-    """The entries under ``dependencies.server`` of a ``paper-plugin.yml``, in order.
+def _paper_server_dependencies(
+    data: dict[str, object], anchors: dict[str, dict[str, object]]
+) -> list[dict[str, object]]:
+    """The server dependencies of a ``paper-plugin.yml``, in order.
 
     Paper's default plugin loading checks only an entry's ``required`` for a missing
-    dependency, and it is true when not given (``DependencyConfiguration``). An entry
-    that is not a block mapping is not read.
-    ``dependencies.bootstrap`` is not read: Paper checks it only for a plugin with a
-    ``bootstrapper``, and only the plugins that have one meet it.
+    dependency. Under ``dependencies.server`` it is true when not given
+    (``DependencyConfiguration``). A ``dependencies`` that is a list is the legacy
+    form, which Paper migrates (``LegacyPaperMeta``): each entry names its plugin in
+    ``name``, is optional when not given ``required``, and is a bootstrap dependency
+    when given ``bootstrap: true``. An entry that is not a mapping is not read.
+    Bootstrap dependencies are not read: Paper checks them only for a plugin with a
+    ``bootstrapper``, and only the plugins that have one meet them.
     """
 
     dependencies = data.get("dependencies")
+    if isinstance(dependencies, list):
+        return [
+            _dep(name, "", required=_paper_bool(_merged(entry, "required", anchors)))
+            for entry in dependencies
+            if isinstance(entry, dict)
+            and isinstance(name := entry.get("name"), str)
+            and name
+            and not _paper_bool(entry.get("bootstrap"))
+        ]
     server = dependencies.get("server") if isinstance(dependencies, dict) else None
     if not isinstance(server, dict):
         return []
     return [
-        _dep(_unquote(dep_name), "", required=_paper_required(entry.get("required")))
+        _dep(
+            dep_name,
+            "",
+            required=_paper_bool(_merged(entry, "required", anchors), default=True),
+        )
         for dep_name, entry in server.items()
         if isinstance(entry, dict)
     ]
 
 
-def _paper_required(value: object) -> bool:
-    return not (isinstance(value, str) and value.lower() in _PAPER_FALSE)
+def _merged(
+    entry: dict[str, object], key: str, anchors: dict[str, dict[str, object]]
+) -> object:
+    """``entry``'s ``key``, or else that of the mapping merged into it with ``<<``: one
+    written there, or the one an alias (``*name``) names. Paper 26.3 reads merge keys
+    (Configurate 4.2.0). A merge into the merged mapping is not followed."""
+
+    if key in entry:
+        return entry[key]
+    merged = entry.get("<<")
+    if isinstance(merged, str) and merged.startswith("*"):
+        merged = anchors.get(merged[1:])
+    return merged.get(key) if isinstance(merged, dict) else None
+
+
+def _paper_bool(value: object, *, default: bool = False) -> bool:
+    """A boolean as Paper reads it: ``default`` when not given."""
+
+    if value is None:
+        return default
+    return not (
+        isinstance(value, str)
+        and (value.lower() in _PAPER_FALSE or _YAML_ZERO.fullmatch(value))
+    )
 
 
 _PARSERS = {
@@ -886,29 +931,41 @@ _PARSERS = {
 # in a paper-plugin.yml, the mappings under ``dependencies``. So a small parser takes
 # the place of a YAML dependency.
 
-# How many levels of block mappings below the top level a paper-plugin.yml is read to:
-# its ``dependencies``, the ``server`` in it and each entry there. No field read lies
-# deeper, and the bound keeps a deeply nested descriptor from recursing past Python's
-# limit. A plugin.yml is read flat.
-_PAPER_MAPPING_LEVELS = 3
+# How many levels of mappings below the top level a paper-plugin.yml is read to: its
+# ``dependencies``, the ``server`` in it, each entry there and a mapping merged into
+# one. No field read lies deeper, and the bound keeps a deeply nested descriptor from
+# recursing past Python's limit. A plugin.yml is read flat.
+_PAPER_MAPPING_LEVELS = 4
 
 
-def _parse_plugin_yaml(raw: str, *, levels: int) -> dict[str, object]:
+def _parse_plugin_yaml(
+    raw: str, *, levels: int, anchors: dict[str, dict[str, object]] | None = None
+) -> dict[str, object]:
     """Extract the values of a ``plugin.yml`` or ``paper-plugin.yml``.
 
     Handles ``key: value`` scalars, ``key: [a, b]`` inline lists, ``key:``
     followed by ``  - item`` block lists, and ``key:`` followed by a block mapping
     on the deeper lines below it, ``levels`` deep -- the shapes Bukkit/Paper
     descriptors use for the fields we read. Unquoted trailing ``# ...`` comments
-    are stripped from scalar and list values. Any other value, a flow mapping such
-    as ``{a: b}`` included, is kept as its text, and other YAML features are
-    ignored.
+    are stripped from scalar and list values. Within ``levels``, a value may also be
+    a flow mapping such as ``{a: b}``, read one level deep, or be written on the
+    deeper lines below its key, and a block list's item may be a block mapping.
+    Given ``anchors``, as a paper-plugin.yml is, a quoted key is read without its
+    quotes, the anchor (``&name``) and tag (``!tag``) before a value are dropped,
+    and each mapping with an anchor is kept in ``anchors`` under its name. Any other
+    value is kept as its text, and other YAML features are ignored.
     """
 
-    return _yaml_mapping(raw.splitlines(), indent=0, levels=levels)
+    return _yaml_mapping(raw.splitlines(), indent=0, levels=levels, anchors=anchors)
 
 
-def _yaml_mapping(lines: list[str], *, indent: int, levels: int) -> dict[str, object]:
+def _yaml_mapping(
+    lines: list[str],
+    *,
+    indent: int,
+    levels: int,
+    anchors: dict[str, dict[str, object]] | None,
+) -> dict[str, object]:
     """The block mapping whose keys are the lines of ``lines`` at ``indent``.
 
     A deeper line belongs to the value of the key above it. The mappings nested in
@@ -931,42 +988,127 @@ def _yaml_mapping(lines: list[str], *, indent: int, levels: int) -> dict[str, ob
         key, _, rest = stripped.partition(":")
         key = key.strip()
         rest = _strip_inline_comment(rest.strip())
+        anchor = ""
+        if anchors is not None:
+            key = _unquote(key)
+            anchor, rest = _yaml_properties(rest)
+        value: object
         if rest:
-            if rest.startswith("[") and rest.endswith("]"):
-                result[key] = _parse_inline_list(rest)
+            value = _yaml_value(rest, levels)
+        else:
+            # Block list: subsequent indented "- item" lines.
+            items: list[object] = []
+            while i < len(lines):
+                nxt = lines[i]
+                nxt_stripped = nxt.strip()
+                if nxt_stripped.startswith("- "):
+                    i += 1
+                    item = nxt_stripped[2:].strip()
+                    if not (levels and _opens_mapping(item)):
+                        items.append(_unquote(_strip_inline_comment(item)))
+                        continue
+                    # A block mapping: the item's own line and the deeper ones below.
+                    start = i
+                    i = _block_end(lines, i, _yaml_indent(nxt))
+                    column = len(nxt) - len(nxt.lstrip()[1:].lstrip())
+                    items.append(
+                        _yaml_mapping(
+                            [" " * column + item, *lines[start:i]],
+                            indent=column,
+                            levels=levels - 1,
+                            anchors=anchors,
+                        )
+                    )
+                elif nxt_stripped == "" or nxt_stripped.startswith("#"):
+                    i += 1
+                elif nxt[:1].isspace():
+                    # An indented non-list line: not a list we understand; stop.
+                    break
+                else:
+                    break
+            if items:
+                value = items
+            elif levels and i < len(lines) and _yaml_indent(lines[i]) > indent:
+                # The deeper lines below the key: a block mapping, or else a value
+                # written on them.
+                start = i
+                i = _block_end(lines, i, indent)
+                if _opens_mapping(lines[start].strip()):
+                    value = _yaml_mapping(
+                        lines[start:i],
+                        indent=_yaml_indent(lines[start]),
+                        levels=levels - 1,
+                        anchors=anchors,
+                    )
+                else:
+                    text = " ".join(
+                        _strip_inline_comment(below.strip())
+                        for below in lines[start:i]
+                        if below.strip() and not below.strip().startswith("#")
+                    )
+                    value = _yaml_value(_yaml_properties(text)[1], levels)
             else:
-                result[key] = _unquote(rest)
-            continue
-        # Block list: subsequent indented "- item" lines.
-        items: list[str] = []
-        while i < len(lines):
-            nxt = lines[i]
-            nxt_stripped = nxt.strip()
-            if nxt_stripped.startswith("- "):
-                items.append(_unquote(_strip_inline_comment(nxt_stripped[2:].strip())))
-                i += 1
-            elif nxt_stripped == "" or nxt_stripped.startswith("#"):
-                i += 1
-            elif nxt[:1].isspace():
-                # An indented non-list line: not a list we understand; stop.
-                break
-            else:
-                break
-        if items:
-            result[key] = items
-            continue
-        # Block mapping: the deeper lines below the key.
-        if levels and i < len(lines) and _yaml_indent(lines[i]) > indent:
-            start = i
-            while i < len(lines) and (
-                _yaml_indent(lines[i]) > indent
-                or not lines[i].strip()
-                or lines[i].strip().startswith("#")
-            ):
-                i += 1
-            result[key] = _yaml_mapping(
-                lines[start:i], indent=_yaml_indent(lines[start]), levels=levels - 1
-            )
+                continue
+        if anchor and anchors is not None and isinstance(value, dict):
+            anchors[anchor] = value
+        result[key] = value
+    return result
+
+
+def _block_end(lines: list[str], i: int, indent: int) -> int:
+    """The index of the first line from ``i`` on that is not deeper than ``indent``,
+    blank and comment lines aside."""
+
+    while i < len(lines) and (
+        _yaml_indent(lines[i]) > indent
+        or not lines[i].strip()
+        or lines[i].strip().startswith("#")
+    ):
+        i += 1
+    return i
+
+
+def _opens_mapping(text: str) -> bool:
+    """Whether a line's text, past its indent, is a block mapping's ``key: value``
+    or ``key:``."""
+
+    return not text.startswith(("{", "[")) and (": " in text or text.endswith(":"))
+
+
+def _yaml_properties(value: str) -> tuple[str, str]:
+    """The name of the anchor (``&name``) that ``value`` may start with, and
+    ``value`` without it and without a tag (``!tag``)."""
+
+    anchor = ""
+    for _ in range(2):  # at most one anchor and one tag, in either order
+        if not value.startswith(("&", "!")):
+            break
+        prop, _, value = value.partition(" ")
+        value = value.lstrip()
+        if prop.startswith("&"):
+            anchor = prop[1:]
+    return anchor, value
+
+
+def _yaml_value(text: str, levels: int) -> object:
+    """A value written in one piece: an inline list, a flow mapping when ``levels``
+    is above 0, or else a scalar."""
+
+    if text.startswith("[") and text.endswith("]"):
+        return _parse_inline_list(text)
+    if levels and text.startswith("{") and text.endswith("}"):
+        return _parse_flow_mapping(text)
+    return _unquote(text)
+
+
+def _parse_flow_mapping(text: str) -> dict[str, object]:
+    """``{a: b, c: d}``. Each value is read as a scalar, without its anchor or tag."""
+
+    result: dict[str, object] = {}
+    for pair in text[1:-1].split(","):
+        key, sep, value = pair.partition(":")
+        if sep:
+            result[_unquote(key.strip())] = _unquote(_yaml_properties(value.strip())[1])
     return result
 
 
