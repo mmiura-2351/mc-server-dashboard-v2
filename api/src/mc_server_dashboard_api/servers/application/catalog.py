@@ -28,6 +28,9 @@ from mc_server_dashboard_api.servers.application.plugin_java import (
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
     parse_manifest_at_ingest,
 )
+from mc_server_dashboard_api.servers.application.plugin_validation import (
+    run_plugin_check,
+)
 from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
     holds_jar,
@@ -1044,8 +1047,9 @@ class ListPluginDependencies:
 
         # The validator's match: a plugin that is the project, or that provides
         # a mod id equal to the project's id or to the slug fetched below, a
-        # hand-uploaded one too.
-        provided = provided_set(all_plugins)
+        # hand-uploaded one too. In a thread, so that a costly set does not hold the
+        # event loop.
+        provided = await run_plugin_check(provided_set, all_plugins)
         sem = asyncio.Semaphore(_CATALOG_CONCURRENCY)
 
         async def _fetch_dep(dep: CatalogDependency) -> PluginDependencyInfo:
