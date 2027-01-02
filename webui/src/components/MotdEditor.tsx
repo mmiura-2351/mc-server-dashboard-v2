@@ -87,8 +87,8 @@ export function MotdEditor({
   const [draft, setDraft] = useState<string | null>(null);
   const composing = useRef(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
-  // The cursor to put back after a code is inserted in raw mode, or after
-  // undo or redo.
+  // The cursor to put back after a code is inserted in raw mode, after undo or
+  // redo, or after the text box drops a § typed or pasted in it.
   const caret = useRef<number | null>(null);
   // Undo and redo in the text box. The box holds the text without its codes, so
   // the browser's own undo would bring text back in the style of the text
@@ -229,6 +229,16 @@ export function MotdEditor({
     const next = raw
       ? text
       : serializeMotd(editMotdText(chars, text, caretAfter, typed));
+    if (!raw && text.includes("§")) {
+      // The box drops each §, so React writes its text anew, which moves the
+      // cursor to the end. Put the cursor back where the edit left it. Holding
+      // that selection renders the editor to do so, also when the edit
+      // changed nothing.
+      const before = text.slice(0, caretAfter).replaceAll("§", "");
+      caret.current = before.length;
+      const at = Array.from(before).length;
+      setSelection({ start: at, end: at });
+    }
     setTyped(null);
     if (next !== value) {
       commit(next);
