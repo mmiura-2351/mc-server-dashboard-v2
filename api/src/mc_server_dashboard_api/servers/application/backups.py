@@ -105,6 +105,7 @@ from mc_server_dashboard_api.servers.application.files import (
     _refuse_reserved_root_name,
 )
 from mc_server_dashboard_api.servers.application.load_server import load_server
+from mc_server_dashboard_api.servers.application.log_cause import log_cause
 from mc_server_dashboard_api.servers.application.manage_server import (
     config_after_restore,
 )
@@ -1077,7 +1078,8 @@ class RestoreBackup:
         except Exception as exc:
             _LOG.warning(
                 "re-applying the platform-managed server.properties keys after a "
-                "restore failed; the restored file may bind a stale port",
+                "restore failed (%s); the restored file may bind a stale port",
+                log_cause(exc),
                 extra={"server_id": str(server_id.value)},
             )
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
