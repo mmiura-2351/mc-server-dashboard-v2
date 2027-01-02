@@ -7,10 +7,11 @@ sound backup ``UNREADABLE``, and the delete would drop the rows of a server whos
 world and archives are still in the store. Both ask the store owner marker first
 (STORAGE.md Section 4.3), and answer 503 while it does not name this database.
 
-Each test drives the route over the real use case, the real servers seam, a real
-:class:`FsStorage` or :class:`ObjectStorage` and the real owner marker, claimed by
-an installation at the start. The store goes away as the fs root is swapped for an
-empty directory, or the bucket's contents for none, and comes back whole.
+Each test runs the real use case, through its route where the answer is pinned,
+over the real servers seam, a real :class:`FsStorage` or :class:`ObjectStorage` and
+the real owner marker, claimed by an installation at the start. The store goes away
+as the fs root is swapped for an empty directory, or the bucket's contents for none,
+and comes back whole.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import datetime as dt
 import gzip
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -30,6 +32,9 @@ from fastapi import FastAPI
 from mc_server_dashboard_api.audit.domain.events import Outcome
 from mc_server_dashboard_api.servers.adapters.backup_store import (
     StorageBackupStoreAdapter,
+)
+from mc_server_dashboard_api.servers.adapters.store_ownership import (
+    StorageStoreOwnership,
 )
 from mc_server_dashboard_api.servers.application.backups import RestoreBackup
 from mc_server_dashboard_api.servers.application.manage_server import DeleteServer
@@ -210,7 +215,7 @@ def test_a_restore_while_the_store_is_away_is_503_and_writes_no_verdict(
             RestoreBackup(
                 uow=uow,
                 backup_store=StorageBackupStoreAdapter(storage=store.storage),
-                ownership=store.ownership,
+                ownership=StorageStoreOwnership(store.ownership),
             ),
         ),
         recorder=recorder,
@@ -256,7 +261,9 @@ def test_a_server_delete_while_the_store_is_away_is_503_and_a_retry_keeps_the_wo
         member=True,
         allow=True,
         delete=DeleteServer(
-            uow=uow, backup_store=backup_store, ownership=store.ownership
+            uow=uow,
+            backup_store=backup_store,
+            ownership=StorageStoreOwnership(store.ownership),
         ),
     )
     client = server_endpoints._client(app)
@@ -282,27 +289,24 @@ def test_a_server_delete_while_the_store_is_away_is_503_and_a_retry_keeps_the_wo
 
 # Each fs publish and record write fsyncs, at 10 s each plus 30 s.
 @pytest.mark.timeout(6 * 10 + 30)
-def test_a_server_that_never_published_deletes_in_its_own_store(
+async def test_a_server_that_never_published_deletes_in_its_own_store(
     store: _Store,
 ) -> None:
+    # One worker thread, all that overlapping deletes leave: the fs prune holds it
+    # while it awaits its fence, so the delete must not need another by then.
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=1))
     server = _server()
     uow = FakeUnitOfWork()
     uow.servers.seed(server)
     backup_store = StorageBackupStoreAdapter(storage=store.storage)
-    app = server_endpoints._app(
-        member=True,
-        allow=True,
-        delete=DeleteServer(
-            uow=uow, backup_store=backup_store, ownership=store.ownership
-        ),
-    )
 
-    resp = server_endpoints._client(app).delete(
-        f"/api/communities/{server.community_id.value}/servers/{server.id.value}"
-    )
+    await DeleteServer(
+        uow=uow,
+        backup_store=backup_store,
+        ownership=StorageStoreOwnership(store.ownership),
+    )(community_id=server.community_id, server_id=server.id)
 
-    assert resp.status_code == 204
     assert server.id not in uow.servers.by_id
     assert not store.has_final(server.community_id, server.id)
-    [stored] = asyncio.run(backup_store.list_stored_servers())
+    [stored] = await backup_store.list_stored_servers()
     assert stored.kept == KeptArchive(None)

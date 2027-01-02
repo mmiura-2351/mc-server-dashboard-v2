@@ -1267,10 +1267,10 @@ class DeleteServer:
 
     A store that is not this database's holds no world and no archive of the server,
     as for a server that never published, and neither does one that goes away, as an
-    fs root whose mount drops or a bucket that is gone. So before the prune removes
-    anything, the delete asks ``ownership`` whether the store is this database's
-    (STORAGE.md Section 4.3). A refusal raises :class:`BackupStorageUnavailableError`,
-    with nothing removed and the row kept.
+    fs root whose mount drops or a bucket that is gone. So once the server is found at
+    rest, and before the prune, the delete asks ``ownership`` whether the store is this
+    database's (STORAGE.md Section 4.3). A refusal raises
+    :class:`BackupStorageUnavailableError`, with nothing changed.
 
     The Storage work happens before the row delete, so a failure or crash in between
     leaves the row with its Storage pruned, and the delete is retried. For that, once
@@ -1315,6 +1315,17 @@ class DeleteServer:
                     raise ServerNotStoppedError(str(server_id.value))
                 if server.assigned_worker_id is not None:
                     raise ServerAssignedError(str(server_id.value))
+            # A store that is not this database's has nothing to pack either, so the
+            # delete asks before the prune. Not in the fence: the fs prune holds a
+            # worker thread while it awaits it, and the fs marker read needs another.
+            refusal = await self.ownership.refusal()
+            if refusal is not None:
+                _logger.warning(
+                    "deleting the server refused, with nothing changed, since %s",
+                    refusal,
+                    extra={"server_id": str(server_id.value)},
+                )
+                raise BackupStorageUnavailableError(str(server_id.value))
             # What this delete has changed in Storage, for a failure before its row
             # delete commits. The audit row has no column for it, so the steps are
             # logged.
@@ -1322,19 +1333,8 @@ class DeleteServer:
 
             async def fence() -> None:
                 await lock.ensure_held()
-                # The store calls this after the pack, or once it found nothing to
-                # pack, and before it removes anything. A store that is not this
-                # database's has nothing to pack either, so it is refused here.
-                refusal = await self.ownership.refusal()
-                if refusal is not None:
-                    _logger.warning(
-                        "deleting the server refused, with nothing removed and the row "
-                        "kept, since %s",
-                        refusal,
-                        extra={"server_id": str(server_id.value)},
-                    )
-                    raise BackupStorageUnavailableError(str(server_id.value))
-                # A row that survives a later failure is marked. Its own transaction:
+                # The store calls this after the pack and before it removes anything, so
+                # a row that survives a later failure is marked. Its own transaction:
                 # the row delete's may fail.
                 async with self.uow:
                     await self.uow.servers.mark_deletion_incomplete(server_id)

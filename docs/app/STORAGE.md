@@ -3176,15 +3176,16 @@ refused too, until it is claimed.
 **A restore and a server delete check it too** (issue #6407). Neither may take
 a missing object for a fact while the store may be gone. A restore that finds
 no archive reads the marker before it marks the backup `unreadable`. A server
-delete reads it on every attempt, after the pack and before the prune removes
-anything: a store that went away holds no `current` to pack and no archive to
+delete reads it on every attempt, once the server is found at rest and before
+its pack: a store that went away holds no `current` to pack and no archive to
 keep, as if the server had never published, and the delete would drop the rows
 and leave the world and the archives in the store with no `final.tar.gz` and
 no kept-archive record (Section 2.1). While the marker does not name this
 database's installation, or is missing, the restore writes no
-verdict, the delete removes nothing and keeps the rows, and both answer 503
-`storage_unavailable`. A WARNING in the API log names the marker's refusal.
-Both go on once the store is back: the backup restores, and a repeat of the
+verdict, the delete changes nothing and keeps the rows, and both answer 503
+`storage_unavailable`. A WARNING in the API log names the marker's refusal. A
+marker read that fails, as in a store outage, answers the same 503, and writes
+no verdict either. Both go on once the store is back: the backup restores, and a repeat of the
 delete packs the world. A store this API process did not claim at startup is
 refused in the same way, so until it is claimed and the API restarted, every
 server delete answers 503, and so does the restore of a backup whose archive is
