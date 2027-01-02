@@ -3227,7 +3227,8 @@ any community. A server's pack is assigned on its Settings tab (6.9).
   "2 files", never "file(s)": a `{count:file|files}` token picks it by the
   language's plural rules, and Japanese writes its one form (#6092).
   Dark theme via CSS custom properties. A light theme is not a token swap
-  alone: `shell.css` sets 43 colours as literals, outside the tokens.
+  alone: `shell.css` sets colours as literals, outside the tokens, in 43
+  places.
 
 ### 7.6 Tech stack
 - SPA: **React + TypeScript + Vite**, TanStack Query (REST cache +

@@ -407,8 +407,9 @@ protection is enforced on the Worker side as well as in the `Storage` adapter
   runs can: a Paper jar downloads Minecraft's server jar, a Fabric launcher
   downloads that jar and Fabric Loader's libraries, and a Forge or NeoForge
   installer, which the Worker runs in an installer container at each start
-  with no completed install by that installer recorded, downloads the
-  loader's libraries and Minecraft's server jar
+  that finds no completed install by that installer recorded, or one that
+  left nothing to launch, downloads the loader's libraries and Minecraft's
+  server jar
   ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 6, "Forge servers
   install on first start").
 - **Java runtime selection is Worker-side.** The Worker (its `ExecutionDriver`)
