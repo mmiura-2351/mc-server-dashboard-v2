@@ -3866,7 +3866,14 @@ accepts that unpadded tail and applies a
 **byte-precise** per-chunk bound (`offset*4096 + 4 + length <= size`): a trailing
 chunk whose declared length overruns the real EOF is still corrupt, an entry
 pointing at/past EOF is `sector_out_of_bounds`, a severed prefix is a short-read
-`truncated_chunk`. Alignment is retained as a signal only for the
+`truncated_chunk`. A chunk's declared length must also fit the sectors its
+location entry lists (`length <= sector_count*4096 - 4`): a length that runs past
+them is a torn header, `truncated_chunk`. A sector count of 255 is exempt.
+Forge for Minecraft 1.12.2-1.14.4 saves a chunk of more than 255 sectors with the
+count capped at 255 and the real length in the chunk's length field, so at 255
+only the EOF bound applies. The rule judges each entry alone and never compares
+entries, so a torn length at count 255 that still ends inside the file passes.
+Alignment is retained as a signal only for the
 **sub-header-size** case (a non-zero size below the two 4096-byte header sectors is
 a torn save, reported `not_4096_aligned`). A 0-byte file is an empty container
 (healthy).
