@@ -42,6 +42,7 @@ from tests.servers.fakes import (
 )
 from tests.servers.test_backup_restore_link_archive import _at_rest_server
 from tests.storage.helpers import drain, healthy_region_bytes, read_tar, tar_stream
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -97,6 +98,7 @@ def test_restore_of_a_backup_with_fewer_regions_than_current_is_204(
     use_case = RestoreBackup(
         uow=FakeUnitOfWork(servers=servers, backups=backups),
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
     )
     app = endpoints._app(
         member=True, allow=True, restore=cast(endpoints._FakeUseCase, use_case)

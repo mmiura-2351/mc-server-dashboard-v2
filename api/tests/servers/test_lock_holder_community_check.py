@@ -118,6 +118,7 @@ from tests.servers.fakes import (
     FakePluginCacheStore,
     FakeUnitOfWork,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 12, 2, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -244,7 +245,10 @@ _ROUTES: dict[str, _Route] = {
     "backup-restore": _Route(
         get_restore_backup,
         lambda uow, lock: RestoreBackup(
-            uow=uow, backup_store=FakeBackupArchiveStore(), lifecycle_lock=lock
+            uow=uow,
+            backup_store=FakeBackupArchiveStore(),
+            ownership=FakeStoreOwnership(),
+            lifecycle_lock=lock,
         ),
         "POST",
         f"/backups/{uuid.uuid4()}/restore",
@@ -321,7 +325,10 @@ _ROUTES: dict[str, _Route] = {
     "server-delete": _Route(
         get_delete_server,
         lambda uow, lock: DeleteServer(
-            uow=uow, backup_store=FakeBackupArchiveStore(), lifecycle_lock=lock
+            uow=uow,
+            backup_store=FakeBackupArchiveStore(),
+            ownership=FakeStoreOwnership(),
+            lifecycle_lock=lock,
         ),
         "DELETE",
         "",

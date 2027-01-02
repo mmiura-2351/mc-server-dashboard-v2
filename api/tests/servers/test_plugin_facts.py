@@ -53,6 +53,7 @@ from tests.servers.fakes import (
     FakeVersionValidator,
 )
 from tests.servers.test_catalog import _COMMUNITY, _NOW, _plugin, _server
+from tests.store_ownership import FakeStoreOwnership
 
 
 def _jar(name: str, content: bytes) -> bytes:
@@ -226,6 +227,7 @@ async def test_a_restore_reads_the_facts_of_a_jar_it_brought_back_again() -> Non
     await RestoreBackup(
         uow=world.uow,
         backup_store=archives,
+        ownership=FakeStoreOwnership(),
         file_store=world.files,
         cache=world.cache,
         clock=FakeClock(_NOW),

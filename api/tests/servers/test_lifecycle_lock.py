@@ -116,6 +116,7 @@ from tests.servers.fakes import (
     FakeUnitOfWork,
     FakeVersionValidator,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 11, 12, 0, tzinfo=dt.timezone.utc)
 _COMMUNITY = CommunityId(uuid.uuid4())
@@ -212,9 +213,12 @@ async def test_restore_takes_lock_around_its_work() -> None:
     # One timeline for the lock and the archive republish.
     archive.events = lock.events
 
-    await RestoreBackup(uow=uow, backup_store=archive, lifecycle_lock=lock)(
-        community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
-    )
+    await RestoreBackup(
+        uow=uow,
+        backup_store=archive,
+        ownership=FakeStoreOwnership(),
+        lifecycle_lock=lock,
+    )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
 
     _assert_around(lock.events, server.id, "restore")
 
@@ -230,9 +234,12 @@ async def test_delete_server_takes_lock_around_its_work() -> None:
     repo.events = lock.events
     archive.events = lock.events
 
-    await DeleteServer(uow=uow, backup_store=archive, lifecycle_lock=lock)(
-        community_id=_COMMUNITY, server_id=server.id
-    )
+    await DeleteServer(
+        uow=uow,
+        backup_store=archive,
+        ownership=FakeStoreOwnership(),
+        lifecycle_lock=lock,
+    )(community_id=_COMMUNITY, server_id=server.id)
 
     _assert_around(lock.events, server.id, "prune-final", "delete-server")
 
@@ -306,6 +313,7 @@ async def test_start_and_restore_take_the_same_keyed_lock() -> None:
     await RestoreBackup(
         uow=FakeUnitOfWork(servers=repo, backups=backups),
         backup_store=archive,
+        ownership=FakeStoreOwnership(),
         lifecycle_lock=lock,
     )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
     await StartServer(
@@ -346,7 +354,12 @@ async def test_restore_releases_lock_on_corrupt(force: bool) -> None:
     lock = FakeLifecycleLock()
 
     if force:
-        await RestoreBackup(uow=uow, backup_store=archive, lifecycle_lock=lock)(
+        await RestoreBackup(
+            uow=uow,
+            backup_store=archive,
+            ownership=FakeStoreOwnership(),
+            lifecycle_lock=lock,
+        )(
             community_id=_COMMUNITY,
             server_id=server.id,
             backup_id=backup.id,
@@ -356,9 +369,12 @@ async def test_restore_releases_lock_on_corrupt(force: bool) -> None:
         from mc_server_dashboard_api.servers.domain.errors import BackupCorruptError
 
         with pytest.raises(BackupCorruptError):
-            await RestoreBackup(uow=uow, backup_store=archive, lifecycle_lock=lock)(
-                community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
-            )
+            await RestoreBackup(
+                uow=uow,
+                backup_store=archive,
+                ownership=FakeStoreOwnership(),
+                lifecycle_lock=lock,
+            )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
 
     assert lock.events[-1] == (server.id, "release")
 
@@ -567,6 +583,7 @@ def test_restore_and_server_delete_factories_inject_the_shared_lifecycle_lock() 
                 control_plane=None,
                 real_time_events=InProcessRealTimeEvents(),
                 plugin_facts=None,
+                store_ownership=FakeStoreOwnership(),
             )
         )
     )
@@ -808,6 +825,7 @@ def _restore_case(
     restore = RestoreBackup(
         uow=uow,
         backup_store=archive,
+        ownership=FakeStoreOwnership(),
         lifecycle_lock=lock,
         file_store=file_store,
     )
@@ -942,6 +960,7 @@ def _delete_server_case() -> tuple[
     delete = DeleteServer(
         uow=FakeUnitOfWork(servers=repo, backups=backups),
         backup_store=archive,
+        ownership=FakeStoreOwnership(),
         lifecycle_lock=lock,
     )
     return server, repo, archive, delete, lock

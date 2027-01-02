@@ -106,6 +106,7 @@ from tests.integration.test_lifecycle_lock_lost_session import terminate_lock_se
 from tests.servers.fakes import FakeClock, FakeFileStore, FakeVersionValidator
 from tests.storage.fake_s3 import FakeS3Client, FakeS3Store
 from tests.storage.helpers import drain, read_tar, tar_stream
+from tests.store_ownership import FakeStoreOwnership
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -326,6 +327,7 @@ def _restore(case: _Case, lock: PgLifecycleLock) -> RestoreBackup:
     return RestoreBackup(
         uow=ServersUnitOfWork(case.factory),
         backup_store=case.backup_store,
+        ownership=FakeStoreOwnership(),
         lifecycle_lock=lock,
     )
 
@@ -334,6 +336,7 @@ def _delete(case: _Case, lock: PgLifecycleLock) -> DeleteServer:
     return DeleteServer(
         uow=ServersUnitOfWork(case.factory, InProcessRealTimeEvents()),
         backup_store=case.backup_store,
+        ownership=FakeStoreOwnership(),
         lifecycle_lock=lock,
     )
 

@@ -2881,7 +2881,10 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > the store are rows of its database. A store holding only JARs and plugin
 > blobs is claimed if the database has a server or a resource pack. That covers
 > an existing deployment. Any other store is left unclaimed: the API logs an
-> ERROR that names the store, serves as usual, and reclaims nothing. A store
+> ERROR that names the store and reclaims nothing. It serves as usual, except
+> that every server delete, and the restore of a backup whose archive is
+> missing, answer 503 `storage_unavailable`
+> ([`../app/STORAGE.md`](../app/STORAGE.md) Section 7.3). A store
 > that still holds a deleted community's objects is one case. If this database
 > does own that store, claim it once and restart the API:
 >

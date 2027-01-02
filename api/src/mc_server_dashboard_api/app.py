@@ -208,6 +208,9 @@ from mc_server_dashboard_api.servers.adapters.store_capacity import (
 from mc_server_dashboard_api.servers.adapters.store_generation import (
     StorageGenerationReader,
 )
+from mc_server_dashboard_api.servers.adapters.store_ownership import (
+    StorageStoreOwnership,
+)
 from mc_server_dashboard_api.servers.adapters.store_references import (
     SqlAlchemyStoreDatabase,
 )
@@ -960,6 +963,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await RestoreBackup(
                 uow=ServersUnitOfWork(create_session_factory(engine)),
                 backup_store=StorageBackupStoreAdapter(storage=storage),
+                ownership=StorageStoreOwnership(store_ownership),
                 lifecycle_lock=PgLifecycleLock(engine=engine),
                 file_store=StorageFileStoreAdapter(storage=storage),
                 cache=plugin_cache_store,
