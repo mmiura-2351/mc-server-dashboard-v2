@@ -112,7 +112,10 @@ from tests.storage.helpers import (
 async def test_commit_then_hydrate_round_trips(harness: StorageHarness) -> None:
     community, server = new_scope()
     files = {"server.properties": b"a=b", "world/level.dat": b"world-bytes"}
-    await harness.publish(community, server, files)
+    # 7-byte chunks split every tar header across writes.
+    handle = await harness.storage.begin_snapshot(community, server)
+    await harness.storage.write_snapshot(handle, tar_stream(files, chunk=7))
+    await harness.storage.commit_snapshot(handle)
 
     blob = await drain(harness.storage.open_hydrate_source(community, server))
     assert read_tar(blob) == files

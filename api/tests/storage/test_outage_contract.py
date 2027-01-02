@@ -106,7 +106,8 @@ class _Rig:
     async def arrange(self) -> None:
         storage = self.storage
         handle = await storage.begin_snapshot(*self.scope)
-        await storage.write_snapshot(handle, tar_stream(_FILES))
+        # Coarse chunks: each chunk is an executor job of its own.
+        await storage.write_snapshot(handle, tar_stream(_FILES, chunk=64 * 1024))
         await storage.commit_snapshot(handle)
         # Rewriting the file retains its first content as a version.
         await storage.write_file(*self.scope, _FILE, b"motd=new\n")
@@ -116,7 +117,7 @@ class _Rig:
         self.jar = await storage.put_jar(stream_of(b"jar-bytes"))
         self.begun = await storage.begin_snapshot(*self.scope)
         self.staged = await storage.begin_snapshot(*self.scope)
-        await storage.write_snapshot(self.staged, tar_stream(_FILES))
+        await storage.write_snapshot(self.staged, tar_stream(_FILES, chunk=64 * 1024))
         self.view = await self._views.enter_async_context(
             storage.open_working_set_view(*self.scope)
         )
