@@ -60,6 +60,7 @@ from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     BackupCorruptError,
     BackupRestoreIncompleteError,
+    PluginCacheBlobNotFoundError,
     PluginCacheStorageUnavailableError,
     PluginReconcileIncompleteError,
     ServerFileNotFoundError,
@@ -855,7 +856,8 @@ async def test_a_shifted_jar_the_cache_cannot_store_leaves_no_stale_blob() -> No
 
 
 class _BlippingCache(FakePluginCacheStore):
-    """A plugin cache whose first ``open`` and second ``put`` fail as an outage does."""
+    """A plugin cache whose first ``open`` misses, as after a GC pass took the blob,
+    and whose second ``put`` fails as an outage does."""
 
     async def put(
         self, sha256: str, stream: AsyncIterator[bytes], *, rewrite: bool = False
@@ -871,7 +873,7 @@ class _BlippingCache(FakePluginCacheStore):
         self.opens.append(sha256)
 
         async def _gen() -> AsyncIterator[bytes]:
-            raise PluginCacheStorageUnavailableError(sha256)
+            raise PluginCacheBlobNotFoundError(sha256)
             yield b""
 
         return _gen()
@@ -879,8 +881,8 @@ class _BlippingCache(FakePluginCacheStore):
 
 async def test_a_client_only_jar_the_cache_could_not_store_again_stays() -> None:
     # The backup holds another jar for a client-only row. The cache stores it, then
-    # fails the check after the commit and the store again, so the row names no blob;
-    # the cache answers again before the client-only jar is judged.
+    # misses it at the check after the commit and fails the store again, so the row
+    # names no blob; the cache answers again before the client-only jar is judged.
     server = _server()
     repo, backups, backup, archive = _seed_restore_fixture(server)
     plugins = FakePluginRepository()
@@ -910,6 +912,55 @@ async def test_a_client_only_jar_the_cache_could_not_store_again_stays() -> None
     assert file_store.files.get("mods/hud.jar") == new_jar or (
         row.sha256 is not None and row.sha256 in cache.blobs
     )
+
+
+class _CacheDownFromItsFirstOpen(FakePluginCacheStore):
+    """A plugin cache that fails every call as an outage does, from its first open."""
+
+    down = False
+
+    async def put(
+        self, sha256: str, stream: AsyncIterator[bytes], *, rewrite: bool = False
+    ) -> None:
+        if self.down:
+            self.puts.append(sha256)
+            raise PluginCacheStorageUnavailableError(sha256)
+        await super().put(sha256, stream, rewrite=rewrite)
+
+    def open(self, sha256: str) -> AsyncIterator[bytes]:
+        self.opens.append(sha256)
+        self.down = True
+
+        async def _gen() -> AsyncIterator[bytes]:
+            raise PluginCacheStorageUnavailableError(sha256)
+            yield b""
+
+        return _gen()
+
+
+async def test_a_cache_outage_at_the_check_after_the_commit_keeps_every_blob() -> None:
+    # The restore stores two jars, and the cache goes down before the check after the
+    # commit. An outage says nothing about a blob: no row loses the blob it names, no
+    # jar is stored again, and the check stops at its first refused call.
+    server = _server()
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    file_store = FakeFileStore()
+    # The fake archive store publishes nothing, so the jars are put here.
+    file_store.files["mods/a.jar"] = _minimal_jar(b"a")
+    file_store.files["mods/b.jar"] = _minimal_jar(b"b")
+    cache = _CacheDownFromItsFirstOpen()
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    await _make_restore(uow, archive, file_store=file_store, cache=cache)(
+        community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
+    )
+
+    rows = await plugins.list_for_server(server.id)
+    assert len(rows) == 2
+    assert {row.sha256 for row in rows} == set(cache.blobs)
+    assert len(cache.opens) == 1
+    assert len(cache.puts) == 2
 
 
 @pytest.mark.parametrize("jar", ["ghost", "shifted"])

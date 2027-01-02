@@ -1327,6 +1327,38 @@ def test_a_database_lost_at_the_clear_answers_restore_incomplete() -> None:
     assert recorder.events[0].outcome is Outcome.ERROR
 
 
+def test_a_database_lost_after_an_unconfirmed_publish_answers_publish_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No read confirmed the pointer write, so the backup may not be live: the clear
+    # that fails after it does not make the answer say it was restored.
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    storage, storage_ref = _store_failing_its_restore(
+        "object",
+        "after_flip_unconfirmed",
+        corrupt=False,
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+        community_id=community_id,
+        server_id=server_id,
+    )
+
+    resp, recorder, _, _ = _force_restore_through_the_route(
+        backup_store=StorageBackupStoreAdapter(storage=storage),
+        file_store=StorageFileStoreAdapter(storage=storage),
+        storage_ref=storage_ref,
+        community_id=community_id,
+        server_id=server_id,
+        servers=_ConnectionLostAtTheClear(),
+        force=False,
+    )
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "publish_unknown"
+    assert [e.operation for e in recorder.events] == [ops.BACKUP_RESTORE]
+    assert recorder.events[0].outcome is Outcome.ERROR
+
+
 def test_the_restore_docstring_names_the_steps_a_store_or_database_fails() -> None:
     # The route's docstring is its OpenAPI description.
     doc = " ".join((restore_backup.__doc__ or "").split())
