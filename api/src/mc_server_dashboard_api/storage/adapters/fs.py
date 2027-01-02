@@ -3095,7 +3095,9 @@ class FsStorage(Storage):
             # consistent.
             captured = keep_version and target.is_file()
             if captured:
-                self._capture_version(community_id, server_id, rel_path, target, origin)
+                self._keep_prior_version(
+                    community_id, server_id, rel_path, target, origin
+                )
             self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
             target.parent.mkdir(parents=True, exist_ok=True)
             # Bump the generation on this authoritative edit: an
@@ -3214,7 +3216,7 @@ class FsStorage(Storage):
         # Capture the content BEFORE removing it (Section 5), so a delete is
         # reversible by rollback exactly like an overwrite is.
         if keep_version:
-            self._capture_version(community_id, server_id, rel_path, target, origin)
+            self._keep_prior_version(community_id, server_id, rel_path, target, origin)
         self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
         # Authoritative edit -> bump the generation, before the
         # mutation.
@@ -3533,6 +3535,38 @@ class FsStorage(Storage):
             _write_version_origin(versions, version_id, origin)
         return version_id
 
+    def _keep_prior_version(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        source: Path,
+        origin: VersionOrigin | None,
+    ) -> None:
+        """Keep the content of ``source`` as the file's newest version before an
+        edit changes it (Section 5).
+
+        Content equal to the newest version is not copied again, as at the
+        retain: an edit that failed before it changed anything left that copy,
+        and a copy on each repeat would push distinct versions out of the bounded
+        ring. That version is then the content this edit replaces, so it takes
+        ``origin`` in place of the origin it has, or keeps none when none is
+        given. Written before the edit changes anything, as a capture's origin
+        is, so a failure here fails the edit.
+        """
+
+        versions = self._versions_dir(community_id, server_id, rel_path)
+        newest = self._matches_newest_version(versions, source)
+        if newest is None:
+            self._capture_version(community_id, server_id, rel_path, source, origin)
+        elif origin is not None:
+            _write_version_origin(versions, newest, origin)
+        else:
+            # Only a regular file is a sidecar, as at the prune.
+            sidecar = versions / (newest + VERSION_ORIGIN_SUFFIX)
+            if sidecar.is_file():
+                sidecar.unlink()
+
     async def retain_file_version(
         self,
         community_id: CommunityId,
@@ -3617,7 +3651,7 @@ class FsStorage(Storage):
         if not _existing_file(target):
             return None  # no authoritative copy yet: nothing to retain
         versions = self._versions_dir(community_id, server_id, rel_path)
-        if self._matches_newest_version(versions, target):
+        if self._matches_newest_version(versions, target) is not None:
             return None  # unchanged since the newest retained version: skip churn
         version_id = self._capture_version(
             community_id, server_id, rel_path, target, None
@@ -3625,22 +3659,25 @@ class FsStorage(Storage):
         self._prune_versions(versions)
         return VersionId(version_id)
 
-    def _matches_newest_version(self, versions: Path, source: Path) -> bool:
-        """True if ``source`` equals the newest retained version under ``versions``.
+    def _matches_newest_version(self, versions: Path, source: Path) -> str | None:
+        """The id of the newest retained version under ``versions`` if ``source``
+        equals it, else None.
 
         Compares by size first (a cheap stat reject), then by SHA-256 so two large
         identical blobs are hashed independently rather than both held in memory.
         """
 
         if not versions.is_dir():
-            return False
+            return None
         names = _ring_members(versions)
         if not names:
-            return False
+            return None
         newest = versions / names[-1]  # ids are time-ordered (_new_version_id)
         if source.stat().st_size != newest.stat().st_size:
-            return False
-        return _file_sha256(source) == _file_sha256(newest)
+            return None
+        if _file_sha256(source) != _file_sha256(newest):
+            return None
+        return names[-1]
 
     def _prune_versions(self, versions: Path) -> None:
         existing = _ring_members(versions)

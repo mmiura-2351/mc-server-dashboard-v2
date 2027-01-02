@@ -953,8 +953,8 @@ paths are not part of this Port.
 | `open_file_stream(community_id, server_id, rel_path) -> ReadStream` | Open a chunked read stream over one file in `current/` | The per-file analogue of `open_hydrate_source`: a large single-file download streams without buffering the whole file in RAM. Same lease contract — the live snapshot is resolved and the active-reader lease taken on the FIRST iteration, released on finish/early-close/error (Section 4.3). `NotFoundError` for a missing file or unpublished snapshot. |
 | `list_dir(community_id, server_id, rel_path) -> [entry]` | Browse a directory in `current/` | Same path validation. |
 | `open_search_view(community_id, server_id) -> view` | `list_dir` and `read_file` for a file search | Answers as those two do. The object backend holds one client, one lease and one listing of the snapshot for the whole search (issue #5790). |
-| `write_file(community_id, server_id, rel_path, bytes \| BinaryIO, origin=None, keep_version=True)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting, recording `origin` beside it when one is given; `keep_version=False` captures nothing, for a managed plugin jar. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
-| `delete_file(community_id, server_id, rel_path, origin=None, keep_version=True)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit, recording `origin` beside it when one is given; `keep_version=False` captures nothing, for a managed plugin jar. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
+| `write_file(community_id, server_id, rel_path, bytes \| BinaryIO, origin=None, keep_version=True)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting, recording `origin` beside it when one is given. Content equal to the newest version is not captured again: that version takes `origin` in place of its own. `keep_version=False` captures nothing, for a managed plugin jar. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
+| `delete_file(community_id, server_id, rel_path, origin=None, keep_version=True)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit, recording `origin` beside it when one is given. Content equal to the newest version is not captured again, as on `write_file`. `keep_version=False` captures nothing, for a managed plugin jar. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
 | `delete_dir(community_id, server_id, rel_path)` | Recursively delete a directory subtree from `current/` | **No** per-file version capture: file versioning (Section 5) is the fine-grained single-file mechanism, whereas whole-subtree recovery is what backups (Section 3.3) exist for; capturing a version per member of a large subtree would be a storage-amplification bomb. Missing dir → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). **Not crash-atomic across the subtree:** fs uses `rmtree` (per-member unlinks); object uses a per-object delete loop. A crash mid-op leaves a partially deleted subtree at the advanced generation (Section 4.4 accepted gap). |
 | `rename_file(community_id, server_id, from_path, to_path)` | Rename/move a single file within `current/` | **No** version capture on either side: a rename does not change the content, so retaining versions would waste storage; the caller's content-addressed cache (plugin JARs) or backups cover recovery. Missing source → `NotFoundError`. A file already at the destination is replaced; a directory there → `PathOccupiedError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a copy+delete pair — not crash-atomic (Section 4.4). |
 | `rename_dir(community_id, server_id, from_path, to_path)` | Rename/move a directory within `current/` | **No** per-file version capture (same reasoning as `delete_dir`). Missing source dir → `NotFoundError`. Never replaces: any entry already at the destination — a file, or a directory, empty or not — → `PathOccupiedError`, with nothing moved (issue #3030). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a per-object copy+delete loop — not crash-atomic (Section 4.4). |
@@ -2412,9 +2412,9 @@ version, and none does before a snapshot holds the file.
 **Decision — copy-on-write per file, count-bounded retention.** On every
 `write_file` (and `rollback_file`), the **prior** content of that file is
 copied into `versions/<rel-path>/<version-id>` before the new content is
-published. `version-id` is a monotonic, opaque id whose lexicographic order is
-creation order, so listing and pruning are a plain enumeration of the version
-directory. Versions are **storage-only** — no database table indexes them
+published, unless it equals the newest version already there. `version-id` is
+a monotonic, opaque id whose lexicographic order is creation order, so listing
+and pruning are a plain enumeration of the version directory. Versions are **storage-only** — no database table indexes them
 (DATABASE.md Section 8).
 
 Retention is bounded by a **configurable per-file version count** (default and
@@ -2429,8 +2429,9 @@ between two snapshots captures a version. A file created while the server runs
 has no authoritative copy, so its edits capture none.
 
 **What captures a version.** `write_file` over an existing file (and so
-`rollback_file`), `delete_file` of a file, and `retain_file_version` unless it
-skips. Nothing else: the first write of a new file has no prior content, a
+`rollback_file`), `delete_file` of a file, and `retain_file_version`, each
+unless the file equals the newest version. Nothing else: the first write of a
+new file has no prior content, a
 snapshot commit and a backup restore replace `current/` without touching
 `versions/`, `rename_file` replaces a file at its destination without a
 capture, and `delete_dir`, `rename_dir` and the delete of a link capture none
@@ -2456,10 +2457,13 @@ failed capture does. A running edit's capture comes before a change the Worker
 may still refuse, so `retain_file_version` records no origin and returns the id
 of the version it captured. The application records the origin through
 `record_file_version_origin` only once the Worker has accepted the edit, so a
-refused or failed edit leaves the version with no origin. A skipped capture
+refused or failed edit leaves the version with no origin. A skipped retain
 returns no id and records nothing, so the newest version keeps the origin it
-has. The sidecar is named by its version's id, so a crash between the version
-and its sidecar leaves that version with no origin, never with another
+has. A `write_file` or `delete_file` that skips its capture replaces the
+content of the newest version, so it writes its own origin beside that
+version, or removes the sidecar there when it has none, at the point a capture
+writes one. The sidecar is named by its version's id, so a crash between the
+version and its sidecar leaves that version with no origin, never with another
 version's. `list_file_versions` returns each version with its size (a
 `stat` on fs, the listing's size on object) and the origin its sidecar holds. A
 version with no sidecar, or one that does not parse, lists with none: "not
@@ -2497,14 +2501,27 @@ prefix of the same name coexist.
 the ring only after the mutation (on object, after the pointer rewrite too).
 An edit that fails before then has captured a version and evicted none. The
 oldest version, which may be the one a rollback restores, is still there, so
-the repeat converges. So the ring may be one over its size after a failed edit,
-and each further failed edit can add one more. When the prune after a landed
-edit fails (on fs, any I/O error; on object, an outage or a refusal), it is
-logged rather than reported, as the post-publish cleanup is (issue #3269): the
-edit is published, and failing it would invite a repeat that captures one more
-version or, for a delete, answers a miss. That leaves the ring over its size too. The next edit of the file that captures a version
-prunes the whole excess. `retain_file_version` changes nothing in `current/`,
-so it prunes right after its capture.
+the repeat converges. When the prune after a landed edit fails (on fs, any I/O
+error; on object, an outage or a refusal), it is logged rather than reported,
+as the post-publish cleanup is (issue #3269): the edit is published, and
+failing it would invite a repeat that captures one more version or, for a
+delete, answers a miss. That leaves the ring over its size. The next edit of
+the file that keeps a version, captured or found, prunes the whole excess.
+`retain_file_version` changes nothing in `current/`, so it prunes right after
+its capture.
+
+**A repeat keeps no second copy** (issue #6396). An edit that fails before it
+changes anything leaves the file equal to the version it captured. Its repeat,
+or any other `write_file` or `delete_file` of the file, captures nothing and
+puts its own origin on that version instead (above). However often an edit
+fails that way, the edit that lands leaves the ring that a single edit leaves,
+and until then the ring holds one version more. An edit that fails after its
+change landed, as when the object pointer rewrite fails, leaves the file
+unequal to that version, so its repeat captures the new content too: one
+version more than a single edit leaves, however often it is repeated. On the
+object backend the check costs a `LIST` of the ring, a `HEAD` of the file when
+the ring holds a version, and a `GET` of both when their sizes match. A skip
+then costs a `PUT` or a `DELETE` of the sidecar in place of the copy.
 
 **Crash-safe capture.** The version capture keeps its temp inside
 `versions/`: the prior content is streamed into a dot-prefixed temp sibling

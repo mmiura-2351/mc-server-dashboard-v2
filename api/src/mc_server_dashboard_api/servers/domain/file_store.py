@@ -259,11 +259,11 @@ class FileStore(abc.ABC):
         """Retain the current authoritative bytes as a version, deduped.
 
         Captures the file's current ``current/`` content into the version ring the
-        same way an at-rest edit's retain-before-overwrite does, but **skips the
-        capture when those bytes equal the newest retained version**. A running
-        edit snapshots the frozen authoritative copy before each edit; this dedup
-        stops repeated identical snapshots from churning the bounded ring and
-        evicting genuinely distinct at-rest versions.
+        same way an at-rest edit's retain-before-overwrite does, and as there
+        **skips the capture when those bytes equal the newest retained version**.
+        A running edit snapshots the frozen authoritative copy before each edit;
+        this dedup stops repeated identical snapshots from churning the bounded
+        ring and evicting genuinely distinct at-rest versions.
 
         A missing authoritative copy (a file created while running) is a no-op:
         there is nothing to retain. Unlike :meth:`write_file`, this never mutates

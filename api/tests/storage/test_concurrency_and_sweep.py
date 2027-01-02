@@ -469,7 +469,7 @@ async def test_retain_file_version_survives_concurrent_publish_reclaim(
 
     def _hold_in_critical_section(
         self: FsStorage, versions: object, source: object
-    ) -> bool:
+    ) -> str | None:
         # Retain is past is_file() and about to stat/hash source. No timeout:
         # the test releases the hold on every path.
         retain_entered.set()

@@ -27,7 +27,7 @@ interrupted edit left live is live at an advanced generation: a Worker still hol
 old one hydrates instead of booting it. The edit's last step, the pointer rewrite, is
 where these tests interrupt it after its mutation has landed.
 
-The fs backend is driven only for a rollback that fails at its bump, with its
+The fs backend is driven only for edits that fail at their bump, with its
 generation-marker write failing. Elsewhere it is not: it raises the same storage outage
 type for a device fault (pinned for every Port method in
 ``tests/storage/test_outage_contract.py``), and only the object stub can fail one exact
@@ -659,8 +659,8 @@ async def _history(rig: _Rig) -> list[tuple[bytes, VersionOrigin | None]]:
     "backend",
     [
         "object",
-        # 80 fsyncs on the fs backend, at 10 s each plus 30 s.
-        pytest.param("fs", marks=pytest.mark.timeout(80 * 10 + 30)),
+        # 75 fsyncs on the fs backend, at 10 s each plus 30 s.
+        pytest.param("fs", marks=pytest.mark.timeout(75 * 10 + 30)),
     ],
 )
 async def test_failed_edits_before_the_one_that_lands_cost_what_one_edit_costs(
@@ -697,8 +697,8 @@ async def test_failed_edits_before_the_one_that_lands_cost_what_one_edit_costs(
     "backend",
     [
         "object",
-        # 80 fsyncs on the fs backend, at 10 s each plus 30 s.
-        pytest.param("fs", marks=pytest.mark.timeout(80 * 10 + 30)),
+        # 81 fsyncs on the fs backend, at 10 s each plus 30 s.
+        pytest.param("fs", marks=pytest.mark.timeout(81 * 10 + 30)),
     ],
 )
 async def test_the_version_kept_past_failed_edits_names_the_edit_that_landed(
