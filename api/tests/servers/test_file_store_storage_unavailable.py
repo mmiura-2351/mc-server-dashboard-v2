@@ -613,6 +613,123 @@ async def test_rollback_interrupted_at_its_bump_keeps_the_version_it_restores(
     assert await rig.read("server.properties") == restored
 
 
+def _fail_the_bump(rig: _Rig, backend: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail every edit at its generation bump: after it kept the file's version,
+    before it changes anything."""
+
+    if backend == "fs":
+
+        def _write_marker(*_: object) -> None:
+            raise OSError(errno.EIO, "Input/output error")
+
+        monkeypatch.setattr(rig.storage, "_write_marker", _write_marker)
+    else:
+        rig.faults.when = _generation_bump
+
+
+_Edit = Callable[[_Rig, VersionOrigin | None], Awaitable[None]]
+
+_EDITS: dict[str, _Edit] = {
+    "write": lambda r, origin: r.seam.write_file(
+        **r.scope, rel_path="server.properties", content=b"motd=new\n", origin=origin
+    ),
+    "delete": lambda r, origin: r.seam.delete_file(
+        **r.scope, rel_path="server.properties", origin=origin
+    ),
+}
+
+
+async def _history(rig: _Rig) -> list[tuple[bytes, VersionOrigin | None]]:
+    """The ring of ``server.properties``, newest first: each version's bytes and
+    origin."""
+
+    return [
+        (
+            await rig.seam.read_version(
+                **rig.scope, rel_path="server.properties", version_id=v.version_id
+            ),
+            v.origin,
+        )
+        for v in await rig.seam.list_versions(**rig.scope, rel_path="server.properties")
+    ]
+
+
+@pytest.mark.parametrize("edit", sorted(_EDITS))
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "object",
+        # 80 fsyncs on the fs backend, at 10 s each plus 30 s.
+        pytest.param("fs", marks=pytest.mark.timeout(80 * 10 + 30)),
+    ],
+)
+async def test_failed_edits_before_the_one_that_lands_cost_what_one_edit_costs(
+    backend: str, edit: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each failed attempt keeps the file as a version, then fails at the bump with
+    nothing changed. A repeat finds the file equal to that version and keeps no second
+    copy, so the edit that lands leaves the ring a single edit leaves: the replaced
+    content once, then every version before it but the oldest."""
+
+    rig, _ = await _with_a_full_ring(tmp_path if backend == "fs" else None)
+    replaced = await rig.read("server.properties")
+    before = [content for content, _ in await _history(rig)]
+    _fail_the_bump(rig, backend, monkeypatch)
+
+    for _ in range(3):
+        with pytest.raises(ServerFileStorageUnavailableError):
+            await _EDITS[edit](rig, None)
+
+    monkeypatch.undo()
+    rig.faults.clear()
+    await _EDITS[edit](rig, None)
+
+    assert [content for content, _ in await _history(rig)] == [replaced, *before[:-1]]
+
+
+@pytest.mark.parametrize(
+    "landed",
+    [VersionOrigin(actor_id=uuid.uuid4(), operation="file:write"), None],
+    ids=["an-origin", "no-origin"],
+)
+@pytest.mark.parametrize("edit", sorted(_EDITS))
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "object",
+        # 80 fsyncs on the fs backend, at 10 s each plus 30 s.
+        pytest.param("fs", marks=pytest.mark.timeout(80 * 10 + 30)),
+    ],
+)
+async def test_the_version_kept_past_failed_edits_names_the_edit_that_landed(
+    backend: str,
+    edit: str,
+    landed: VersionOrigin | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A version names the change that replaced its content. The failed attempts
+    replaced nothing, so the version kept of the replaced content names the edit that
+    landed, or nobody when that edit gives no origin."""
+
+    rig, _ = await _with_a_full_ring(tmp_path if backend == "fs" else None)
+    replaced = await rig.read("server.properties")
+    failed = VersionOrigin(actor_id=uuid.uuid4(), operation="file:write")
+    _fail_the_bump(rig, backend, monkeypatch)
+
+    for _ in range(2):
+        with pytest.raises(ServerFileStorageUnavailableError):
+            await _EDITS[edit](rig, failed)
+
+    monkeypatch.undo()
+    rig.faults.clear()
+    await _EDITS[edit](rig, landed)
+
+    assert [
+        origin for content, origin in await _history(rig) if content == replaced
+    ] == [landed]
+
+
 def _holds_nothing(rig: _Rig) -> bool:
     """No reader lease and no store client is still open behind the seam."""
 
