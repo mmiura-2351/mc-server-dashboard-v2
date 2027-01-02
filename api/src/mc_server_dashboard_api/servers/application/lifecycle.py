@@ -875,10 +875,14 @@ class StartServer:
             # until its snapshot settles). It is also BEFORE the skip-hydrate
             # decision below: the write advances the store generation, so a Worker
             # still holding the previous run's scratch reads as stale and hydrates
-            # instead of booting the pre-edit file. A storage failure raises here,
-            # before the flip, so the server is not started with a file known to be
-            # stale.
-            owed_group_files = await regenerate_pending_group_files(
+            # instead of booting the pre-edit file. A file the store already holds
+            # current is not written, so a Worker holding a working set at least as
+            # new as the store's (a stop whose final snapshot failed left it) may
+            # still hold the pre-edit file: a start that skips the hydrate below
+            # carries the files for the Worker to write. A storage failure raises
+            # here, before the flip, so the server is not started with a file known
+            # to be stale.
+            owed_group_files, owed_edits = await regenerate_pending_group_files(
                 self.uow,
                 self.file_store,
                 community_id=community_id,
@@ -1037,6 +1041,11 @@ class StartServer:
                 dispatch,
                 skip_hydrate=skip_hydrate,
                 stop_intent_count=stop_intent_count,
+                # Skipped, the launch runs the working set the Worker holds, which
+                # may still hold the files from before the change (see the
+                # regeneration above), so the files ride the start. A hydrate
+                # delivers the store's, which are current.
+                edits=owed_edits if skip_hydrate else (),
             )
         except LifecycleTransitionConflictError:
             # The intent is no longer this start's (see ``_launch``): the write that
@@ -1234,7 +1243,7 @@ class StartServer:
             # is placed.
             # The owed files are in-place working-set writes.
             await lock.ensure_held()
-            owed_group_files = await regenerate_pending_group_files(
+            owed_group_files, _ = await regenerate_pending_group_files(
                 self.uow,
                 self.file_store,
                 community_id=community_id,

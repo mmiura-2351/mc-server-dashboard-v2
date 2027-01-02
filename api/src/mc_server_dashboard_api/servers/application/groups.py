@@ -36,7 +36,10 @@ What the launch paths do with the owed files:
   server (``place_and_start``), regenerate them in the store from the *current*
   union before the hydrate (:func:`regenerate_pending_group_files`). That write
   advances the working-set generation like any at-rest edit, so a Worker still
-  holding the pre-edit scratch hydrates instead of booting it;
+  holding the pre-edit scratch hydrates instead of booting it. A start that finds
+  the store's file already current writes nothing, and may then run on the
+  working set its Worker holds, which a stop whose final snapshot failed left. It
+  carries the files on the launch command, as the launches on the Worker below do;
 - an in-place restart (``RestartServer``) and the reconciler's re-dispatch onto
   the Worker that still holds the server (``redispatch_start``) relaunch the
   Worker's own working set, which may be newer than the store. They write nothing
@@ -607,8 +610,8 @@ async def regenerate_pending_group_files(
     *,
     community_id: CommunityId,
     server_id: ServerId,
-) -> list[PendingGroupSync]:
-    """Regenerate the files ``server_id`` is owed; return the marks applied.
+) -> tuple[list[PendingGroupSync], list[FileEdit]]:
+    """Regenerate the files ``server_id`` is owed; return the marks and the files.
 
     The start-time half of the deferred sync. ``StartServer`` calls it inside its
     own transaction, under the lifecycle lock, for a stopped and unassigned
@@ -616,11 +619,14 @@ async def regenerate_pending_group_files(
     write lands on the working set the launch will hydrate and nothing publishes
     over it afterwards. The caller clears the returned marks once the Worker
     answers that the launch succeeded. The files are rendered as
-    :func:`render_pending_group_files` says.
+    :func:`render_pending_group_files` says, and returned as it returns them.
 
     A file whose bytes are already the current union is not rewritten: an edit
     made at rest was written then, and a second identical write would advance the
-    generation and retain a duplicate version for nothing.
+    generation and retain a duplicate version for nothing. The store's file says
+    nothing of the working set a Worker holds, though: one a stop whose final
+    snapshot failed left can still hold the file from before the change. A start
+    that runs on it carries the returned files.
 
     A storage failure raises :class:`WorkingSetSeedFailedError`, so the start
     fails rather than launching with a file known to be stale. A directory at the
@@ -661,4 +667,4 @@ async def regenerate_pending_group_files(
                 exc_info=True,
             )
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
-    return pending
+    return pending, edits

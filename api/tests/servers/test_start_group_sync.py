@@ -7,7 +7,8 @@ decides whether to hydrate, that a same-worker start therefore cannot boot the
 stale scratch, and that a start which cannot make the write does not launch. A
 relaunch on the working set the Worker holds (a restart, the reconciler's
 re-dispatch) carries the files to the Worker instead, and writes nothing to the
-store.
+store. So does a start that finds the store's file already current and skips the
+hydrate.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ from typing import BinaryIO
 import pytest
 
 from mc_server_dashboard_api.servers.application.groups import (
+    AddPlayer,
+    AttachGroup,
     DeleteGroup,
     DetachGroup,
     RemovePlayer,
@@ -51,6 +54,7 @@ from mc_server_dashboard_api.servers.domain.groups import (
     GroupName,
     Player,
     PlayerGroup,
+    render_ops_json,
 )
 from mc_server_dashboard_api.servers.domain.jar_provisioner import (
     JarProvisioner,
@@ -381,6 +385,87 @@ async def test_a_group_edit_during_the_final_snapshot_is_left_to_the_start() -> 
         ("hydrate", _WORKER, server.id),
         ("start", _WORKER, server.id),
     ]
+
+
+_KEPT = Player(uuid.uuid4(), "kept")
+
+
+async def _operator_added_then_removed(
+    uow: FakeUnitOfWork, store: _VersionedFileStore, *, while_running: bool
+) -> Server:
+    """An operator the store never held, removed again before a start.
+
+    The group is attached at rest, so the store's ops.json names the kept operator
+    alone. A second one joins while the server runs, and a restart writes that
+    operator into the Worker's working set only. The operator is removed while the
+    server runs, or after the stop, whose final snapshot failed: the Worker's
+    working set, newer than the store's and still naming the operator, is what a
+    start there runs.
+    """
+
+    server = _server()
+    uow.servers.seed(server)
+    group = PlayerGroup(
+        id=GroupId.new(),
+        community_id=_COMMUNITY,
+        name=GroupName("admins"),
+        kind=GroupKind.OP,
+        players=[_KEPT],
+    )
+    uow.groups.seed(group)
+    await AttachGroup(uow=uow, file_store=store)(
+        community_id=_COMMUNITY, group_id=group.id, server_id=server.id
+    )
+    server.desired_state = DesiredState.RUNNING
+    server.observed_state = ObservedState.RUNNING
+    server.assigned_worker_id = _WORKER
+    uow.servers.seed(server)
+    await AddPlayer(uow=uow, file_store=store)(
+        community_id=_COMMUNITY,
+        group_id=group.id,
+        player_uuid=_REMOVED,
+        username="removed",
+    )
+    await RestartServer(
+        uow=uow, control_plane=FakeControlPlane(place_to=_WORKER), clock=FakeClock(_NOW)
+    )(community_id=_COMMUNITY, server_id=server.id)
+    remove = RemovePlayer(uow=uow, file_store=store)
+    if while_running:
+        await remove(community_id=_COMMUNITY, group_id=group.id, player_uuid=_REMOVED)
+    # The stop released the server without its final snapshot.
+    server.desired_state = DesiredState.STOPPED
+    server.observed_state = ObservedState.STOPPED
+    server.assigned_worker_id = None
+    uow.servers.seed(server)
+    if not while_running:
+        await remove(community_id=_COMMUNITY, group_id=group.id, player_uuid=_REMOVED)
+    return server
+
+
+@pytest.mark.parametrize(
+    "while_running", [True, False], ids=["removed-while-running", "removed-after-stop"]
+)
+async def test_a_start_that_skips_the_hydrate_launches_the_current_files(
+    while_running: bool,
+) -> None:
+    uow = FakeUnitOfWork()
+    store = _VersionedFileStore()
+    server = await _operator_added_then_removed(uow, store, while_running=while_running)
+    generation = store.generation
+    # The Worker holds the working set the failed final snapshot left, at the
+    # store's generation.
+    cp = FakeControlPlane(place_to=_WORKER, held={(_WORKER, server.id): generation})
+
+    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+
+    # The store already held the current file, so nothing was written and the
+    # start ran on the Worker's working set: the file has to ride the start.
+    assert cp.dispatched == [("start", _WORKER, server.id)]
+    assert store.generation == generation
+    [edits] = cp.start_edits
+    assert [edit.rel_path for edit in edits] == ["ops.json"]
+    assert _owed_ops(edits) == render_ops_json([_KEPT])
+    assert await uow.groups.list_sync_pending(server.id) == []
 
 
 async def _orphaned_running_server(uow: FakeUnitOfWork) -> Server:
