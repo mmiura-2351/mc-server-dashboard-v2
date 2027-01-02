@@ -160,6 +160,20 @@ describe("pluginErrorPresentation", () => {
     expect(pluginErrorPresentation(error, "catalog")).toBe(expected);
   });
 
+  // A change tried to finish the owed steps and failed; a download tried
+  // nothing.
+  it.each([
+    ["catalog", "plugins.error.seedFailed"],
+    ["download", "plugins.error.downloadStepsOwed"],
+  ] as const)("maps seed_failed from a %s", (operation, expected) => {
+    expect(
+      pluginErrorPresentation(
+        new ApiError(503, { reason: "seed_failed" }),
+        operation,
+      ),
+    ).toBe(expected);
+  });
+
   // The jar's file name: the user can rename an upload, but not a catalog's
   // file.
   it.each([

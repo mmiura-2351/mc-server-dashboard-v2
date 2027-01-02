@@ -2844,6 +2844,10 @@ export const en = {
     "The version catalog cannot be reached, so the server's loader version could not be found. Please try again later.",
   "plugins.error.downloadTooLarge":
     "The client modpack is too large to download in the browser ({size}). The limit is 512 MiB.",
+  // 503 seed_failed from a client-mods download: a backup restore or plugin
+  // change owes its steps, which the download does not run.
+  "plugins.error.downloadStepsOwed":
+    "Nothing was downloaded: a backup restore or {noun} change on this server has not finished, so its {nouns} may be out of date. Try again later. Starting the server or retrying the restore finishes it.",
   "plugins.error.generic": "Something went wrong. Please try again.",
   "plugins.validation.heading": "Dependencies & compatibility",
   "plugins.validation.ok": "No issues found.",

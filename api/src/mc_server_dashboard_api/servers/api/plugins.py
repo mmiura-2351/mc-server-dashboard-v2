@@ -1753,6 +1753,10 @@ async def download_client_modpack(
     jar first. Nothing changes either way; removing the plugin and installing it again
     restores its jar. The probe looks for no jar, so it answers neither.
 
+    While the server owes the steps of a restore or a plugin change, its plugin rows
+    can still name the mods from before it: the ``GET`` and the probe answer ``503``
+    ``seed_failed``. A start of the server, or a repeat of the restore, runs them.
+
     A jar that goes missing or unreachable later is met with the body flowing: the
     connection closes before the zip's final chunk, so the client sees an
     incomplete transfer rather than a complete ``mods.zip``.
@@ -1767,6 +1771,9 @@ async def download_client_modpack(
         raise _not_found() from exc
     except UnsupportedPluginServerTypeError as exc:
         raise _unprocessable("unsupported_server_type") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The rows wait for the steps of a restore or a plugin change.
+        raise _service_unavailable("seed_failed") from exc
     if request.method != "HEAD":
         # Begin the zip while a status can still be chosen: every jar is looked for,
         # and the first is opened, on the stream's first iteration. An outage on a
@@ -1861,6 +1868,9 @@ async def download_client_mrpack(
     ``storage_unavailable`` when it is down. An embedded jar that goes missing or
     unreachable later closes the connection before the pack's final chunk.
 
+    While the server owes the steps of a restore or a plugin change, the ``GET`` and
+    the probe answer ``503`` ``seed_failed``, as for ``mods.zip``.
+
     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
     resolves no loader, looks nothing up and opens no jar. Neither declares a
     ``Content-Length``, and neither is audited, as for ``mods.zip``.
@@ -1875,6 +1885,9 @@ async def download_client_mrpack(
         raise _not_found() from exc
     except UnsupportedPluginServerTypeError as exc:
         raise _unprocessable("unsupported_server_type") from exc
+    except WorkingSetSeedFailedError as exc:
+        # As for ``mods.zip``.
+        raise _service_unavailable("seed_failed") from exc
     headers = {
         "Content-Disposition": content_disposition(f"{pack.server_name}.mrpack"),
         # As for ``mods.zip``.
