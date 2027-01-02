@@ -973,6 +973,9 @@ NOTIFICATION stream.
 **Player groups** — op/whitelist groups, player add/remove, attach/detach
 to servers, per-server attached-group view.
 
+**Resource packs** — global pack library page (list, upload, download,
+delete), per-server assign/change/remove on the Settings tab.
+
 **Membership & access** — members list/add/remove, member role changes,
 role editor over the 35-code catalog, per-server grants editor.
 

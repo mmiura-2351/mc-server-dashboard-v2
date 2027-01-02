@@ -1597,13 +1597,17 @@ it; the passes then refuse until this reset.
 
 ### 4.4 Single-file writes
 
-`write_file` (Section 3.4) also publishes atomically, by the same principle at
-file granularity: write to a file staged under the server's `incoming/`, fsync
-it, atomically rename it over the target, then fsync the target's directory
-(fs / remote-fs), or PUT the new object then update the pointer (object). This
-keeps a concurrent `read_file` from ever seeing a torn file, and a listing from
-ever showing the write's bytes under a name other than the target's. Capturing
-the prior version into `versions/` (Section 5) happens **before** the overwrite,
+`write_file` (Section 3.4) also publishes atomically, at file granularity. On
+fs / remote-fs it writes a file staged under the server's `incoming/`, fsyncs
+it, atomically renames it over the target, then fsyncs the target's directory.
+On object, for a server with a live prefix, it uploads the new object over the
+target's key under that prefix, in one PUT or, for a longer file, a multipart
+upload, either of which the store completes whole at once; that upload publishes
+it, and the pointer is then written back unchanged. A server that has never
+published gets a first prefix holding only that file, published by the pointer
+flip (Section 4.2). This keeps a concurrent `read_file` from ever seeing a
+torn file, and a listing from ever showing the write's bytes under a name other
+than the target's. Capturing the prior version into `versions/` (Section 5) happens **before** the overwrite,
 so a crash mid-write leaves both the old `current/` content and the retained
 version consistent.
 
@@ -1832,12 +1836,13 @@ otherwise non-transiently rejected — the Worker retains its scratch dir so the
 only copy of the world survives. Not every next start touches it. A start
 assigned to that Worker skips the hydrate and runs those files in place while
 the store has not moved past the generation the Worker holds, or has moved past
-it only by that Worker's own publish whose answer was lost
-([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1), and an unpinned start
-prefers that Worker when the server's `final_snapshot_failure` names it and a
-start there would skip the hydrate (REQUIREMENTS.md FR-WRK-3, issue #6268). A
-start placed on another Worker hydrates there and leaves the scratch where it
-is. The scratch is displaced only by a hydrate **on that Worker**, such as a
+it only by that Worker's own publish whose answer was lost, while the Worker has
+not registered again since ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1),
+and an unpinned start prefers that Worker when the server's
+`final_snapshot_failure` names it and a start there would skip the hydrate
+(REQUIREMENTS.md FR-WRK-3, issue #6268). A start placed on another Worker
+hydrates there and leaves the scratch where it is. The scratch is displaced
+only by a hydrate **on that Worker**, such as a
 start there after a store write since the failure (an at-rest edit, a restore,
 or the owed player-group files a start writes before it places), or the
 reconciler's placement there of a server that should be running, which always
@@ -2398,8 +2403,11 @@ deleting the server.
 
 ## 5. File version retention
 
-**Requirement (FR-FILE-3).** Each file edit is versioned; any retained version
-can be restored.
+**Requirement (FR-FILE-3).** Prior versions of each file are retained, and a
+file can be rolled back to any retained version. On a stopped server each edit
+retains the content it replaces. On a running server an edit retains the content
+as of the last snapshot, so at most one edit between two snapshots adds a
+version, and none does before a snapshot holds the file.
 
 **Decision — copy-on-write per file, count-bounded retention.** On every
 `write_file` (and `rollback_file`), the **prior** content of that file is
@@ -2842,7 +2850,7 @@ differ**, and `storage.backend` selects between them explicitly. Config: set
 |---|---|
 | Backing | An S3-compatible object store; the Section 2 tree is a **key-prefix scheme**, not directories. |
 | Atomic publish | **Pointer-object flip** (Section 4.2): write data objects under a fresh prefix, then atomically overwrite a single pointer/manifest object to reference it. Relies on the store's read-after-write and atomic single-object PUT. |
-| Single-file write | PUT the new object, then update the pointer; the pointer flip is the atomic point. |
+| Single-file write | For a server with a live prefix, upload the new object over its key there; the upload publishes it, and the pointer is then written back unchanged. A never-published server's first write is published by the pointer flip (Section 4.4). |
 | Path-traversal | The same canonicalization is applied to derive the **key** from `rel_path`; a `rel_path` that would escape the server's key prefix is rejected (Section 6). No symlinks exist, removing that vector. |
 | Key characters | Storage reads `\` in a name as an ordinary character (Section 3.3), and fs keeps it in a file name, so the store must keep it in a key. SeaweedFS rewrites it to `/` unless started with `-s3.allowBackslashInKey`, which `compose.yaml` passes (issues #4499, #4500). A key stored before the flag keeps its `/` ([DEPLOYMENT.md Section 5](../dev/DEPLOYMENT.md#a-backslash-in-an-object-key)). |
 | Key escaping | A name is bytes and fs holds any, but a key must be UTF-8: botocore cannot send a surrogate escape (issue #4503). So the adapter escapes a name into its key. Valid UTF-8 passes through, except DEL (0x7F), which becomes DEL `7f`. Each byte outside a valid UTF-8 sequence becomes DEL and its two lowercase hex digits. `/` is never escaped. Names are escaped below every `incoming/` prefix, below `versions/`, and below a snapshot prefix minted as `snapshots/e1-<id>/`. A snapshot prefix from before the escaping holds its names as they are, DEL included, and its keys read unchanged. A server moves to an `e1-` prefix at its next publish: a snapshot commit, a restore, or a never-published server's first write. Until then, a lookup or write of a name that is not UTF-8 raises `ObjectKeyUnencodableError`, which no seam translates, so the request answers 500. A key below an `e1-` prefix whose escapes are not the ones the adapter writes is left out of hydrate, archives and listings with a warning. An API from before the escaping reads an `e1-` prefix's escapes literally. |

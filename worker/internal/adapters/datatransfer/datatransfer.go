@@ -330,8 +330,9 @@ func (c *Client) Snapshot(ctx context.Context, url, token, srcDir string, baseGe
 // displaced tree is dot-prefixed so it is never mistaken for a live scratch:
 // ScanHeldServers skips the .displaced-<id> prefix (scratchscan.go) so it is never
 // reported as a held server. At most one displaced tree exists per server, and it is
-// GC'd on the next SUCCESSFUL snapshot for this id, the moment the store provably
-// supersedes it (instancemanager.sweepDisplaced).
+// GC'd on the next SUCCESSFUL snapshot for this id (instancemanager.sweepDisplaced).
+// That success does not prove the store holds the displaced world, which can hold
+// play the store never got; the sweep compares nothing (STORAGE.md Section 4.6).
 //
 // OLDEST-WINS when the slot is already occupied: a hydrate that finds a
 // .displaced-<id> already there KEEPS it and discards the working set it just displaced.

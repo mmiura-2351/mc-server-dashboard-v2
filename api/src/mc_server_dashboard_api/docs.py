@@ -91,8 +91,9 @@ async def redoc_html(request: Request) -> HTMLResponse:
     openapi_url = app.openapi_url or _OPENAPI_URL
     redoc_js_url = f"{_ASSETS_PATH}/redoc.standalone.js"
     # Render manually instead of ``get_redoc_html`` so we can pass
-    # ``hide-logo`` — ReDoc's default logo points at cdn.redoc.ly,
-    # which ``img-src 'self' data:`` correctly blocks.
+    # ``hide-logo``. It does not stop the fetch from cdn.redoc.ly: the side
+    # menu's "API docs by Redocly" link still loads ``logo-mini.svg`` from
+    # there, which ``img-src 'self' data:`` blocks.
     html = f"""
     <!DOCTYPE html>
     <html>

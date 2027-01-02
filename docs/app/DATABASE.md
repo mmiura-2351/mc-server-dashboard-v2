@@ -1415,8 +1415,10 @@ there, and gets the whole grace from the first pass after a restore.
 
 ### `file_edit_history` — Storage-layer only (no DB table)
 
-Versioned file changes for rollback (FR-FILE-3, Appendix B). Each edit retains the
-prior version so a file can be rolled back to any retained version.
+Prior versions of each file, for rollback to any retained version (FR-FILE-3,
+Appendix B). On a stopped server each edit retains the content it replaces; on
+a running server it retains the content as of the last snapshot, so at most one
+edit between two snapshots adds a version.
 
 **Implementation note.** This entity has **no database table**. Prior file
 versions are stored entirely in the `Storage` layer as immutable blobs
@@ -1449,7 +1451,7 @@ the column is labelled "claimed identity" in the UI).
 |---|---|---|
 | `id` | uuid PK | Relay-minted session id (the `ReportSessions` idempotency key) |
 | `server_id` | uuid FK → `server.id` nullable | `ON DELETE CASCADE`; indexed with `started_at` for newest-first listing. Nullable so a `SessionEnd` arriving before its `SessionStart` (an out-of-order batch retry) can create a placeholder row |
-| `hostname` | text nullable | The slug actually used at join (slugs are renameable; this is the value at join time, not the server's current slug) |
+| `hostname` | text nullable | The slug actually used at join (slugs are renameable; this is the value at join time, not the server's current slug). An empty string, not NULL, on a Bedrock row: the relay sees no hostname there |
 | `player_ip` | inet nullable | The player's source address as seen by the relay |
 | `username` | text nullable | Claimed in Login Start (RELAY.md Section 8) |
 | `player_uuid` | uuid nullable | Claimed; present on protocols that send it |

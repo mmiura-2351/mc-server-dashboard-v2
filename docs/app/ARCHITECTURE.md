@@ -324,9 +324,9 @@ The conventions of REQUIREMENTS.md Section 8, made concrete. On the Python
 | Response schema (api) | `<Entity>Response` | `ServerResponse` |
 
 The per-domain directory layout inside `api/` (a `domain/ application/ adapters/
-api/` quadrant per bounded context, with wiring isolated to a single
-dependencies file) is detailed in
-[`../dev/DEVELOPMENT.md`](../dev/DEVELOPMENT.md) Section 4.
+api/` quadrant per bounded context) is detailed in
+[`../dev/DEVELOPMENT.md`](../dev/DEVELOPMENT.md) Section 4. The wiring is in the
+modules Section 2.1 names.
 
 ---
 
@@ -403,9 +403,11 @@ protection is enforced on the Worker side as well as in the `Storage` adapter
   FR-VER-2, FR-VER-3). A listing answers from the cache while it is fresh and
   refreshes it in the background; resolving a JAR asks the source first. The JAR
   reaches a Worker as part of the normal hydrate
-  (data plane) — the Worker never fetches JARs from the internet. The exception
-  is a Forge or NeoForge server's install: the installer container the Worker
-  runs to install such a server downloads the loader's libraries itself
+  (data plane) — the Worker never fetches JARs from the internet. The jars it
+  runs can: a Paper jar downloads Minecraft's server jar, a Fabric launcher
+  downloads that jar and Fabric Loader's libraries, and a Forge or NeoForge
+  installer, which the Worker runs in an installer container before the first
+  launch, downloads the loader's libraries and Minecraft's server jar
   ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 6, "Forge servers
   install on first start").
 - **Java runtime selection is Worker-side.** The Worker (its `ExecutionDriver`)
@@ -424,9 +426,9 @@ protection is enforced on the Worker side as well as in the `Storage` adapter
 
 **Rationale.** Alternative 1 contradicts the storage-agnostic, no-inbound,
 replaceable Worker (FR-DATA-3) and would duplicate retry/cache logic per Worker;
-centralizing JAR retrieval on the API gives one cache and one egress point for
-the server JAR (a Forge or NeoForge install still downloads its libraries,
-above).
+centralizing JAR retrieval on the API gives one cache for the server JAR. It is
+not the only egress for Minecraft's server jar: a Paper, Fabric, Forge or
+NeoForge server downloads that jar itself (above).
 Alternative 2 leaks a host detail (which Java versions are installed *on a
 specific Worker*) into the authoritative service; the installed runtimes are a
 property of the Worker host, so the choice belongs where that knowledge lives —
