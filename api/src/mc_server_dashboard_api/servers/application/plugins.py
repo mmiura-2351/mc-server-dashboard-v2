@@ -1346,4 +1346,4 @@ class SetPluginSide:
             )
         except ServerFileNotFoundError:
             return
-        plugin.sha256 = await ingest_into_cache(self.cache, content)
+        plugin.sha256 = await ingest_into_cache(self.cache, content, rewrite=True)

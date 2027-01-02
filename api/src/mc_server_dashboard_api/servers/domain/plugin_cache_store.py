@@ -67,6 +67,12 @@ class PluginCacheStore(abc.ABC):
         """Enumerate cached blobs with key, size, and store time (the GC)."""
 
     @abc.abstractmethod
+    async def entry(self, sha256: str) -> CacheEntry | None:
+        """One cached blob's entry as :meth:`list_entries` reports it, read now, or
+        ``None`` when the cache does not hold it (the GC's re-read before a delete).
+        """
+
+    @abc.abstractmethod
     async def delete(self, sha256: str) -> None:
         """Remove a cached blob by content key. Idempotent (no error if absent).
 

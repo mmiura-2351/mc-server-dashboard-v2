@@ -1360,7 +1360,9 @@ async def _reconcile_plugins(
                 continue
             if cache is not None:
                 try:
-                    plugin.sha256 = await ingest_into_cache(cache, jar_bytes)
+                    plugin.sha256 = await ingest_into_cache(
+                        cache, jar_bytes, rewrite=True
+                    )
                 except Exception:  # noqa: BLE001
                     # The row's blob is the old jar's, which a later write from the
                     # cache would put over the restored one. The row names no blob
@@ -1563,7 +1565,7 @@ async def _ingest_ghost(
 
     sha256: str | None = None
     if cache is not None:
-        sha256 = await ingest_into_cache(cache, jar_bytes)
+        sha256 = await ingest_into_cache(cache, jar_bytes, rewrite=True)
 
     ts = clock.now() if clock is not None else dt.datetime.now(dt.timezone.utc)
 

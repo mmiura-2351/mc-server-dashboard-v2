@@ -122,13 +122,17 @@ class RunPluginCacheGc:
                 continue
             if entry.modified_at > cutoff:
                 continue
-            # Re-read the references immediately before the delete. An install may
-            # reuse an old blob without restarting its store time, so the safety
-            # window alone does not protect a row committed since the read above.
-            # This stays outside the ``try`` below: a re-read that fails is not a
-            # failed delete, and it ends the pass.
+            # Re-read the references and then the blob's store time immediately
+            # before the delete: a row may have committed since the reads above, and
+            # a producer that reuses a cached blob writes it again before it commits
+            # its row, which restarts that time. Both stay outside the ``try``
+            # below: a re-read that fails is not a failed delete, and it ends the
+            # pass.
             fresh_live = await self.references.live()
             if entry.sha256 in fresh_live:
+                continue
+            fresh = await self.cache.entry(entry.sha256)
+            if fresh is None or fresh.modified_at > cutoff:
                 continue
             try:
                 await self.cache.delete(entry.sha256)
