@@ -1268,10 +1268,11 @@ async def test_short_body_over_a_real_socket_is_translated() -> None:
         await server.wait_closed()
 
 
-# An upload to a store that takes the connection and then goes silent. The real
-# client runs one attempt with a budget of 1 s; 5 s leaves room for a loaded host,
-# and a wait with no bound runs into it.
+# An upload to a store that takes the connection and then goes silent, or reads
+# slowly. The real client runs one attempt with a budget of 1 s; 5 s leaves room
+# for a loaded host, and a wait with no bound runs into it.
 _SILENT_STORE_WAIT = 5.0
+_MIB = 1024 * 1024
 
 _CREATED = (
     b"<InitiateMultipartUploadResult><Bucket>bucket</Bucket><Key>k</Key>"
@@ -1280,22 +1281,30 @@ _CREATED = (
 
 
 @asynccontextmanager
-async def _silent_store(*, read: int = 0) -> AsyncIterator[S3ClientFactory]:
+async def _silent_store(
+    *, read: int = 0, pace: int = 0
+) -> AsyncIterator[S3ClientFactory]:
     """A local S3 endpoint whose first PUT goes silent, and the real client for it.
 
     The PUT goes silent once its headers are in or, with ``read``, once the
     endpoint has taken that many bytes of its body. Its small receive buffer keeps
     the rest of a large body from vanishing into the kernel. Every other request,
     the multipart create and abort included, is answered as a store that took it.
+
+    With ``pace``, the first PUT is answered too, but its body is read at that
+    many bytes a second. Its last 4 MiB are read at once: the client's own send
+    buffer, which Linux grows up to 4 MiB, may hold them after the client has
+    written them, and the client's read timeout then runs.
     """
 
     released = asyncio.Event()
-    silent = 1
+    silent = 0 if pace else 1
+    paced = 1 if pace else 0
 
     async def handle(
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        nonlocal silent
+        nonlocal silent, paced
         try:
             while request := await reader.readline():
                 method, target, _ = request.decode().split(" ", 2)
@@ -1311,7 +1320,15 @@ async def _silent_store(*, read: int = 0) -> AsyncIterator[S3ClientFactory]:
                     await reader.readexactly(read)
                     await released.wait()
                     return
-                await reader.readexactly(int(headers.get("content-length", 0)))
+                length = int(headers.get("content-length", 0))
+                if method == "PUT" and paced > 0:
+                    paced -= 1
+                    while length > 4 * _MIB:
+                        step = min(64 * 1024, length - 4 * _MIB)
+                        await reader.readexactly(step)
+                        length -= step
+                        await asyncio.sleep(step / pace)
+                await reader.readexactly(length)
                 body = _CREATED if target.endswith("?uploads") else b""
                 writer.write(
                     b'HTTP/1.1 200 OK\r\nETag: "e"\r\n'
@@ -1363,6 +1380,14 @@ async def test_a_part_whose_store_goes_silent_mid_body_fails_in_its_budget() -> 
                 await client.upload_multipart("communities/k/x", one_part())
 
     assert isinstance(failed.value.__cause__, ReadTimeoutError)
+
+
+async def test_an_upload_the_store_reads_slowly_but_steadily_completes() -> None:
+    # The store reads for 2.5 s, past the 1 s budget of the attempt, and does not
+    # stop for long: a body that moves is not a silent store.
+    async with _silent_store(pace=4 * _MIB) as factory, factory() as client:
+        async with asyncio.timeout(2 * _SILENT_STORE_WAIT):
+            await client.put_object("communities/k/x", b"x" * (14 * _MIB))
 
 
 class _PutsOverHttp(FakeS3Client):

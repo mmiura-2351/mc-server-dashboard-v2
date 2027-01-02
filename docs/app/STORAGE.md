@@ -3023,18 +3023,22 @@ socket read, not a whole transfer, so a multi-GB stream (chunked at 8 MiB) is
 unaffected while a genuinely stalled read is still capped; retries use botocore's
 `standard` mode (capped exponential backoff, broader retryable-error set).
 
-An upload request, a PutObject or an UploadPart, is bounded as a whole instead.
-botocore sends one with `Expect: 100-continue`. aiohttp, the HTTP client under
-aiobotocore, starts its read timeout only once the whole body is written, and
-has no write timeout, so by itself it waits with no bound on a store that goes
-silent before its `100 Continue` or stops reading the body. Each attempt of an
-upload request, body and answer included, must therefore end within
-`connect_timeout_seconds + read_timeout_seconds`, 70 s at the defaults. An
-attempt that does not fails as a read timeout, which is retried like any other;
-when the attempts run out, the caller gets the store outage. A part of a
-multipart upload is 8 MiB, or slightly more, so at the defaults a store reached
-at less than about 120 KiB/s fails every part: raise `read_timeout_seconds` for
-such a store.
+The body of an upload request, a PutObject or an UploadPart, has a bound of its
+own. botocore sends one with `Expect: 100-continue`. aiohttp, the HTTP client
+under aiobotocore, starts its read timeout only once the whole body is written,
+and has no write timeout, so by itself it waits with no bound on a store that
+goes silent before its `100 Continue` or stops reading the body. An attempt of
+an upload request therefore fails once `connect_timeout_seconds +
+read_timeout_seconds`, 70 s at the defaults, pass without a chunk of its body
+moving: from the start of the attempt to the first chunk, and from each chunk to
+the next. aiohttp reports a chunk before it writes it, once the previous one has
+left for the socket. A store that reads slowly but steadily is not cut; it must
+take one chunk in that time. With the pinned libraries, a 16 MiB PutObject went
+out in chunks of 256 KiB over HTTP and of 1 MiB over HTTPS, where botocore sends
+the body `aws-chunked`. An attempt that runs out fails as a read timeout, which
+is retried like any other; when the attempts run out, the caller gets the store
+outage. Once the whole body is written, the read timeout bounds the wait for the
+answer, as for any other request.
 
 **At-rest integrity sweep limitation.** The at-rest **structural**
 fsck of a published snapshot (`check_current_health`, Section 3.1) does not

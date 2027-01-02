@@ -16,6 +16,7 @@ adapter's per-operation ``client_factory()`` usage.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import datetime as dt
 import logging
 import time
@@ -24,6 +25,7 @@ from contextlib import asynccontextmanager, contextmanager, suppress
 from typing import Any
 
 import aioboto3
+import aiohttp
 import botocore.exceptions
 from aiobotocore.config import AioConfig
 from aiobotocore.httpsession import AIOHTTPSession
@@ -692,28 +694,65 @@ async def _iter_body(body: Any) -> AsyncGenerator[bytes, None]:
         body.close()
 
 
+# The deadline of the upload attempt running in this context, for the chunk
+# callback of :class:`_UploadDeadlineSession` to push forward.
+_upload_attempt: contextvars.ContextVar[asyncio.Timeout | None] = (
+    contextvars.ContextVar("_upload_attempt", default=None)
+)
+
+
 class _UploadDeadlineSession(AIOHTTPSession):  # type: ignore[misc]  # untyped
-    """aiobotocore's aiohttp session, with a deadline on each upload attempt.
+    """aiobotocore's aiohttp session, with a bound on an upload the store stops taking.
 
     botocore sends PutObject and UploadPart, whose body is a file, with
     ``Expect: 100-continue``, the header this session keys on. aiohttp starts
     ``sock_read`` only once the whole body is written and has no write timeout,
     so it would wait with no bound for a ``100`` that never comes, or on a body
-    the store stops reading. Each attempt of such a request, body and answer
-    included, must end within ``connect_timeout + read_timeout``. One that does
-    not fails as a read timeout, which botocore retries like any other.
+    the store stops reading. So such an attempt has ``connect_timeout +
+    read_timeout`` until aiohttp reports the first chunk of its body, and as long
+    again from each chunk reported. A store that stops answering or reading fails
+    the attempt as a read timeout, which botocore retries like any other; one
+    that keeps reading, however slowly, does not.
+
+    aiohttp reports a chunk through the session's trace config, before it writes
+    the chunk and once the previous one has drained. aiobotocore builds the
+    session in ``_get_session``, so the trace config is added there. aiohttp runs
+    the body writer in a task of its own, which copies the context, so the
+    callback finds the attempt's deadline in ``_upload_attempt``.
     """
 
     def __init__(self, *args: Any, timeout: tuple[float, float], **kwargs: Any) -> None:
         super().__init__(*args, timeout=timeout, **kwargs)
         self._upload_deadline = sum(timeout)
+        self._trace = aiohttp.TraceConfig()
+        self._trace.on_request_chunk_sent.append(self._chunk_sent)
+        self._trace.freeze()
+
+    async def _chunk_sent(self, *_args: Any) -> None:
+        deadline = _upload_attempt.get()
+        if deadline is not None:
+            # The writer task can report a chunk after its attempt has ended.
+            with suppress(RuntimeError):
+                deadline.reschedule(
+                    asyncio.get_running_loop().time() + self._upload_deadline
+                )
+
+    async def _get_session(self, proxy_url: Any) -> Any:
+        session = await super()._get_session(proxy_url)
+        if self._trace not in session.trace_configs:
+            session.trace_configs.append(self._trace)
+        return session
 
     async def send(self, request: Any) -> Any:
         if "Expect" not in request.headers:
             return await super().send(request)
         try:
-            async with asyncio.timeout(self._upload_deadline):
-                return await super().send(request)
+            async with asyncio.timeout(self._upload_deadline) as deadline:
+                token = _upload_attempt.set(deadline)
+                try:
+                    return await super().send(request)
+                finally:
+                    _upload_attempt.reset(token)
         except TimeoutError as exc:
             raise botocore.exceptions.ReadTimeoutError(
                 endpoint_url=request.url, error=exc
@@ -741,8 +780,8 @@ def make_s3_client_factory(
     hidden defaults (60s connect/read + legacy retries): a stalled read or upload
     then fails within a known ceiling instead of silently hanging. The three
     values are threaded from :class:`StorageObjectSettings`; ``retry_max_attempts``
-    is the total attempt count under the ``standard`` retry mode. Each attempt of
-    an upload is bounded as a whole (:class:`_UploadDeadlineSession`).
+    is the total attempt count under the ``standard`` retry mode. An upload whose
+    body stops moving is bounded too (:class:`_UploadDeadlineSession`).
     """
 
     config = AioConfig(
