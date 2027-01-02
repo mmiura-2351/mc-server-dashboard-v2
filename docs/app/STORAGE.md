@@ -84,7 +84,7 @@ across servers (FR-VER-3) and contain no Community data.
 │       └── servers/
 │           └── <server-id>/
 │               ├── current -> snapshots/<snapshot-id>/  # symlink to the live snapshot; the publish pointer (Section 4)
-│               ├── generation                # combined marker (Section 3.1): line 1 the monotonic working-set generation counter (bumped on each authoritative publish: commit_snapshot, restore_backup, and authoritative file edits; also by the post-delete prune, which never removes it), line 2 (optional) the publishing Worker id, line 3 (optional) the base generation that Worker declared
+│               ├── generation                # combined marker (Section 3.1): line 1 the monotonic working-set generation counter (bumped on each authoritative publish: commit_snapshot, restore_backup, and authoritative file edits; also by the post-delete prune, which never removes it), line 2 (optional) the publishing Worker id, line 3 (optional) the base generation that Worker declared, line 4 (optional) the snapshot a commit wrote the marker for
 │               ├── snapshots/                # published working-set snapshots; current points at the live one
 │               │   └── <snapshot-id>/        # the full working directory for one published state
 │               │       ├── world/
@@ -142,7 +142,7 @@ Notes:
   **adapter-internal** — callers hold only the opaque `BackupKey` and never the
   on-disk name; the `fs` adapter uses gzip (`.tar.gz`); zstd is reserved, not
   implemented.
-- `generation` is a plain-text marker holding **three** values: line 1 is the
+- `generation` is a plain-text marker holding **four** values: line 1 is the
   current authoritative working-set generation counter (a monotonically
   increasing integer, starting at 1 after the first publish or prune); line 2 (optional)
   is the **publisher id** the latest marker write recorded — after a commit,
@@ -162,11 +162,20 @@ Notes:
   so its scratch is the tree it packed, or newer
   ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1).
   A marker without line 3 reads as no base, and a reader that predates it
-  ignores it. All are written as **one atomic marker** (a single
-  temp-sibling + atomic rename on `fs`, a single object `PUT` on object backends):
-  a crash between two separate writes could attribute the *prior* publisher to
-  the *new* generation and invert the guard, so the three values must be
-  all-or-nothing.
+  ignores it. Line 4 (optional) is the **snapshot** a `commit_snapshot` that
+  names its publisher wrote the marker for, the one it is about to flip
+  `current` to (the snapshot directory's name on fs, its prefix on object
+  backends); such a commit with no declared base leaves line 3 empty, and every
+  other write drops line 4. `settled_stamp` compares it with the snapshot
+  `current` names, under the same lock, and reports whether the commit that wrote
+  the marker flipped: a commit whose flip failed leaves the marker naming its
+  Worker over the world from before. The servers context's group-file drop trusts
+  a Worker's publish only when it flipped ([`DATABASE.md`](DATABASE.md)
+  Section 7). A marker without line 4 reads as not flipped. All are written as
+  **one atomic marker** (a single temp-sibling + atomic rename on `fs`, a single
+  object `PUT` on object backends): a crash between two separate writes could
+  attribute the *prior* publisher to the *new* generation and invert the guard,
+  so the values must be all-or-nothing.
   In a **pointer-flip publish** the marker is a separate sequential write,
   immediately **before** the flip, under the per-server lock once the publish's
   refusals have passed: a `restore_backup` (#3564) and a `commit_snapshot`
@@ -395,7 +404,7 @@ authoritative-side stream and the atomic-publish handshake.
 | `abort_snapshot(handle)` | Discard an incomplete/failed transfer | Deletes the staging area; `current/` is untouched. Also the cleanup path for crash recovery (Section 4.3). |
 | `current_generation(community_id, server_id) -> int` | Return the current authoritative working-set generation | The counter `commit_snapshot` bumps, read back so the hydrate data plane can stamp the generation it serves (Section 8). Returns 0 while no `generation` marker has been written (Section 2). A prune writes one even for a server that never published. |
 | `settled_generation(community_id, server_id) -> int` | Return the generation once no publish is in progress | `current_generation` read under the per-server publish/edit lock, so it waits for a `commit_snapshot` that has passed its `publisher_fence` and not yet flipped. A caller that commits a state the fence refuses (another Worker assigned) before this read therefore sees every publish the fence let through. The servers context's skip-hydrate decision reads the marker this way (`settled_stamp`): read after the start's placement commits, it sees every publish that passed its assignment fence, so a late publish of the previous Worker's final snapshot cannot land after the skip-hydrate decision (#3552). The snapshot upload guard reads its base this way too (#3564). Every mutation of the published working set runs whole under that lock: a commit's or a restore's bump and flip, an at-rest edit's bump and write (rollback and first-file seeding included), and a prune. So the guard sees each one either not started or complete, and one completing after the read advances the generation, which `commit_snapshot`'s `expected_base` re-check refuses. |
-| `settled_stamp(community_id, server_id) -> GenerationStamp` | Return the whole generation marker once no publish is in progress | The generation, the publisher and the declared base (issue #4005) from one read of the marker, under the same lock as `settled_generation`. Generation 0 with neither while no marker has been written. The servers context's skip-hydrate decision reads it ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1). |
+| `settled_stamp(community_id, server_id) -> GenerationStamp` | Return the whole generation marker once no publish is in progress | The generation, the publisher, the declared base (issue #4005) and the snapshot a commit wrote the marker for, from one read of the marker, under the same lock as `settled_generation`. Generation 0 with none of them while no marker has been written. Under the same lock it reads the snapshot `current` names, and `flipped` says whether that is the marker's snapshot: whether the commit that wrote the marker published (Section 2). The servers context's skip-hydrate decision reads it ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1), and so does its group-file drop ([`DATABASE.md`](DATABASE.md) Section 7). |
 | `current_publisher(community_id, server_id) -> str \| None` | Return the publisher the generation marker records | The id the latest write of the marker recorded: a `commit_snapshot` records its Worker, and a restore or an at-rest edit an API sentinel. Read back from the combined `generation` marker so the publish-time generation guard (Section 8) can allow a same-Worker re-publish (lost-response self-heal) while refusing a different-Worker stale publish (A→B→A). `None` when no snapshot has been published, or the last write recorded no publisher (a publish that sent no `X-Worker-Id`, or a prune) — in which case the guard cannot prove a foreign publisher and refuses no stale base on that ground. |
 | `check_current_health(community_id, server_id) -> WorkingSetReport \| None` | Structurally fsck the on-disk authoritative snapshot | Walk `current/` for corrupt `.mca` region files. On fs the walk holds a reader lease, which is per process, so a publish in another process can reclaim the snapshot under it: the API's, under the integrity-sweep CLI's walk. So once the walk ends, or fails with an I/O error, it re-reads `current`: moved by a publish, the new `current` is walked (issue #3537). Read-only — never mutates `current/`. Raises `NotFoundError` if no snapshot has been published, or if `current` is gone once the walk ends (a delete's prune). `None` means the backend **examined nothing** — the answer of an adapter with no local working set to walk (object, the Section 7.3 limitation), deliberately not a healthy report, so the sweep can tell "nothing was looked at" from "looked at and clean". A backend answering `None` answers it for every server, published or not, since it reads nothing that would tell the two apart; the `NotFoundError` clause is the contract of an adapter that does examine. |
 | `prune_to_final_snapshot(community_id, server_id, *, fence=None)` | Collapse the working set to one retained `final.tar.gz` and drop the tree | The `DeleteServer` reclaim path (Section 2.1). Packs `current/` then removes `snapshots/`, `incoming/`, `versions/`, and the `current` pointer; advances the generation before the pointer goes, so the generation never goes down even when the caller's row delete then fails — carrying the current publisher forward until the pointer is gone, so a pointer that survives a failed prune keeps the publish-time guard refusing a stale different-publisher upload, and clearing it afterwards; leaves `backups/`. The pointer/symlink is invalidated the instant `final.tar.gz` is durable, so a crash-retry is idempotent and never re-packs over a good final. Fail-closed on a pack failure; bypasses the `.mca` gate so a corrupt server stays deletable; with nothing published there is nothing to pack, and it still removes `snapshots/`, `incoming/` and `versions/` and advances the generation, so an upload in flight is refused at commit (Section 2.1). `fence` is the caller's async check that it still holds the exclusion it started under (`DeleteServer` passes its lifecycle lock's, DATABASE.md Section 7), awaited once under the per-server lock after `final.tar.gz` is durable and before the generation advance, or before the GC when nothing is published; what it raises propagates with nothing removed or advanced. It runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. |
@@ -1597,13 +1606,17 @@ it; the passes then refuse until this reset.
 
 ### 4.4 Single-file writes
 
-`write_file` (Section 3.4) also publishes atomically, by the same principle at
-file granularity: write to a file staged under the server's `incoming/`, fsync
-it, atomically rename it over the target, then fsync the target's directory
-(fs / remote-fs), or PUT the new object then update the pointer (object). This
-keeps a concurrent `read_file` from ever seeing a torn file, and a listing from
-ever showing the write's bytes under a name other than the target's. Capturing
-the prior version into `versions/` (Section 5) happens **before** the overwrite,
+`write_file` (Section 3.4) also publishes atomically, at file granularity. On
+fs / remote-fs it writes a file staged under the server's `incoming/`, fsyncs
+it, atomically renames it over the target, then fsyncs the target's directory.
+On object, for a server with a live prefix, it uploads the new object over the
+target's key under that prefix, in one PUT or, for a longer file, a multipart
+upload, either of which the store completes whole at once; that upload publishes
+it, and the pointer is then written back unchanged. A server that has never
+published gets a first prefix holding only that file, published by the pointer
+flip (Section 4.2). This keeps a concurrent `read_file` from ever seeing a
+torn file, and a listing from ever showing the write's bytes under a name other
+than the target's. Capturing the prior version into `versions/` (Section 5) happens **before** the overwrite,
 so a crash mid-write leaves both the old `current/` content and the retained
 version consistent.
 
@@ -1832,12 +1845,13 @@ otherwise non-transiently rejected — the Worker retains its scratch dir so the
 only copy of the world survives. Not every next start touches it. A start
 assigned to that Worker skips the hydrate and runs those files in place while
 the store has not moved past the generation the Worker holds, or has moved past
-it only by that Worker's own publish whose answer was lost
-([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1), and an unpinned start
-prefers that Worker when the server's `final_snapshot_failure` names it and a
-start there would skip the hydrate (REQUIREMENTS.md FR-WRK-3, issue #6268). A
-start placed on another Worker hydrates there and leaves the scratch where it
-is. The scratch is displaced only by a hydrate **on that Worker**, such as a
+it only by that Worker's own publish whose answer was lost, while the Worker has
+not registered again since ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1),
+and an unpinned start prefers that Worker when the server's
+`final_snapshot_failure` names it and a start there would skip the hydrate
+(REQUIREMENTS.md FR-WRK-3, issue #6268). A start placed on another Worker
+hydrates there and leaves the scratch where it is. The scratch is displaced
+only by a hydrate **on that Worker**, such as a
 start there after a store write since the failure (an at-rest edit, a restore,
 or the owed player-group files a start writes before it places), or the
 reconciler's placement there of a server that should be running, which always
@@ -2398,8 +2412,11 @@ deleting the server.
 
 ## 5. File version retention
 
-**Requirement (FR-FILE-3).** Each file edit is versioned; any retained version
-can be restored.
+**Requirement (FR-FILE-3).** Prior versions of each file are retained, and a
+file can be rolled back to any retained version. On a stopped server each edit
+retains the content it replaces. On a running server an edit retains the content
+as of the last snapshot, so at most one edit between two snapshots adds a
+version, and none does before a snapshot holds the file.
 
 **Decision — copy-on-write per file, count-bounded retention.** On every
 `write_file` (and `rollback_file`), the **prior** content of that file is
@@ -2842,7 +2859,7 @@ differ**, and `storage.backend` selects between them explicitly. Config: set
 |---|---|
 | Backing | An S3-compatible object store; the Section 2 tree is a **key-prefix scheme**, not directories. |
 | Atomic publish | **Pointer-object flip** (Section 4.2): write data objects under a fresh prefix, then atomically overwrite a single pointer/manifest object to reference it. Relies on the store's read-after-write and atomic single-object PUT. |
-| Single-file write | PUT the new object, then update the pointer; the pointer flip is the atomic point. |
+| Single-file write | For a server with a live prefix, upload the new object over its key there; the upload publishes it, and the pointer is then written back unchanged. A never-published server's first write is published by the pointer flip (Section 4.4). |
 | Path-traversal | The same canonicalization is applied to derive the **key** from `rel_path`; a `rel_path` that would escape the server's key prefix is rejected (Section 6). No symlinks exist, removing that vector. |
 | Key characters | Storage reads `\` in a name as an ordinary character (Section 3.3), and fs keeps it in a file name, so the store must keep it in a key. SeaweedFS rewrites it to `/` unless started with `-s3.allowBackslashInKey`, which `compose.yaml` passes (issues #4499, #4500). A key stored before the flag keeps its `/` ([DEPLOYMENT.md Section 5](../dev/DEPLOYMENT.md#a-backslash-in-an-object-key)). |
 | Key escaping | A name is bytes and fs holds any, but a key must be UTF-8: botocore cannot send a surrogate escape (issue #4503). So the adapter escapes a name into its key. Valid UTF-8 passes through, except DEL (0x7F), which becomes DEL `7f`. Each byte outside a valid UTF-8 sequence becomes DEL and its two lowercase hex digits. `/` is never escaped. Names are escaped below every `incoming/` prefix, below `versions/`, and below a snapshot prefix minted as `snapshots/e1-<id>/`. A snapshot prefix from before the escaping holds its names as they are, DEL included, and its keys read unchanged. A server moves to an `e1-` prefix at its next publish: a snapshot commit, a restore, or a never-published server's first write. Until then, a lookup or write of a name that is not UTF-8 raises `ObjectKeyUnencodableError`, which no seam translates, so the request answers 500. A key below an `e1-` prefix whose escapes are not the ones the adapter writes is left out of hydrate, archives and listings with a warning. An API from before the escaping reads an `e1-` prefix's escapes literally. |

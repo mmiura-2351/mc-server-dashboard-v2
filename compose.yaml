@@ -141,10 +141,12 @@ services:
     # Gated behind the `object` compose profile so an fs-backend operator can
     # drop the service entirely. `.env.example` ships COMPOSE_PROFILES=object as
     # the default, so by default seaweedfs runs and its entrypoint guard
-    # enforces non-blank credentials. An fs operator sets COMPOSE_PROFILES=
-    # (empty) + MCD_API_STORAGE__BACKEND=fs and is then free of both this
-    # service and the running instance — and of the credential requirement (the
-    # env below uses `:-`, not `:?`, so `config`/`up` resolve with no keys set).
+    # enforces non-blank credentials. An fs operator removes `object` from
+    # COMPOSE_PROFILES, keeping any other profile it lists (emptying it would
+    # also drop any `relay` or `tunnel` it lists), sets
+    # MCD_API_STORAGE__BACKEND=fs, and is then free of both this service and the
+    # running instance — and of the credential requirement (the env below uses
+    # `:-`, not `:?`, so `config`/`up` resolve with no keys set).
     profiles: ["object"]
     # stop_grace_period covers the waits that weed 4.57 bounds in its own code
     # when it stops this store. weed stops its four servers one at a time, so

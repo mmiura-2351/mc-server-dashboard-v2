@@ -5457,7 +5457,12 @@ async def test_restart_dispatches_and_keeps_running() -> None:
         )
     )
     cp = FakeControlPlane()
-    use_case = RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = RestartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        store_generation=FakeStoreGenerationReader(),
+    )
 
     result = await use_case(
         community_id=CommunityId(community), server_id=ServerId(server_id)
@@ -5490,7 +5495,12 @@ async def test_unavailable_relaunch_renders_worker_unavailable() -> None:
             )
         }
     )
-    use_case = RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = RestartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        store_generation=FakeStoreGenerationReader(),
+    )
 
     with pytest.raises(CommandDispatchError) as excinfo:
         await use_case(
@@ -5524,7 +5534,12 @@ async def test_restart_lost_race_is_conflict_without_dispatch() -> None:
         )
     )
     cp = FakeControlPlane()
-    use_case = RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = RestartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        store_generation=FakeStoreGenerationReader(),
+    )
 
     with pytest.raises(LifecycleTransitionConflictError):
         await use_case(
@@ -5551,7 +5566,12 @@ async def test_restart_of_not_running_server_is_not_running() -> None:
         )
     )
     cp = FakeControlPlane(outcome=CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND))
-    use_case = RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = RestartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        store_generation=FakeStoreGenerationReader(),
+    )
 
     with pytest.raises(ServerNotRunningError):
         await use_case(
@@ -5589,7 +5609,12 @@ async def test_restart_over_a_destroyed_working_set_is_not_reported_as_not_runni
             message=_WORKING_SET_ABSENT_LAUNCH_MESSAGE,
         )
     )
-    use_case = RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = RestartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        store_generation=FakeStoreGenerationReader(),
+    )
 
     with (
         caplog.at_level(logging.WARNING),
@@ -5640,7 +5665,12 @@ async def test_restart_over_failed_stop_orphan_names_the_orphan() -> None:
             ),
         )
     )
-    use_case = RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = RestartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        store_generation=FakeStoreGenerationReader(),
+    )
 
     with pytest.raises(CommandDispatchError) as excinfo:
         await use_case(
@@ -5687,7 +5717,10 @@ async def test_restart_when_stopped_is_conflict() -> None:
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community_id=community, server_id=server_id))
     use_case = RestartServer(
-        uow=uow, control_plane=FakeControlPlane(), clock=FakeClock(_NOW)
+        uow=uow,
+        control_plane=FakeControlPlane(),
+        clock=FakeClock(_NOW),
+        store_generation=FakeStoreGenerationReader(),
     )
     with pytest.raises(InvalidLifecycleTransitionError):
         await use_case(
@@ -5873,7 +5906,12 @@ async def test_restart_names_a_refused_server_properties(refusal: str) -> None:
             + _REFUSED_PROPERTIES[refusal],
         )
     )
-    use_case = RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = RestartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        store_generation=FakeStoreGenerationReader(),
+    )
 
     with pytest.raises(CommandDispatchError) as excinfo:
         await use_case(
@@ -5915,7 +5953,12 @@ async def test_expired_restart_names_its_own_reason() -> None:
             status=worker_status("RestartServer", "command_expired"), message="x"
         )
     )
-    use_case = RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = RestartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        store_generation=FakeStoreGenerationReader(),
+    )
 
     with pytest.raises(CommandDispatchError) as excinfo:
         await use_case(
@@ -6259,6 +6302,7 @@ async def test_restart_sends_a_new_seed_for_the_row_port(
         uow=uow,
         control_plane=cp,
         clock=FakeClock(_NOW),
+        store_generation=FakeStoreGenerationReader(),
         token_generator=lambda: "injected",
     )
     await use_case(community_id=CommunityId(community), server_id=ServerId(server_id))
@@ -9610,7 +9654,12 @@ async def test_a_torn_working_set_refusal_marks_the_row_with_its_worker(
         )
     )
     use_case = (
-        RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+        RestartServer(
+            uow=uow,
+            control_plane=cp,
+            clock=FakeClock(_NOW),
+            store_generation=FakeStoreGenerationReader(),
+        )
         if running
         else _start_server(uow, cp)
     )

@@ -44,6 +44,9 @@ from mc_server_dashboard_api.fleet.domain.server_state_sink import ServerStateSi
 from mc_server_dashboard_api.servers.adapters.bedrock_tunnel_sync import (
     BedrockTunnelSyncer,
 )
+from mc_server_dashboard_api.servers.adapters.group_repository import (
+    SqlAlchemyGroupRepository,
+)
 from mc_server_dashboard_api.servers.adapters.repositories import (
     SqlAlchemyServerRepository,
     commit_and_publish,
@@ -216,6 +219,16 @@ class ServersServerStateSink(ServerStateSink):
             # Relay the observed transition to subscribed clients (FR-MON-1),
             # before the Bedrock dispatch below: that one crosses the network.
             await commit_and_publish(session.commit, repo, self._real_time_events)
+            if applied and observed is ObservedState.RUNNING:
+                # The Worker runs an instance a launch that carried the owed player
+                # files there launched, so its working set holds them, though that
+                # launch's answer never came. In a transaction of its own: holding
+                # the server row's lock while waiting on a group row could deadlock
+                # with a launch's bookkeeping, which takes the group rows first.
+                await SqlAlchemyGroupRepository(session).resolve_unanswered_launch(
+                    ServerId(parsed), WorkerId(parsed_worker)
+                )
+                await session.commit()
             if applied and awaiting_hydrate:
                 # No user is behind a Worker's report.
                 await self._audit.record(adoption_event(server, None))

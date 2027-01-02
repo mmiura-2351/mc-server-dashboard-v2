@@ -97,9 +97,11 @@ async def test_generation_and_publisher_share_one_atomic_marker(
     # Exactly one marker file, named ``generation`` — no separate ``publisher`` file.
     assert (server_root / "generation").is_file()
     assert not (server_root / "publisher").exists()
-    # The single marker holds BOTH the generation (line 1) and the publisher (line 2).
+    # The single marker holds BOTH the generation (line 1) and the publisher (line 2),
+    # and line 4 the snapshot the commit flipped ``current`` to.
     lines = (server_root / "generation").read_text().splitlines()
-    assert lines == ["1", "worker-a"]
+    live = (server_root / "current").readlink().name
+    assert lines == ["1", "worker-a", "", live]
     # And the Port reads both back consistently.
     assert await storage.current_generation(community, server) == 1
     assert await storage.current_publisher(community, server) == "worker-a"

@@ -32,6 +32,7 @@ import asyncio
 import concurrent.futures
 import contextlib
 import contextvars
+import dataclasses
 import datetime as dt
 import enum
 import errno
@@ -1942,8 +1943,10 @@ class FsStorage(Storage):
                 raise PublisherFencedError("the publisher fence refused the publish")
             generation = self._read_generation(server_root) + 1
 
-            def _bump(_snapshot: str) -> None:
-                self._write_marker(server_root, generation, publisher, declared_base)
+            def _bump(snapshot: str) -> None:
+                self._write_marker(
+                    server_root, generation, publisher, declared_base, snapshot
+                )
 
             old_snapshot = self._publish(
                 community_id, server_id, staging, on_attempt=_bump
@@ -2148,9 +2151,10 @@ class FsStorage(Storage):
         try:
             raw = self._marker_path(server_root).read_text()
         except FileNotFoundError:
-            # No marker yet (never published): generation 0, no publisher — matching
-            # the Worker's "nothing held" default so the reconciler's worker-gen <
-            # store-gen comparison treats both consistently.
+            # No marker yet: generation 0, no publisher — matching the Worker's
+            # "nothing held" default so the reconciler's worker-gen < store-gen
+            # comparison treats both consistently. A prune writes one even for a
+            # server that never published.
             return GenerationStamp(0)
         return _parse_generation_marker(raw)
 
@@ -2169,12 +2173,14 @@ class FsStorage(Storage):
         generation: int,
         publisher: str | None,
         base: int | None = None,
+        snapshot: str | None = None,
     ) -> None:
         # Generation on line 1, publisher on line 2 (omitted when None — a publish
         # that named no Worker, or a prune — so a stale read can never wrongly
-        # attribute current to a foreign Worker), the declared base on line 3.
+        # attribute current to a foreign Worker), the declared base on line 3, and
+        # on line 4 the snapshot a commit is about to flip ``current`` to.
         # Temp-sibling + fsync + atomic rename makes the marker all-or-nothing.
-        body = _format_generation_marker(generation, publisher, base)
+        body = _format_generation_marker(generation, publisher, base, snapshot)
         path = self._marker_path(server_root)
         fd, tmp_name = tempfile.mkstemp(
             dir=str(server_root), prefix=".generation.", suffix=".tmp"
@@ -2502,8 +2508,9 @@ class FsStorage(Storage):
     async def current_generation(
         self, community_id: CommunityId, server_id: ServerId
     ) -> int:
-        # Read the counter ``commit_snapshot`` bumps. A server with no
-        # published snapshot has no counter file -> generation 0.
+        # Read the counter ``commit_snapshot`` bumps. A server with no counter
+        # file -> generation 0. A prune writes one even for a server that never
+        # published.
         server_root = self._server_root(community_id, server_id)
         return await asyncio.to_thread(self._read_generation, server_root)
 
@@ -2521,11 +2528,15 @@ class FsStorage(Storage):
         self, community_id: CommunityId, server_id: ServerId
     ) -> GenerationStamp:
         server_root = self._server_root(community_id, server_id)
-        return await self._under_server_lock(
-            community_id,
-            server_id,
-            functools.partial(self._read_marker, server_root),
-        )
+
+        def _read() -> GenerationStamp:
+            stamp = self._read_marker(server_root)
+            live = self._live_snapshot_name(server_root)
+            return dataclasses.replace(
+                stamp, flipped=stamp.snapshot is not None and stamp.snapshot == live
+            )
+
+        return await self._under_server_lock(community_id, server_id, _read)
 
     async def current_publisher(
         self, community_id: CommunityId, server_id: ServerId
@@ -3930,7 +3941,8 @@ def _parse_generation_marker(raw: str) -> GenerationStamp:
     """Read the ``generation`` marker's body; both backends share the format.
 
     An unreadable generation reads as an absent marker. An unreadable base reads
-    as none, so it never moves the generation.
+    as none, so it never moves the generation. An empty snapshot line reads as
+    none.
     """
 
     lines = raw.splitlines()
@@ -3943,7 +3955,8 @@ def _parse_generation_marker(raw: str) -> GenerationStamp:
         base = int(lines[2]) if len(lines) > 2 else None
     except ValueError:
         base = None
-    return GenerationStamp(generation, publisher, base)
+    snapshot = (lines[3].strip() if len(lines) > 3 else "") or None
+    return GenerationStamp(generation, publisher, base, snapshot)
 
 
 # The record ``DeleteServer`` writes at a server's root naming the backup archive
@@ -3989,12 +4002,21 @@ def _stored_server_scope(
 
 
 def _format_generation_marker(
-    generation: int, publisher: str | None, base: int | None
+    generation: int,
+    publisher: str | None,
+    base: int | None,
+    snapshot: str | None = None,
 ) -> str:
-    """The ``generation`` marker's body: a base is written only with a publisher."""
+    """The ``generation`` marker's body.
+
+    A base and a snapshot are written only with a publisher. A snapshot without a
+    base leaves line 3 empty.
+    """
 
     if publisher is None:
         return str(generation)
+    if snapshot is not None:
+        return f"{generation}\n{publisher}\n{'' if base is None else base}\n{snapshot}"
     if base is None:
         return f"{generation}\n{publisher}"
     return f"{generation}\n{publisher}\n{base}"

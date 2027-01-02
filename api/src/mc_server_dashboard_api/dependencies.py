@@ -2428,6 +2428,10 @@ def get_restart_server(
         uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events),
         control_plane=control_plane,
         clock=ServersSystemClock(),
+        store_generation=StorageGenerationReader(
+            storage=get_storage(request),
+            uploads=get_snapshot_uploads(request),
+        ),
         public_base_url=get_settings(request).server.public_base_url or "",
     )
 

@@ -140,8 +140,15 @@ async def test_generation_and_publisher_share_one_atomic_marker_object() -> None
     # Exactly one marker object, named ``generation`` — no separate ``publisher``.
     assert generation_key in store.objects
     assert (_server_prefix(community, server) + "publisher") not in store.objects
-    # The single marker holds BOTH the generation (line 1) and the publisher (line 2).
-    assert store.objects[generation_key].decode().splitlines() == ["1", "w-a"]
+    # The single marker holds BOTH the generation (line 1) and the publisher (line 2),
+    # and line 4 the snapshot the commit flipped the pointer to.
+    live = json.loads(store.objects[_server_prefix(community, server) + _POINTER])
+    assert store.objects[generation_key].decode().splitlines() == [
+        "1",
+        "w-a",
+        "",
+        live["snapshot"],
+    ]
     assert await storage.current_generation(community, server) == 1
     assert await storage.current_publisher(community, server) == "w-a"
 

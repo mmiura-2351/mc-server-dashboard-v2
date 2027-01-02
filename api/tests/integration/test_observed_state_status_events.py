@@ -942,7 +942,10 @@ async def test_only_a_write_that_changes_the_intent_publishes_one(
     watching = world.watch(server)
 
     await RestartServer(
-        uow=world.uow(), control_plane=FakeControlPlane(), clock=world.clock
+        uow=world.uow(),
+        control_plane=FakeControlPlane(),
+        clock=world.clock,
+        store_generation=FakeStoreGenerationReader(),
     )(community_id=world.community, server_id=server.id)
     with pytest.raises(WorkerUnavailableError):
         await world.stop_server(FakeControlPlane(unavailable_kinds={"stop"}))(

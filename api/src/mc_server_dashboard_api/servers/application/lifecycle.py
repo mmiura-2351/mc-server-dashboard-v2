@@ -135,6 +135,7 @@ from mc_server_dashboard_api.servers.application.final_snapshot_session_ends imp
 )
 from mc_server_dashboard_api.servers.application.groups import (
     OwedGroupFiles,
+    drop_published_group_files,
     regenerate_pending_group_files,
     render_pending_group_files,
 )
@@ -210,7 +211,11 @@ from mc_server_dashboard_api.servers.domain.errors import (
     WorkingSetTornError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
-from mc_server_dashboard_api.servers.domain.groups import GroupKind, PendingGroupSync
+from mc_server_dashboard_api.servers.domain.groups import (
+    GroupKind,
+    PendingGroupSync,
+    UnpublishedGroupFile,
+)
 from mc_server_dashboard_api.servers.domain.jar_provisioner import (
     JarProvisioner,
     ProvisionedJar,
@@ -553,24 +558,31 @@ class _FinalSnapshot:
 
 
 async def _record_final_snapshot(
-    uow: UnitOfWork, server: Server, snapshot: _FinalSnapshot
+    uow: UnitOfWork, server: Server, worker_id: WorkerId, snapshot: _FinalSnapshot
 ) -> None:
-    """Write what became of the final snapshot, with its release.
+    """Write what became of ``worker_id``'s final snapshot, with its release.
 
     Called in the release's transaction once it landed, so a release that fails
     records nothing: the row stays held, and the reconciler takes the snapshot
     again. ``server`` is the row as read before the snapshot. A release that
     records nothing still clears a record of the hold it ends. A snapshot refused
     over a torn set marks the row. One that published clears the records of the
-    player files launches wrote into the working set (:class:`UnpublishedGroupFile`).
+    player files that ``worker_id``'s working set holds (:class:`UnpublishedGroupFile`).
     """
 
     if snapshot.published:
-        # The launches since the last publish wrote their player files into the
-        # working set this snapshot published, at rest under the stop: no launch
-        # can have written into it since.
+        # The working set this snapshot published holds the files of the records
+        # that name its Worker, as the last launch there wrote or kept them, at
+        # rest under the stop: no launch can have written into it since. A record
+        # that names no Worker stays: the last launch that carried its file may
+        # have been refused before it wrote it, so no set is known to hold it.
         await uow.groups.clear_unpublished(
-            server.id, await uow.groups.list_unpublished(server.id)
+            server.id,
+            [
+                record
+                for record in await uow.groups.list_unpublished(server.id)
+                if record.worker_id == worker_id
+            ],
         )
     if snapshot.failure is not None:
         await uow.servers.record_final_snapshot_failure(server.id, snapshot.failure)
@@ -706,8 +718,107 @@ def adoption_event(server: Server, actor_id: uuid.UUID | None) -> AuditEvent:
     )
 
 
-async def _clear_applied_group_files(
+async def _hold_again(
+    uow: UnitOfWork, server_id: ServerId, released: list[UnpublishedGroupFile]
+) -> None:
+    """Name again the holder and generation each record in ``released`` named.
+
+    Token-guarded: a record made again since keeps what it names now.
+    """
+
+    async with uow:
+        for record in released:
+            if record.worker_id is not None:
+                await uow.groups.hold_unpublished(
+                    server_id, [record], record.worker_id, record.generation
+                )
+        await uow.commit()
+
+
+async def _record_unanswered_launch(
     uow: UnitOfWork, server_id: ServerId, worker_id: WorkerId, owed: OwedGroupFiles
+) -> None:
+    """Name ``worker_id`` as where a launch that hydrated it carried the owed rows.
+
+    Called when the launch's answer never came: it may be running there. A
+    ``running`` report from ``worker_id`` then names that Worker as the holder of
+    the files (:meth:`GroupRepository.resolve_unanswered_launch`). Only after a
+    hydrate that landed: the Worker refuses a hydrate while it holds an instance of
+    the server, and a start while it holds one without writing anything, so each
+    instance it reports running since was launched by this launch or a later one,
+    and a later one carries every row still owed. Token-guarded, so a row made
+    again since stays as it is. A failed write is logged, and the rows stay owed.
+    """
+
+    if not owed.marks and not owed.unpublished:
+        return
+    try:
+        async with uow:
+            await uow.groups.record_unanswered_launch(
+                server_id, owed.marks, owed.unpublished, worker_id
+            )
+            await uow.commit()
+    except Exception:
+        _LOG.warning(
+            "could not record the unanswered launch of server %s on worker %s; the "
+            "player files it carried stay owed",
+            server_id.value,
+            worker_id.value,
+            exc_info=True,
+        )
+
+
+async def _generation_after_launch(
+    store_generation: StoreGenerationReader,
+    community_id: CommunityId,
+    server_id: ServerId,
+    worker_id: WorkerId,
+) -> int | None:
+    """The store's generation once a launch on ``worker_id`` succeeded.
+
+    For the records the launch names, so that a publish from ``worker_id`` above it
+    took a working set packed after that launch
+    (:meth:`UnpublishedGroupFile.published_in`). The Worker runs a launch of a
+    server only once a snapshot of it queued ahead has answered, and a snapshot body
+    that outlives its answer, at its deadline or with its session, can no longer
+    start an upload. A set packed before the launch can still publish after it only
+    through an upload the API holds whole and goes on committing after the snapshot
+    answered. That upload is in flight until it has published, so the generation is
+    ``None`` while one of the server from ``worker_id`` is, and is read only once
+    none is. ``None`` too when Storage could not be read. A start never drops a
+    record with no generation from the stamp; only a snapshot whose answer is
+    recorded clears it.
+    """
+
+    try:
+        if not await store_generation.uploads_settled(
+            community_id=community_id,
+            server_id=server_id,
+            worker_id=worker_id,
+            timeout=0,
+        ):
+            return None
+        stamp = await store_generation.current_stamp(
+            community_id=community_id, server_id=server_id
+        )
+    except Exception:
+        _LOG.warning(
+            "could not read the store generation after a launch of server %s; the "
+            "player files it wrote stay owed until a snapshot's answer is recorded",
+            server_id.value,
+            exc_info=True,
+        )
+        return None
+    return stamp.generation
+
+
+async def _clear_applied_group_files(
+    uow: UnitOfWork,
+    store_generation: StoreGenerationReader,
+    community_id: CommunityId,
+    server_id: ServerId,
+    worker_id: WorkerId,
+    owed: OwedGroupFiles,
 ) -> None:
     """Record what a start's launch on ``worker_id`` did with the files it owed.
 
@@ -715,20 +826,31 @@ async def _clear_applied_group_files(
     each marked file current in the store and carried it, so it is in the store
     and in the working set the server runs, and its mark clears. The working set
     holds each unpublished file the start read too, carried or kept, so its record
-    names ``worker_id``. Both are token-guarded, so a change committed since they
-    were read stays as it is.
+    names ``worker_id``, at the store's generation now
+    (:func:`_generation_after_launch`). Both are token-guarded, so a change
+    committed since they were read stays as it is.
     """
 
     if not owed.marks and not owed.unpublished:
         return
+    generation = await _generation_after_launch(
+        store_generation, community_id, server_id, worker_id
+    )
     async with uow:
         await uow.groups.clear_sync_pending(server_id, owed.marks)
-        await uow.groups.hold_unpublished(server_id, owed.unpublished, worker_id)
+        await uow.groups.hold_unpublished(
+            server_id, owed.unpublished, worker_id, generation
+        )
         await uow.commit()
 
 
 async def _record_written_on_worker(
-    uow: UnitOfWork, server_id: ServerId, worker_id: WorkerId, owed: OwedGroupFiles
+    uow: UnitOfWork,
+    store_generation: StoreGenerationReader,
+    community_id: CommunityId,
+    server_id: ServerId,
+    worker_id: WorkerId,
+    owed: OwedGroupFiles,
 ) -> None:
     """Record the player files a launch on ``worker_id``'s working set holds there.
 
@@ -738,16 +860,22 @@ async def _record_written_on_worker(
     so a group change committed since they were read stays owed, and each marked
     file is recorded as unpublished, held by ``worker_id``, whatever the token: the
     Worker wrote it, and the store gets it only with that working set's next
-    snapshot.
+    snapshot. Each record names the store's generation now
+    (:func:`_generation_after_launch`).
     """
 
     if not owed.marks and not owed.unpublished:
         return
+    generation = await _generation_after_launch(
+        store_generation, community_id, server_id, worker_id
+    )
     async with uow:
         await uow.groups.clear_sync_pending(server_id, owed.marks)
-        await uow.groups.hold_unpublished(server_id, owed.unpublished, worker_id)
+        await uow.groups.hold_unpublished(
+            server_id, owed.unpublished, worker_id, generation
+        )
         await uow.groups.mark_unpublished(
-            server_id, [mark.kind for mark in owed.marks], worker_id
+            server_id, [mark.kind for mark in owed.marks], worker_id, generation
         )
         await uow.commit()
 
@@ -907,6 +1035,15 @@ class StartServer:
             await self._check_eula(community_id, server_id)
             # The owed player-group files below are in-place working-set writes.
             await lock.ensure_held()
+            # First drop the records of the files a snapshot of their holder
+            # published, as the store's stamp shows: read before the write below,
+            # which would make the API its publisher.
+            await drop_published_group_files(
+                self.uow,
+                self.store_generation,
+                community_id=community_id,
+                server_id=server_id,
+            )
             # Make the player-group file changes this server is owed: an OP /
             # whitelist change made while it ran could not be written then, and a
             # hydrate only ships what the store holds. The lifecycle lock is held,
@@ -1132,7 +1269,12 @@ class StartServer:
             # cancelled or interrupted included, leaves them owed. A file only a
             # Worker's working set held stays owed until a snapshot publishes it.
             await _clear_applied_group_files(
-                self.uow, server_id, worker_id, owed_group_files
+                self.uow,
+                self.store_generation,
+                community_id,
+                server_id,
+                worker_id,
+                owed_group_files,
             )
             return server
         if outcome.status is CommandStatus.INVALID_STATE:
@@ -1291,6 +1433,13 @@ class StartServer:
             # is placed.
             # The owed files are in-place working-set writes.
             await lock.ensure_held()
+            # As in ``__call__``.
+            await drop_published_group_files(
+                self.uow,
+                self.store_generation,
+                community_id=community_id,
+                server_id=server_id,
+            )
             owed_group_files = await regenerate_pending_group_files(
                 self.uow,
                 self.file_store,
@@ -1432,7 +1581,12 @@ class StartServer:
             raise failure
         # As in ``__call__``.
         await _clear_applied_group_files(
-            self.uow, server_id, worker_id, owed_group_files
+            self.uow,
+            self.store_generation,
+            community_id,
+            server_id,
+            worker_id,
+            owed_group_files,
         )
         return server
 
@@ -1503,7 +1657,15 @@ class StartServer:
                 # Held until a platform admin clears it, as in ``place_and_start``.
                 raise WorkingSetTornError(str(server_id.value))
             worker_id = server.assigned_worker_id
+            # As in ``__call__``.
+            await drop_published_group_files(
+                self.uow,
+                self.store_generation,
+                community_id=community_id,
+                server_id=server_id,
+            )
             owed = await render_pending_group_files(self.uow, server_id)
+            await self.uow.commit()
 
         # Generation-gated skip-hydrate: a same-worker restart must NOT
         # hydrate-clobber a live, newer working set, but MUST hydrate a stale one. Skip
@@ -1591,7 +1753,14 @@ class StartServer:
                 await self._unmark(marked, worker_id, stop_intent_count)
             raise
         if outcome.success:
-            await _record_written_on_worker(self.uow, server_id, worker_id, owed)
+            await _record_written_on_worker(
+                self.uow,
+                self.store_generation,
+                community_id,
+                server_id,
+                worker_id,
+                owed,
+            )
             return server
         if (
             marked is not None
@@ -1781,6 +1950,13 @@ class StartServer:
             )
             if not hydrate.success:
                 await _hold_torn_working_set(self.uow, server_id, worker_id, hydrate)
+                if owed.unpublished and (
+                    hydrate.status in _HYDRATE_REFUSALS_BEFORE_THE_SWAP
+                    or hydrate.swap_began is False
+                ):
+                    # The Worker's working set is as it was, so each record names
+                    # again the Worker it named before the release above.
+                    await _hold_again(self.uow, server_id, owed.unpublished)
                 return hydrate
             # The unpack succeeded, so the Worker's scratch IS the store's working set
             # at (at least) that generation. Record it ONLY now.
@@ -1920,17 +2096,22 @@ class StartServer:
         # The Worker may hold a working set again once it runs this start, even one
         # whose launch fails without a report.
         self.nothing_held.forget(server_id)
-        outcome = await self.control_plane.start(
-            worker_id=worker_id,
-            server_id=server_id,
-            server_type=server.server_type,
-            jar_relpath=_DEFAULT_JAR_RELPATH,
-            minecraft_version=server.mc_version,
-            memory_limit_bytes=memory_limit_bytes,
-            cpu_millis=cpu_millis,
-            edits=owed.carried(worker_id, hydrates=not skip_hydrate),
-            server_properties_seed=seed,
-        )
+        try:
+            outcome = await self.control_plane.start(
+                worker_id=worker_id,
+                server_id=server_id,
+                server_type=server.server_type,
+                jar_relpath=_DEFAULT_JAR_RELPATH,
+                minecraft_version=server.mc_version,
+                memory_limit_bytes=memory_limit_bytes,
+                cpu_millis=cpu_millis,
+                edits=owed.carried(worker_id, hydrates=not skip_hydrate),
+                server_properties_seed=seed,
+            )
+        except WorkerUnavailableError:
+            if not skip_hydrate:
+                await _record_unanswered_launch(self.uow, server_id, worker_id, owed)
+            raise
         if skip_hydrate and is_working_set_absent_refusal(outcome):
             # The Worker refused the start because the working set this launch was told
             # to reuse is not on its disk. That refusal is the only launch-time evidence
@@ -3104,7 +3285,7 @@ class StopServer:
                     server_id, worker_id
                 )
                 if cleared:
-                    await _record_final_snapshot(self.uow, server, snapshot)
+                    await _record_final_snapshot(self.uow, server, worker_id, snapshot)
                 await self.uow.commit()
         if cleared:
             _reflect_release(server, snapshot)
@@ -3919,7 +4100,7 @@ class StopServer:
                     observe_unknown_at=unknown_at,
                 )
                 if cleared:
-                    await _record_final_snapshot(self.uow, server, snapshot)
+                    await _record_final_snapshot(self.uow, server, worker_id, snapshot)
                 await self.uow.commit()
             # Mutate the entity only when the guarded write landed.
             if cleared:
@@ -3947,7 +4128,9 @@ class StopServer:
                         server_id, worker_id, observed_at=server.observed_at
                     )
                     if cleared:
-                        await _record_final_snapshot(self.uow, server, snapshot)
+                        await _record_final_snapshot(
+                            self.uow, server, worker_id, snapshot
+                        )
                     await self.uow.commit()
         if cleared:
             _reflect_release(server, snapshot)
@@ -4267,6 +4450,7 @@ class StopServer:
                         await _record_final_snapshot(
                             self.uow,
                             server,
+                            worker_id,
                             _FinalSnapshot(
                                 published=outcome.success,
                                 failure=_final_snapshot_failure(worker_id, outcome),
@@ -4429,6 +4613,8 @@ class RestartServer:
     uow: UnitOfWork
     control_plane: ControlPlane
     clock: Clock
+    # The store's generation once a restart succeeded, for the files it wrote.
+    store_generation: StoreGenerationReader
     # The RCON password of the server.properties seed each restart carries.
     token_generator: Callable[[], str] = field(default=new_rcon_password)
     # The ``server.public_base_url`` the seed's resource-pack URL is built on.
@@ -4546,7 +4732,9 @@ class RestartServer:
             raise _dispatch_failure(
                 server_id=server_id, kind="RestartServer", outcome=outcome
             )
-        await _record_written_on_worker(self.uow, server_id, worker_id, owed)
+        await _record_written_on_worker(
+            self.uow, self.store_generation, community_id, server_id, worker_id, owed
+        )
         return server
 
 
