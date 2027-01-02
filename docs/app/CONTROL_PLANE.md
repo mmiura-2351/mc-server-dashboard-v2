@@ -1231,7 +1231,8 @@ Notes:
   comes after the reservation check passed, and with a verdict already
   recorded before the check for a container the Worker does not track. The
   API also marks the server torn on that Worker (`working_set_torn_worker_id`,
-  Section 7). While the mark stands, no start of the server is sent to any
+  Section 7), best effort: a write that fails is only logged, and the Worker's
+  next such refusal, or its next registration, marks it again. While the mark stands, no start of the server is sent to any
   Worker, so the next placement cannot start the world on a second host; only
   a platform administrator clears it. A user start goes back to `stopped`.
   `FILE_ACCESS_DENIED`

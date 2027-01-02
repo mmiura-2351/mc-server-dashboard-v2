@@ -264,13 +264,14 @@ class ArchiveTooLargeError(StorageError):
 
 
 class IncompleteTransferError(StorageError):
-    """A snapshot commit was attempted without a proven-complete transfer.
+    """A snapshot commit found no staged files to publish.
 
-    ``commit_snapshot`` refuses to publish a staging area that the data plane has
-    not signalled complete (STORAGE.md Section 4.1); publishing a partial copy is
-    the exact defect the atomic-publish protocol forbids (FR-DATA-6).
+    ``commit_snapshot`` refuses a staging area that is missing or empty. It cannot
+    tell whether the transfer was complete: the snapshot endpoint's count of the
+    streamed bytes against ``Content-Length`` is that gate (STORAGE.md Sections 4.1
+    and 8), which keeps a partial copy from being published (FR-DATA-6).
 
-    The same gate also refuses an *empty* staging area even when the transfer
+    An *empty* staging area is refused even when the transfer
     completed cleanly: a worker packing an empty working set is a bug signal,
     never a valid snapshot. The snapshot endpoint surfaces this as
     ``400 empty_snapshot`` (STORAGE.md Section 8).

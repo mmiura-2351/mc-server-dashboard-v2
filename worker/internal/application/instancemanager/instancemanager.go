@@ -2165,14 +2165,14 @@ func (m *Manager) snapshotBody(ctx, cmdCtx context.Context, cmd session.Command,
 		if treeDurable && m.recordGenerationIfUnchanged(ctx, pin, workingDir, cmd.ServerID, gen) {
 			declaredGeneration = &gen
 		}
-		// GC the displaced tree a prior hydrate kept aside: a successful
-		// publish proves the store now holds (and supersedes) this server's world, so the
-		// recovery copy is no longer needed.
+		// GC the displaced tree a prior hydrate kept aside. A successful publish
+		// does not prove the store holds that tree's world, which can hold play the
+		// store never got: the sweep compares nothing and deletes it anyway
+		// (STORAGE.md Section 4.6).
 		//
-		// Conditional on the same identity pin as the stamp above: what the
-		// success supersedes is the tree this snapshot PACKED, so once a concurrent
-		// hydrate has replaced that tree the proof no longer covers whatever now sits at
-		// .displaced-<id> — which is that hydrate's own recovery copy. Checked against the
+		// Conditional on the same identity pin as the stamp above: once a concurrent
+		// hydrate has replaced the tree this snapshot PACKED, whatever now sits at
+		// .displaced-<id> is that hydrate's own recovery copy. Checked against the
 		// pin directly rather than against the stamp's return value: that value is also
 		// false for an ordinary marker-write I/O error, which is no reason to decline the
 		// GC. The tradeoff is stated in STORAGE.md Section 4.6 — the sweep sometimes
@@ -3604,9 +3604,9 @@ func (m *Manager) removeScratch(serverID string) {
 	// so an ordinary SIGTERM reaches the window a crash reaches there.
 	m.sweepHydrateLeftovers(serverID)
 	m.dropScratchDir(serverID)
-	// The successful stopped-id snapshot proves the store supersedes this server's
-	// world, so a displaced tree a prior hydrate kept aside for recovery
-	// is now redundant and reclaimed alongside the scratch. No identity re-check is
+	// A displaced tree a prior hydrate kept aside for recovery is reclaimed
+	// alongside the scratch. The successful stopped-id snapshot does not prove the
+	// store holds that tree's world (STORAGE.md Section 4.6). No identity re-check is
 	// passed: this path holds the per-id reservation, so no hydrate can park a fresh
 	// recovery copy in the slot mid-sweep.
 	//
@@ -3682,8 +3682,9 @@ func (m *Manager) dropScratchDir(serverID string) {
 }
 
 // sweepDisplaced removes the .displaced-<id> tree a prior hydrate moved aside for
-// recovery. It runs on the next SUCCESSFUL snapshot for the id — the
-// moment the store provably supersedes the displaced world. The name matches
+// recovery. It runs on the next SUCCESSFUL snapshot for the id. That success does
+// not prove the store holds the displaced world, which can hold play the store never
+// got; the sweep compares nothing (STORAGE.md Section 4.6). The name matches
 // datatransfer.displacedDir exactly
 // (".displaced-<id>"), so only this id's displaced tree is touched. Best-effort: a
 // failure is ignored (the leftover is wasted disk, never a correctness problem). A
@@ -3705,7 +3706,8 @@ func (m *Manager) dropScratchDir(serverID string) {
 // ReclaimInterruptedDisplacedSweeps removes at the next Worker boot.
 //
 // The function itself removes nothing unconditionally; the CALLERS establish that the
-// success really does supersede the tree being removed, and they do it differently. The
+// tree being removed was displaced before the tree the snapshot packed, not parked by a
+// hydrate racing it, and they do it differently. The
 // stopped-id caller (removeScratch) holds a per-id reservation, so no hydrate can be
 // racing it and it passes a nil stillPinned. The running-id caller takes no
 // reservation, so it gates this call on the working-dir identity pin instead (the
@@ -3713,8 +3715,8 @@ func (m *Manager) dropScratchDir(serverID string) {
 // dropped stream's snapshot can still succeed after a NEW stream re-placed the server
 // here and hydrated it, and the .displaced-<id> it would sweep is then that hydrate's
 // recovery copy — a tree this snapshot never published, holding the published state
-// plus whatever the world progressed since its PACK — rather than a world the success
-// supersedes.
+// plus whatever the world progressed since its PACK — rather than the tree displaced
+// before the one this snapshot packed.
 //
 // RE-CHECK AFTER THE RENAME, because the caller's gate alone cannot cover
 // what the rename takes. The pin keeps passing right up to the moment the racing hydrate

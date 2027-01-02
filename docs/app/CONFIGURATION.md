@@ -168,7 +168,10 @@ config file and in an environment variable that names a section of the tables
 below: `MCD_API_SERVER__TYPO` stops it with `server.typo: Extra inputs are not
 permitted`. Any other `MCD_API_*` variable, such as `MCD_API_TYPO` or
 `MCD_API_NOSUCH__KEY`, is ignored, because the environment is shared and may
-legitimately carry unrelated prefixed names.
+legitimately carry unrelated prefixed names. The Worker and the relay read only
+the variable named for each of their keys and ignore every other name, with no
+warning: `MCD_WORKER_DRIVER__CONTAINER__GAME_BIND_IP`, spelt the API's way, leaves
+`driver.container.game_bind_ip` at its default.
 
 The API's outbound catalog fetches — the Minecraft version manifests and server
 JARs (Mojang, PaperMC, Fabric, Forge, NeoForge) and the plugin catalogs (Modrinth,
@@ -250,7 +253,9 @@ Selection follows one pattern: a **selector key** names the adapter for a Port,
 and **adapter-specific keys** configure the chosen adapter. The wiring layer
 reads the selector, constructs that adapter, and binds it to the Port
 (ARCHITECTURE.md Section 2.1). An unknown adapter name is a fatal startup error
-(Section 2). Keys for non-selected adapters are ignored.
+(Section 2). Keys for non-selected adapters are not used, but the API still
+validates them: with `storage.backend = fs`, `storage.object.retry_max_attempts = 0`
+stops it at startup.
 
 | Port (ref.) | Selector key | Adapter choices | Side |
 |---|---|---|---|
@@ -407,8 +412,8 @@ it.
 | `storage.object.retry_max_attempts` | `5` | | Total attempts (initial + retries) the object-store client makes per operation under botocore's `standard` retry mode (capped exponential backoff), set explicitly rather than inheriting botocore's default retry mode. Must be at least 1 (`1` disables retries). |
 | `storage.object.seaweedfs_volume_url` | — | | Base URL of the SeaweedFS volume server's HTTP port. The API reads its `GET /status` at startup and then once a minute for the free space of the store's filesystem, which the admin Overview shows (STORAGE.md Section 7.5). Read only when `storage.backend = object`. Unset or blank, the object store's capacity is not measured, as a generic S3 store cannot be. The bundled `compose.yaml` pins it to `http://seaweedfs:8080`. |
 
-Only the keys for the selected `storage.backend` are read; the rest are ignored
-(Section 4). The authoritative per-backend key list and the atomic-snapshot
+Only the keys for the selected `storage.backend` are used; the rest are still
+validated, and a bad value stops the API at startup (Section 4). The authoritative per-backend key list and the atomic-snapshot
 publish behaviour (REQUIREMENTS.md FR-DATA-6) live in STORAGE.md.
 
 **Connection-pool sizing and the lifecycle lock.** Every at-rest-gated
@@ -1007,7 +1012,7 @@ missing, per the secret-blank rule above).
 | `relay.tunnel_port` | `25665` | | The relay container's published tunnel-listener host port ([`RELAY.md`](RELAY.md) Section 13): the Worker dial-back tunnel endpoint. When the relay is enabled the allocator excludes it like `relay.game_port`. Must be 1..65535. |
 | `relay.bedrock_enabled` | `false` | | Bedrock ingress capability. With `relay.enabled`, a server is Bedrock-joinable while it loads a Geyser: a copy that is enabled and whose side is not `client` (issue #5867). Such a copy -- via an install, a catalog install, an enable, a side change, a ZIP import, a modpack or a backup restore -- allocates the server's `bedrock_port` from the dedicated UDP window (Section 5.8), and so does the API's start for a server without one. Server responses surface `bedrock_address` / `bedrock_port`, and a start opens the tunnel, only while the server is joinable: with every copy disabled or client-only the port stays allocated, but the fields go null and no tunnel opens. `GET /api/meta` reports the combined gate as `bedrock_enabled`. Off: nothing is allocated, the fields stay null, and no tunnel opens for a port allocated earlier. |
 | `relay.bedrock_tunnel_port` | `25675` | | The relay container's published Bedrock tunnel (QUIC) **UDP** listener host port. When the Bedrock gate is on, the allocator excludes it from the assignable Bedrock window like `relay.game_port` / `relay.tunnel_port`. Must be 1..65535. |
-| `relay.session_retention_days` | `90` | | `game_session` prune window in days ([`RELAY.md`](RELAY.md) Section 8). The prune runs hourly, the first time after a random delay of up to 600 seconds from startup. Must be positive. |
+| `relay.session_retention_days` | `90` | | `game_session` prune window in days ([`RELAY.md`](RELAY.md) Section 8). The prune runs hourly, the first time after a random delay of up to 600 seconds from startup, and only while `relay.enabled` is on: with the relay off, no row is pruned. Must be positive. |
 
 ### 5.14 General scheduler
 
@@ -1278,7 +1283,7 @@ FR-WRK-1); these feed the API's greedy placement filter (FR-WRK-3).
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
 | `worker.drivers` | *(required)* | | `ExecutionDriver` set this Worker offers (Section 4). `container` is the only shipped driver and it requires `driver.container.images`, so there is no zero-config default: the set must be supplied and must be non-empty. Advertised as a capability. |
-| `worker.max_servers` | `0` | | Free-capacity hint for placement; `0` means "no advertised cap" at this scale. |
+| `worker.max_servers` | `0` | | Cap on the servers placement puts on this Worker: once its assigned servers meant to run, plus its placements in flight, reach the cap, placement leaves it out. `0` means no cap. |
 
 The concrete capability message on the wire is defined in `proto/`; this
 section fixes only what the operator configures.

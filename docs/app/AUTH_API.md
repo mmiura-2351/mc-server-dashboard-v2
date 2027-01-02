@@ -586,9 +586,10 @@ successor. Each such revocation re-stamps the rotated predecessors of the
 sessions it ends to its own cause, so none of those is graced or taken for theft
 afterwards. The session that "revoke all others" keeps is still alive, so its
 rotated predecessors only lose the grace (`rotated_ungraced`): a reuse of one is
-theft at any time. The one the caller named in `refresh_token` keeps what is
-left of its grace (Section 7). Otherwise a thief who refreshed first could keep
-that session and have the victim's next refresh answered as an ordinary sign-out. The
+theft at any time. Otherwise a thief who refreshed first could keep
+that session and have the victim's next refresh answered as an ordinary sign-out.
+The one the caller named in `refresh_token` keeps what is left of its grace
+(Section 7). The
 grace-window predecessor is **not** re-revoked, so repeated reuse cannot roll the window forward and keep a leaked token alive.
 
 **Logout revokes the rotation chain.** Every refresh token belongs to the
