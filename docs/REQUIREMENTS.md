@@ -60,9 +60,10 @@ can be added later without a rewrite:
 
 ### 1.2 Repository topology
 
-The system ships as a **monorepo** containing `api/`, `worker/`, a shared
-`proto/` package (the gRPC/protobuf control-plane contract), and `webui/` (the
-Web UI — see docs/ui/WEBUI_SPEC.md). A single repo keeps the API and Worker in
+The system ships as a **monorepo** containing `api/`, `worker/`, `relay/` (the
+game-ingress relay — see docs/app/RELAY.md), a shared `proto/` package (the
+gRPC/protobuf control-plane contract), and `webui/` (the Web UI — see
+docs/ui/WEBUI_SPEC.md). A single repo keeps the API and Worker in
 lock-step on the shared protocol so a contract change and both sides land in
 one change set, and keeps the UI in lock-step with the API surface it consumes.
 
@@ -163,7 +164,10 @@ Planned, not implemented:
    members, and all resources. Seeded as a preset role on Community creation.
 3. **Community member (custom roles)** — any user in a Community whose
    capabilities are defined by the Community's roles plus any resource grants.
-4. **Unauthenticated client** — may only reach authentication endpoints.
+4. **Unauthenticated client** — may only reach the authentication endpoints,
+   the web UI's static files, and the unauthenticated endpoints that
+   [docs/app/SECURITY.md](app/SECURITY.md) Section 5 lists: the two health
+   probes, the resource-pack download, and the API docs when enabled.
 
 A single user account may simultaneously be a member of multiple Communities,
 holding different roles in each, and may also be a platform administrator.
@@ -385,9 +389,11 @@ Requirements:
   which, and no other Worker is tried.
 - FR-WRK-4: Workers are stateless and replaceable. If a Worker disconnects, its
   servers are marked `unknown` (a crashed one stays `crashed`), and a running
-  one stays assigned to it. If it does not come back, an operator stop and then
-  a start moves each server to another eligible Worker after hydrate from
-  authoritative storage, except a server pinned to that Worker (FR-WRK-3),
+  one stays assigned to it. If it does not come back, an operator stop answers
+  `503` and releases nothing; a second stop, or the reconciler once its grace
+  lapses, releases the server without a final snapshot, and a start then moves
+  it to another eligible Worker after hydrate from authoritative storage,
+  except a server pinned to that Worker (FR-WRK-3),
   which moves only once a platform administrator changes its pin
   ([docs/app/CONFIGURATION.md](app/CONFIGURATION.md) Section 5.6). Whether the
   API should move them automatically is an open decision.
@@ -510,7 +516,9 @@ the snapshot and gives up what that snapshot would have saved.
   is the ordered set of `backup` rows with `source = scheduled`. A scheduled
   backup that fails does not retry on every scheduler tick: it gets the runner's
   bounded retry (one, ~30 minutes later) plus an operator notification, then
-  waits for the next occurrence. Each backup schedule carries a "back up only
+  waits for the next occurrence. One that failed because the working set is
+  corrupt or too large to archive gets the notification but no retry, which
+  would meet the same fault. Each backup schedule carries a "back up only
   while the server is running" option (on by default): an occurrence that finds
   the server stopped is recorded as a `skipped` run, not archived; turning it
   off backs up a stopped server too. A scheduled backup of a stopped server whose
@@ -597,9 +605,14 @@ the snapshot and gives up what that snapshot would have saved.
 - NFR-AVAIL-2: API-tier outage stops control operations but must not corrupt
   authoritative Storage.
 - NFR-SEC-1: Workers authenticate to the API; the control channel is
-  authenticated and encrypted (mTLS/TLS).
-- NFR-SEC-2: All authorization decisions are enforced server-side via the
-  `PermissionChecker` Port.
+  authenticated and encrypted with server-side TLS. The shipped compose stack
+  runs it in plaintext on its private network, by owner decision
+  ([docs/app/CONTROL_PLANE.md](app/CONTROL_PLANE.md) Section 2).
+- NFR-SEC-2: All authorization decisions are enforced server-side. Community
+  operation permissions are decided via the `PermissionChecker` Port; the
+  platform-admin axis (FR-AUTHZ-5) is decided on the user's administrator
+  flag, and the global resource-pack library has rules of its own
+  ([docs/ui/WEBUI_SPEC.md](ui/WEBUI_SPEC.md) Section 2.5).
 - NFR-SEC-3: Secrets are read from configuration/environment, never hard-coded.
 - NFR-OBS-1: Logs are structured (machine-parseable), carry a correlation ID per
   request/operation so a flow can be traced end to end, and mask sensitive fields
@@ -638,7 +651,7 @@ The requirement-level design questions and their decisions:
 | 4 | Snapshot interval policy | **Periodic default + per-server override + event-driven** (graceful stop, on-demand backup). | FR-DATA-7 |
 | 5 | Transport | **gRPC bidirectional stream** for the control plane; **API-terminated HTTP** for the bulk data plane. | 5.1, 5.2 |
 | 6 | Worker placement | **Resource-aware, advisory**: capability filter, then commit-based memory gate (hard, OOM-enforced) and CPU least-loaded rank (soft, oversubscribed) against advertised `HostResources`; `NoEligibleWorker` if memory cannot fit. A server whose last stop left its working set on a Worker without a final snapshot (`final_snapshot_failure`) goes ahead of the ranking to that Worker when it passes the filters and a start there would run that working set without a hydrate. Placement is isolated so a richer scheduler can replace it. **Automatic by default; a platform admin may pin a server to one Worker**, and a pinned server is placed only there (a strict pin: `409 pinned_worker_unavailable` instead of a fallback). | FR-WRK-3 |
-| 7 | Repository topology | **Monorepo** (`api/`, `worker/`, shared `proto/`). | 1.2 |
+| 7 | Repository topology | **Monorepo** (`api/`, `worker/`, `relay/`, shared `proto/`, `webui/`). | 1.2 |
 | 8 | Platform-admin authentication | **Same identity system + administrator role/flag.** | FR-AUTH-6 |
 | 9 | Quotas | **Deferred**; the Community data model leaves room for optional limit fields (reserved, unused). | Appendix B |
 

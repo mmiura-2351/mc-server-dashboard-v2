@@ -3415,7 +3415,10 @@ This is what keeps the guard's same-Worker allowance safe. A publish whose base
 is older than the store's generation is let through when the store's marker
 names the same Worker as its publisher, and that is safe while the Worker's
 scratch descends from the world `current` holds: it holds unless a hydrate of an
-older generation replaced the scratch since. The lags that reach the allowance:
+older generation replaced the scratch since, or the Worker's host lost power after
+a pack and before the Worker made the packed tree durable
+([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1). The lags that reach the
+allowance:
 
 - A lost publish response. The Worker's marker reads the generation before,
   but its scratch is the tree it published, or newer. The commit stamps the

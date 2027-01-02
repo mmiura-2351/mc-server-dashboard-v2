@@ -263,7 +263,9 @@ class BackupArchiveStore(abc.ABC):
         ``backups/`` for the caller to prune separately. Packing is mandatory and
         fail-closed — a pack failure leaves the working set intact and the error
         propagates, so a failed delete never silently loses the latest stored
-        state. A server with no published snapshot is a no-op (nothing to pack).
+        state. A server with no published snapshot has nothing to pack, but the
+        prune still runs: Storage clears any leftover working-set tree and
+        advances the generation.
 
         ``fence`` is the caller's lifecycle-lock check, awaited
         under the store's per-server lock after the pack and before anything is
