@@ -3181,7 +3181,7 @@ anything: a store that went away holds no `current` to pack and no archive to
 keep, as if the server had never published, and the delete would drop the rows
 and leave the world and the archives in the store with no `final.tar.gz` and
 no kept-archive record (Section 2.1). While the marker does not name this
-database's installation, or cannot be read back, the restore writes no
+database's installation, or is missing, the restore writes no
 verdict, the delete removes nothing and keeps the rows, and both answer 503
 `storage_unavailable`. A WARNING in the API log names the marker's refusal.
 Both go on once the store is back: the backup restores, and a repeat of the
