@@ -33,32 +33,51 @@ that held an attachment and only then locked the server would deadlock with it.
 What the launch paths do with the owed files:
 
 - a start (operator or schedule), and the reconciler's placement of an unassigned
-  server (``place_and_start``), regenerate them in the store from the *current*
-  union before the hydrate (:func:`regenerate_pending_group_files`). That write
-  advances the working-set generation like any at-rest edit, so a Worker still
-  holding the pre-edit scratch hydrates instead of booting it. A start that finds
-  the store's file already current writes nothing, and may then run on the
-  working set its Worker holds, which a stop whose final snapshot failed left. It
-  carries the files on the launch command, as the launches on the Worker below do;
+  server (``place_and_start``), regenerate the files of the marks in the store
+  from the *current* union before the hydrate
+  (:func:`regenerate_pending_group_files`). That write advances the working-set
+  generation like any at-rest edit, so a Worker still holding the pre-edit scratch
+  hydrates instead of booting it. A start that finds the store's file already
+  current writes nothing, and may then run on the working set its Worker holds,
+  which a stop whose final snapshot failed left. Either way it carries the owed
+  files on the launch command, as the launches on the Worker below do, and the
+  marks clear once the Worker answers that the launch succeeded;
 - an in-place restart (``RestartServer``) and the reconciler's re-dispatch onto
   the Worker that still holds the server (``redispatch_start``) relaunch the
   Worker's own working set, which may be newer than the store. They write nothing
   to the store and force no hydrate: they carry the owed files on the launch
   command (:func:`render_pending_group_files`), and the Worker writes them into
-  that working set before the process starts. The marks clear once the Worker
-  answers that the launch succeeded;
+  that working set before the process starts. Once the Worker answers that the
+  launch succeeded, the marks clear and each marked file is recorded as
+  unpublished, held by that Worker (:class:`UnpublishedGroupFile`);
 - a start or placement whose hydrate the Worker refuses because it already runs
   the server keeps it there and launches nothing. The instance's snapshots publish
   its own files over the regenerated ones, so the start owes them again: the marks
   it read, and every file a group manages.
 
+**Unpublished files.** A file a launch wrote into a Worker's working set reaches
+the store only with a snapshot of that set. Until one publishes, the store holds the
+older copy, and a start hydrates it when a write at rest moved the store past the
+Worker's set, when it starts on another Worker, or when the Worker lost the set. So
+a launch carries an unpublished file as it carries a marked one, over any working
+set that may not hold it, and no start writes it to the store, which would make a
+start on that Worker hydrate over the newer set. The record names the Worker whose
+set holds the file: a launch that reuses that set does not carry it, so the launch
+keeps what the game changed in the file since (:meth:`OwedGroupFiles.carried`). A
+snapshot that publishes clears the records: the stop's final snapshot all of them, a
+snapshot of a running server the ones it read before it was taken. So does an
+at-rest write of the file while no group of its kind is attached.
+
 The mark is what tells a file a group change made stale from one no group ever
-managed. A server with no mark keeps its ``ops.json`` / ``whitelist.json``
-exactly as the game and the operator left them. A change that removes a server's
-last group of a kind and writes the empty list at rest clears that mark, and so
-does a Files write of the file at rest while no group of the kind is attached
-(:func:`clear_marks_of_unmanaged_files`): a file saved after either is the one the
-next start launches. While a group of the kind is attached, only a launch clears it.
+managed. A server with no mark and no unpublished file keeps its ``ops.json`` /
+``whitelist.json`` exactly as the game and the operator left them. A change that
+removes a server's last group of a kind and writes the empty list at rest clears
+that mark, and so does a Files write of the file at rest while no group of the
+kind is attached (:func:`clear_marks_of_unmanaged_files`): a file saved after
+either is the one the next start launches. So does such a change that finds the
+store's file already empty and writes nothing, unless an unpublished file of the
+kind is recorded. While a group of the kind is attached, only a launch clears the
+mark.
 
 A backup restore records the mark too, for each kind that has a group attached
 when it runs, since it republishes the backup's files. It writes no file, so the
@@ -107,6 +126,7 @@ from mc_server_dashboard_api.servers.domain.groups import (
     PendingGroupSync,
     Player,
     PlayerGroup,
+    UnpublishedGroupFile,
     merge_players,
     render_ops_json,
     render_whitelist_json,
@@ -120,6 +140,7 @@ from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
+    WorkerId,
 )
 
 _logger = logging.getLogger(__name__)
@@ -496,8 +517,11 @@ async def _sync_server_file(
     While a group of ``kind`` is still attached, a successful write leaves the mark
     standing: a launch clears it, and a start writes nothing when it finds the file
     already current. Once none is, the file holds the empty list it is owed and no
-    group manages it any more, so the write clears the mark
-    (:func:`clear_marks_of_unmanaged_files`).
+    group manages it any more, so the mark is cleared
+    (:func:`clear_marks_of_unmanaged_files`), whether or not the file had to be
+    written. When nothing was written and a launch wrote the file into a Worker's
+    working set only (:class:`UnpublishedGroupFile`), the mark stays: a start that
+    skips its hydrate on that Worker would otherwise run the Worker's copy.
 
     The per-server lifecycle lock is held across the at-rest check and the Storage
     write, so a concurrent ``StartServer`` cannot flip desired=running between
@@ -522,7 +546,8 @@ async def _sync_server_file(
             )
         except ServerFileNotFoundError:
             current = None
-        if current != content:
+        landed = current != content
+        if landed:
             # The at-rest write relies on the lifecycle lock.
             await lock.ensure_held()
             # ops.json or whitelist.json: a fixed root name the member-name rule
@@ -534,11 +559,13 @@ async def _sync_server_file(
                 content=content,
             )
         if not groups:
-            await clear_marks_of_unmanaged_files(uow, server_id, [kind.target_file])
+            await clear_marks_of_unmanaged_files(
+                uow, server_id, [kind.target_file], landed=landed
+            )
 
 
 async def clear_marks_of_unmanaged_files(
-    uow: UnitOfWork, server_id: ServerId, written: Iterable[str]
+    uow: UnitOfWork, server_id: ServerId, written: Iterable[str], *, landed: bool = True
 ) -> None:
     """Clear the marks of the player files just written at rest that no group manages.
 
@@ -547,8 +574,17 @@ async def clear_marks_of_unmanaged_files(
     list once a kind's last group is gone, and a Files save, upload, rollback or
     rename onto the file. A root ``ops.json`` / ``whitelist.json`` among them, whose
     kind has no group attached, now holds what the next start is to launch, so the
-    regeneration it was owed is dropped. One with a group attached keeps its mark:
-    the next start regenerates it.
+    regeneration it was owed is dropped, and so is the record of a copy a launch
+    wrote into a Worker's working set only: the write moved the store past that
+    set, so every start hydrates. One with a group attached keeps both: the next
+    start regenerates it.
+
+    ``landed`` is ``False`` for a group sync that found the file already holding
+    the empty list and wrote nothing. The regeneration is dropped all the same,
+    unless a launch wrote the file into a Worker's working set and no snapshot has
+    published it: the store did not move, so a start on that Worker may skip its
+    hydrate and run that copy, and only a marked file rides such a start
+    (:meth:`OwedGroupFiles.carried`). The mark and the record then both stay.
 
     The marks are read BEFORE the groups and cleared only while they carry the token
     read, as :func:`render_pending_group_files` does, so an attach committed meanwhile
@@ -565,25 +601,86 @@ async def clear_marks_of_unmanaged_files(
             for mark in await uow.groups.list_sync_pending(server_id)
             if mark.kind in kinds
         ]
-        unmanaged = [
-            mark
-            for mark in marks
-            if not await uow.groups.list_groups_for_server_kind(server_id, mark.kind)
+        unpublished = [
+            record
+            for record in await uow.groups.list_unpublished(server_id)
+            if record.kind in kinds
         ]
+        if not landed:
+            # Nothing moved the store past a Worker's copy: keep what owes it.
+            kept = {record.kind for record in unpublished}
+            marks = [mark for mark in marks if mark.kind not in kept]
+            unpublished = []
+        unmanaged = {
+            kind
+            for kind in {mark.kind for mark in marks}
+            | {record.kind for record in unpublished}
+            if not await uow.groups.list_groups_for_server_kind(server_id, kind)
+        }
         if unmanaged:
-            await uow.groups.clear_sync_pending(server_id, unmanaged)
+            await uow.groups.clear_sync_pending(
+                server_id, [mark for mark in marks if mark.kind in unmanaged]
+            )
+            await uow.groups.clear_unpublished(
+                server_id,
+                [record for record in unpublished if record.kind in unmanaged],
+            )
             await uow.commit()
+
+
+@dataclass(frozen=True)
+class OwedGroupFiles:
+    """The player files a launch of one server owes, read in one unit of work.
+
+    ``marks`` are the group changes the store does not hold yet
+    (:class:`PendingGroupSync`). ``unpublished`` are the files a launch wrote into
+    a Worker's working set that no snapshot has published
+    (:class:`UnpublishedGroupFile`). ``kinds`` are the kinds of both, and
+    ``edits[i]`` is the file of ``kinds[i]``: the current union of the server's
+    attached groups of that kind.
+    """
+
+    marks: list[PendingGroupSync]
+    unpublished: list[UnpublishedGroupFile]
+    kinds: list[GroupKind]
+    edits: list[FileEdit]
+
+    def carried(self, worker_id: WorkerId, *, hydrates: bool) -> list[FileEdit]:
+        """The files a launch on ``worker_id`` carries, for it to write first.
+
+        Every owed file, but one that is only unpublished when the launch reuses
+        the working set ``worker_id`` holds and its record names that Worker: that
+        set holds the file as the last launch there wrote or kept it, with whatever
+        the game changed since, such as an operator added with ``/op``. A group
+        change made while a Worker holds the server leaves a mark, which only the
+        success of a launch carrying it clears, and one made at rest that leaves no
+        mark writes the store, which makes every start hydrate. A launch that
+        hydrates carries every owed file: the store holds an older copy.
+        """
+
+        if hydrates:
+            return list(self.edits)
+        kept = {
+            record.kind for record in self.unpublished if record.worker_id == worker_id
+        } - {mark.kind for mark in self.marks}
+        return [
+            edit
+            for kind, edit in zip(self.kinds, self.edits, strict=True)
+            if kind not in kept
+        ]
 
 
 async def render_pending_group_files(
     uow: UnitOfWork, server_id: ServerId
-) -> tuple[list[PendingGroupSync], list[FileEdit]]:
+) -> OwedGroupFiles:
     """Render the files ``server_id`` is owed, and the marks they answer.
 
-    Run inside the caller's unit of work. Each file is the current union of the
-    server's attached groups of its kind; ``edits[i]`` is the file of ``marks[i]``.
-    The caller clears the marks once the file has reached the working set the
-    server launches.
+    Run inside the caller's unit of work. A kind is owed while it has a mark, or
+    while a launch wrote its file into a Worker's working set and no snapshot has
+    published it: the store holds an older copy, which a hydrate would launch. Each
+    file is the current union of the server's attached groups of its kind. The
+    caller clears the marks once the file has reached the working set the server
+    launches.
 
     The marks are read BEFORE the groups. A change that commits after that read
     re-records its mark with a new token, so the caller's clear leaves it standing
@@ -592,16 +689,25 @@ async def render_pending_group_files(
     """
 
     marks = await uow.groups.list_sync_pending(server_id)
+    unpublished: list[UnpublishedGroupFile] = await uow.groups.list_unpublished(
+        server_id
+    )
+    kinds = sorted(
+        {mark.kind for mark in marks} | {record.kind for record in unpublished},
+        key=lambda kind: kind.value,
+    )
     edits = []
-    for mark in marks:
-        groups = await uow.groups.list_groups_for_server_kind(server_id, mark.kind)
+    for kind in kinds:
+        groups = await uow.groups.list_groups_for_server_kind(server_id, kind)
         edits.append(
             FileEdit(
-                rel_path=mark.kind.target_file,
-                content=_render(mark.kind, merge_players(groups)),
+                rel_path=kind.target_file,
+                content=_render(kind, merge_players(groups)),
             )
         )
-    return marks, edits
+    return OwedGroupFiles(
+        marks=marks, unpublished=unpublished, kinds=kinds, edits=edits
+    )
 
 
 async def regenerate_pending_group_files(
@@ -610,8 +716,8 @@ async def regenerate_pending_group_files(
     *,
     community_id: CommunityId,
     server_id: ServerId,
-) -> tuple[list[PendingGroupSync], list[FileEdit]]:
-    """Regenerate the files ``server_id`` is owed; return the marks and the files.
+) -> OwedGroupFiles:
+    """Regenerate the files ``server_id``'s marks owe; return what a launch owes.
 
     The start-time half of the deferred sync. ``StartServer`` calls it inside its
     own transaction, under the lifecycle lock, for a stopped and unassigned
@@ -621,12 +727,17 @@ async def regenerate_pending_group_files(
     answers that the launch succeeded. The files are rendered as
     :func:`render_pending_group_files` says, and returned as it returns them.
 
+    Only the files of a mark are written. A file owed because a launch wrote it
+    into a Worker's working set only is not: that set may be newer than the store,
+    as one a stop whose final snapshot failed leaves, and a write would move the
+    store past it, so a start there would hydrate over it and roll the world back.
+
     A file whose bytes are already the current union is not rewritten: an edit
     made at rest was written then, and a second identical write would advance the
     generation and retain a duplicate version for nothing. The store's file says
-    nothing of the working set a Worker holds, though: one a stop whose final
-    snapshot failed left can still hold the file from before the change. A start
-    that runs on it carries the returned files.
+    nothing of the working set a Worker holds, though, so the launch carries the
+    returned files, for the Worker to write into the working set it runs, hydrated
+    or held, as :meth:`OwedGroupFiles.carried` says.
 
     A storage failure raises :class:`WorkingSetSeedFailedError`, so the start
     fails rather than launching with a file known to be stale. A directory at the
@@ -634,8 +745,11 @@ async def regenerate_pending_group_files(
     retry clears it.
     """
 
-    pending, edits = await render_pending_group_files(uow, server_id)
-    for edit in edits:
+    owed = await render_pending_group_files(uow, server_id)
+    marked = {mark.kind for mark in owed.marks}
+    for kind, edit in zip(owed.kinds, owed.edits, strict=True):
+        if kind not in marked:
+            continue
         try:
             try:
                 current: bytes | None = await file_store.read_file(
@@ -667,4 +781,4 @@ async def regenerate_pending_group_files(
                 exc_info=True,
             )
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
-    return pending, edits
+    return owed

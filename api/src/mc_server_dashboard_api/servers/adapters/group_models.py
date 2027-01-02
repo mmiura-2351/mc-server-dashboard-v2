@@ -1,6 +1,6 @@
 """SQLAlchemy ORM models for player groups (DATABASE.md Section 7).
 
-Four tables, normalized to match the existing relational model (DATABASE.md
+Five tables, normalized to match the existing relational model (DATABASE.md
 Section 2):
 
 - ``player_group`` — the community-scoped group of one ``kind`` (op / whitelist),
@@ -11,6 +11,9 @@ Section 2):
   composite PK; rows cascade when either side is deleted.
 - ``server_group_sync_pending`` — one row per ``(server, kind)`` whose file is owed a
   regeneration at the server's next start; deleted with its server.
+- ``server_group_sync_unpublished`` — one row per ``(server, kind)`` whose file a
+  launch wrote into a Worker's working set and no snapshot has published yet;
+  deleted with its server.
 
 The framework-free domain entity is translated to/from these models in the
 repository. The ``community_id`` / ``server_id`` FKs cascade so deleting a
@@ -114,3 +117,27 @@ class ServerGroupSyncPendingModel(Base):
     )
     kind: Mapped[str] = mapped_column(String, primary_key=True)
     token: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+
+
+class ServerGroupSyncUnpublishedModel(Base):
+    """Row of ``server_group_sync_unpublished``: a file only a Worker's set holds."""
+
+    __tablename__ = "server_group_sync_unpublished"
+    __table_args__ = (
+        CheckConstraint(
+            f"kind IN ({', '.join(repr(v) for v in _GROUP_KINDS)})",
+            name="ck_server_group_sync_unpublished_kind",
+        ),
+    )
+
+    server_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("server.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    kind: Mapped[str] = mapped_column(String, primary_key=True)
+    token: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # No FK, as ``server.assigned_worker_id``.
+    worker_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
