@@ -50,6 +50,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     CommandDispatchError,
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
+    NoEligibleWorkerError,
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import VersionOrigin
@@ -1251,7 +1252,7 @@ class _WorkerSets(FakeControlPlane):
         self.start_answer_lost = False
         self.hydrate_refusal: CommandOutcome | None = None
 
-    def place_on(self, worker_id: WorkerId) -> None:
+    def place_on(self, worker_id: WorkerId | None) -> None:
         self._place_to = worker_id
 
     async def hydrate(
@@ -1730,7 +1731,12 @@ class _AtRestSets(_WorkerSets):
 
 
 async def _stop_whose_answer_is_lost(
-    uow: FakeUnitOfWork, store: _VersionedFileStore, cp: _AtRestSets, server: Server
+    uow: FakeUnitOfWork,
+    store: _VersionedFileStore,
+    cp: _AtRestSets,
+    server: Server,
+    *,
+    accept_eula: bool = False,
 ) -> None:
     # The stop holds the server. The Worker comes back, and the reconciler's
     # stale-stop arm takes the final snapshot again: the set is gone, so it
@@ -1740,7 +1746,16 @@ async def _stop_whose_answer_is_lost(
     await _stop(uow, store, cp).clear_stale_assignment(
         community_id=_COMMUNITY, server_id=server.id, worker_connected=True
     )
-    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    await _start(uow, store, cp)(
+        community_id=_COMMUNITY, server_id=server.id, accept_eula=accept_eula
+    )
+
+
+async def _stop_whose_answer_is_lost_then_eula_accepted(
+    uow: FakeUnitOfWork, store: _VersionedFileStore, cp: _AtRestSets, server: Server
+) -> None:
+    # The start writes eula.txt to the store before anything else.
+    await _stop_whose_answer_is_lost(uow, store, cp, server, accept_eula=True)
 
 
 async def _stop_cut_off_then_start_elsewhere(
@@ -1775,6 +1790,11 @@ async def _crash_capture_whose_answer_is_lost(
     [
         ("remove_player", _stop_whose_answer_is_lost, [_KEPT, _OPPED_IN_GAME]),
         ("detach_group", _stop_whose_answer_is_lost, [_OPPED_IN_GAME]),
+        (
+            "remove_player",
+            _stop_whose_answer_is_lost_then_eula_accepted,
+            [_KEPT, _OPPED_IN_GAME],
+        ),
         ("remove_player", _stop_cut_off_then_start_elsewhere, [_KEPT, _OPPED_IN_GAME]),
         (
             "remove_player",
@@ -1782,7 +1802,13 @@ async def _crash_capture_whose_answer_is_lost(
             [_KEPT, _OPPED_IN_GAME],
         ),
     ],
-    ids=["answer_lost", "answer_lost_group_detached", "cut_off", "crash_capture"],
+    ids=[
+        "answer_lost",
+        "answer_lost_group_detached",
+        "answer_lost_eula_accepted",
+        "cut_off",
+        "crash_capture",
+    ],
 )
 async def test_a_publish_nobody_heard_of_keeps_an_operator_added_in_game(
     by: str,
@@ -1803,6 +1829,72 @@ async def test_a_publish_nobody_heard_of_keeps_an_operator_added_in_game(
     await published_then_started(uow, store, cp, server)
 
     assert json.loads(cp.launched[-1]["ops.json"]) == render_ops_json(in_game)
+
+
+class _RollsBackRecords(FakeUnitOfWork):
+    """A unit of work that rolls the unpublished-file records back on exit.
+
+    The real adapter rolls back what a block wrote after its last commit. This fake
+    applies a write at once, so it puts the records back as that commit left them.
+    """
+
+    async def __aenter__(self) -> _RollsBackRecords:
+        self._committed = dict(self.groups.unpublished)
+        return self
+
+    async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+        self.groups.unpublished = self._committed
+
+    async def commit(self) -> None:
+        await super().commit()
+        self._committed = dict(self.groups.unpublished)
+
+
+@pytest.mark.parametrize("entry", ["start", "place_and_start"])
+async def test_a_start_that_finds_no_worker_after_a_lost_answer_keeps_an_in_game_op(
+    entry: str,
+) -> None:
+    # A restart applies a group change on Worker A, an operator is added in game,
+    # and a whitelist group attached while the server runs is owed. The stop's final
+    # snapshot publishes A's set, but the API never records that it did. A start
+    # writes the owed whitelist.json to the store, then finds no Worker. The next
+    # start launches the published ops.json as the game left it.
+    uow = _RollsBackRecords()
+    store = _VersionedFileStore()
+    cp = _AtRestSets(store)
+    server = await _removed_then_restarted(uow, store, cp, by="remove_player")
+    in_game = render_ops_json([_KEPT, _OPPED_IN_GAME])
+    cp.sets[_WORKER]["ops.json"] = json.dumps(in_game).encode()
+    await _attach_at_rest(uow, store, server, GroupKind.WHITELIST, [_GUEST])
+    cp.lose_answer = True
+    await _stop(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    await _stop(uow, store, cp).clear_stale_assignment(
+        community_id=_COMMUNITY, server_id=server.id, worker_connected=True
+    )
+    if entry == "place_and_start":
+        # A start whose undo failed leaves the intent with no Worker.
+        stored = await uow.servers.get_by_id(server.id)
+        assert stored is not None
+        stored.desired_state = DesiredState.RUNNING
+        uow.servers.seed(stored)
+    use_case = _start(uow, store, cp)
+
+    async def run() -> None:
+        if entry == "start":
+            await use_case(community_id=_COMMUNITY, server_id=server.id)
+        else:
+            await use_case.place_and_start(community_id=_COMMUNITY, server_id=server.id)
+
+    cp.place_on(None)
+    generation = store.generation
+    with pytest.raises(NoEligibleWorkerError):
+        await run()
+    # The refused start wrote the whitelist to the store.
+    assert store.generation == generation + 1
+    cp.place_on(_WORKER)
+    await run()
+
+    assert json.loads(cp.launched[-1]["ops.json"]) == in_game
 
 
 async def _flip_failed_then_started_elsewhere(
