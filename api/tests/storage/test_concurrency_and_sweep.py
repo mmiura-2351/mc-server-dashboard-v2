@@ -10,6 +10,7 @@ authoritative data even with extra orphan snapshots around.
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import shutil
 from collections.abc import Callable, Coroutine
@@ -139,6 +140,68 @@ async def test_sweep_reclaims_crash_leftover_staging_with_no_handle(
     assert not incoming.exists() or not any(incoming.iterdir())
     blob = await drain(recovered.open_hydrate_source(community, server))
     assert read_tar(blob) == {"f": b"LIVE"}
+
+
+async def _begin_snapshot(
+    storage: FsStorage, community: CommunityId, server: ServerId
+) -> Callable[[], Coroutine[Any, Any, object]]:
+    return functools.partial(storage.begin_snapshot, community, server)
+
+
+async def _restore_backup(
+    storage: FsStorage, community: CommunityId, server: ServerId
+) -> Callable[[], Coroutine[Any, Any, object]]:
+    await publish(storage, community, server, {"f": b"BACKED-UP"})
+    key = await storage.create_backup_from_current(community, server)
+    return functools.partial(storage.restore_backup, community, server, key)
+
+
+async def _first_write_file(
+    storage: FsStorage, community: CommunityId, server: ServerId
+) -> Callable[[], Coroutine[Any, Any, object]]:
+    return functools.partial(
+        storage.write_file, community, server, RelPath("f"), b"FIRST"
+    )
+
+
+@pytest.mark.parametrize(
+    "prepare",
+    [
+        pytest.param(_begin_snapshot, id="begin_snapshot"),
+        pytest.param(_restore_backup, id="restore_backup"),
+        pytest.param(_first_write_file, id="first_write_file"),
+    ],
+)
+async def test_sweep_the_moment_a_staging_dir_appears_leaves_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    prepare: Callable[
+        [FsStorage, CommunityId, ServerId],
+        Coroutine[Any, Any, Callable[[], Coroutine[Any, Any, object]]],
+    ],
+) -> None:
+    """The sweep removes every unpinned ``incoming/`` entry, so an operation that
+    stages a directory there pins it before it creates it. A sweep forced right
+    after the directory's creation, before the operation goes on, must leave it.
+    """
+
+    storage = FsStorage(tmp_path)
+    community, server = new_scope()
+    operation = await prepare(storage, community, server)
+
+    survived: list[bool] = []
+    real_mkdir = Path.mkdir
+
+    def mkdir_then_sweep(self: Path, *args: Any, **kwargs: Any) -> None:
+        real_mkdir(self, *args, **kwargs)
+        if self.parent.name == "incoming" and not survived:
+            storage.sweep()
+            survived.append(self.is_dir())
+
+    monkeypatch.setattr(Path, "mkdir", mkdir_then_sweep)
+    await operation()
+
+    assert survived == [True]
 
 
 async def test_sweep_reread_skips_snapshot_made_live_after_pointer_read(

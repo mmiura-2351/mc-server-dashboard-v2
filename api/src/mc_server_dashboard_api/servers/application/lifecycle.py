@@ -1900,16 +1900,17 @@ class StartServer:
         # Unset -> 0, so the Worker driver applies its default CPU weight.
         cpu_millis = cpu_allocation_from_config(server.config) or 0
         # The server.properties seed, from the row's assigned game port, a fresh
-        # RCON password and the URL of the server's pack. The Worker applies it
-        # before the launch: whole when the working set has none, and as its port,
-        # RCON and resource-pack lines over an existing file, so the server binds the
-        # row's port, the password rotates and the pack URL follows the current
-        # public base URL. A row with no assigned port has nothing to seed.
+        # RCON password and the server's pack. The Worker applies it before the
+        # launch: whole when the working set has none, and as its port, RCON and
+        # resource-pack lines over an existing file, so the server binds the row's
+        # port, the password rotates, and the pack keys are the assignment's, the
+        # URL on the current public base URL, or gone when no pack is assigned. A
+        # row with no assigned port has nothing to seed.
         seed = (
             start_properties_seed(
                 game_port=current.game_port,
                 rcon_password=self.token_generator(),
-                resource_pack_url=None if pack is None else pack.url,
+                resource_pack=pack,
             )
             if current.game_port is not None
             else b""
@@ -4467,14 +4468,15 @@ class RestartServer:
             await self.uow.commit()
 
         # A fresh seed, as a start's (``StartServer._launch``), so the restart
-        # rotates the RCON password and writes the current pack URL too. The Worker
-        # applies it instead of the one its start carried. A row with no assigned
-        # port has nothing to seed, and the relaunch applies the start's.
+        # rotates the RCON password and writes the pack keys of the current
+        # assignment too. The Worker applies it instead of the one its start
+        # carried. A row with no assigned port has nothing to seed, and the
+        # relaunch applies the start's.
         seed = (
             start_properties_seed(
                 game_port=server.game_port,
                 rcon_password=self.token_generator(),
-                resource_pack_url=None if pack is None else pack.url,
+                resource_pack=pack,
             )
             if server.game_port is not None
             else b""

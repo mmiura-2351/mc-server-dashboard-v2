@@ -58,7 +58,10 @@ async def refuse_platform_key_change(
     *,
     at_rest: bool,
     seeded: bool,
+    current_pack: ResourcePackProperties | None,
+    incoming_pack: ResourcePackProperties | None,
     written: AbstractSet[str] = frozenset(),
+    as_written: bool = False,
 ) -> None:
     """Raise :class:`PlatformManagedKeyError` when *incoming*, the
     ``server.properties`` a write leaves in place of *current*, changes a
@@ -67,11 +70,14 @@ async def refuse_platform_key_change(
     The first offending key (sorted) names the refusal so the edge can say
     which one is off limits. *at_rest* says *current* is the Storage copy,
     *seeded* that the server has an assigned port, so each of its starts
-    writes its seed over the file first, and *written* names the keys a
+    writes its seed over the file first, *current_pack* and *incoming_pack* the
+    packs whose lines the next start's seed begins with, without the write and
+    with it, each the assigned one or ``None``, and *written* names the keys a
     settings edit or a resource-pack change sets or clears, which every Java
-    must read as written. The comparison parses both files, seconds at 4 MiB of
-    short lines, so it runs on a thread of its own, one for ordinary files and one
-    for large ones (:data:`_SMALL_COMPARE_BYTES`).
+    must read as written: in *incoming* itself too with *as_written*. The
+    comparison parses both files, seconds at 4 MiB of short lines, so it runs
+    on a thread of its own, one for ordinary files and one for large ones
+    (:data:`_SMALL_COMPARE_BYTES`).
     """
 
     small = len(current) + len(incoming) <= _SMALL_COMPARE_BYTES
@@ -84,6 +90,9 @@ async def refuse_platform_key_change(
             at_rest=at_rest,
             seeded=seeded,
             written=written,
+            current_pack=current_pack,
+            incoming_pack=incoming_pack,
+            as_written=as_written,
         ),
     )
     if changed:

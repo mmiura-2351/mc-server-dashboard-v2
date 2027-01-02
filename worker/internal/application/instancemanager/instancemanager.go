@@ -3389,17 +3389,21 @@ const serverPropertiesFile = "server.properties"
 // default for a new file and is never applied to an existing one.
 var seededKeys = []string{"server-port", "enable-rcon", "rcon.port", "rcon.password"}
 
-// resourcePackKey is the server.properties key of the URL a server sends its
-// players for its resource pack. The seed of a server with a pack has a line
-// for it, with the URL the API's current public base URL makes, and a launch
-// takes it from the seed only then: a server with no pack keeps its file's.
-const resourcePackKey = "resource-pack"
+// resourcePackKeys are the server.properties keys of a server's resource pack,
+// the API's too (proto/contract/resource_pack_keys.json). The seed has a line
+// for each one the server's assignment sets, the URL built on the API's current
+// public base URL, and none for a server with no pack. A launch replaces all of
+// them, so the file holds what the assignment says, whatever it held before.
+var resourcePackKeys = []string{"resource-pack", "resource-pack-sha1", "require-resource-pack", "resource-pack-prompt"}
+
+// replacedKeys are the keys whose lines a launch replaces with the seed's.
+var replacedKeys = slices.Concat(seededKeys, resourcePackKeys)
 
 // applyPropertiesSeed writes the launch's seed into the working set's
 // server.properties and returns the game and RCON ports the seed names. With
 // nothing at the name the seed is written whole, as a newly created server's
-// file. Over a regular file the seed's seededKeys lines, and its resourcePackKey
-// line when it has one, replace the file's, and every other line is kept
+// file. Over a regular file the seed's replacedKeys lines replace the file's,
+// a key the seed has no line for goes, and every other line is kept
 // (javaproperties.ReplaceKeys). Anything else at the
 // name -- a link, a FIFO, a directory or a file over the cap, which the server's
 // own code can plant -- refuses the launch SERVER_PROPERTIES_UNREADABLE and is
@@ -3439,11 +3443,7 @@ func (m *Manager) applyPropertiesSeed(ctx context.Context, cmd session.Command, 
 		return 0, 0, fail(cmd.CommandID, session.CommandErrorInternal,
 			fmt.Sprintf("instancemanager: start refused: reading %s to apply its seed: %v", filepath.Join(workingDir, serverPropertiesFile), err))
 	default:
-		keys := seededKeys
-		if _, ok := seed[resourcePackKey]; ok {
-			keys = append(slices.Clip(seededKeys), resourcePackKey)
-		}
-		content = javaproperties.ReplaceKeys(current, cmd.PropertiesSeed, keys)
+		content = javaproperties.ReplaceKeys(current, cmd.PropertiesSeed, replacedKeys)
 	}
 
 	if res := m.writeFile(ctx, cmd.CommandID, cmd.ServerID, serverPropertiesFile, content); !res.Success {

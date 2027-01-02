@@ -3,6 +3,7 @@ package instancemanager
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,20 +16,27 @@ import (
 )
 
 // The seed a start or a restart carries is the server.properties the API renders
-// from the server's assigned game port, a fresh RCON password and the URL of the
-// server's resource pack. These tests pin how the Worker applies it at every
-// launch, a restart's relaunch included: whole when nothing is at the name, as
-// its four port and RCON lines and its resource-pack line over a regular file,
-// and never over anything else.
+// from the server's assigned game port, a fresh RCON password and the server's
+// resource pack. These tests pin how the Worker applies it at every launch, a
+// restart's relaunch included: whole when nothing is at the name, as its four
+// port and RCON lines and its resource-pack lines over a regular file, whose
+// resource-pack keys the seed has no line for go, and never over anything else.
 
 const testSeed = "server-port=30001\nenable-rcon=true\nrcon.port=30002\nrcon.password=secret\n"
 
 // restartSeed is a later seed for the same server, with another password.
 const restartSeed = "server-port=30001\nenable-rcon=true\nrcon.port=30002\nrcon.password=rotated\n"
 
-// packSeed is the seed of a server with a resource pack: its URL under the
-// public base URL the API runs with now, then the four lines.
-const packSeed = "resource-pack=https://mc.example.com/p.zip\n" + testSeed
+// packSeed is the seed of a server with a resource pack: the pack's four lines,
+// its URL under the public base URL the API runs with now, then the port and
+// RCON lines.
+const packSeed = "resource-pack=https://mc.example.com/b.zip\nresource-pack-sha1=bbb\n" +
+	"require-resource-pack=true\nresource-pack-prompt=\"B\"\n" + testSeed
+
+// otherPackLines are the resource-pack lines of another pack, left in the file
+// by a pack change whose write to it did not land.
+const otherPackLines = "resource-pack=http://api:8000/a.zip\nresource-pack-sha1=aaa\n" +
+	"require-resource-pack=false\nresource-pack-prompt=\"A\"\n"
 
 // propertiesProbeDriver records what is at server.properties in the working dir
 // each time an instance is started.
@@ -164,18 +172,29 @@ func TestLaunchAppliesTheSeedToWhatIsAtServerProperties(t *testing.T) {
 			after: testSeed + "motd=mine\n" + testSeed,
 		},
 		{
-			// A file a pack was assigned in under another public base URL: the
-			// seed's resource-pack line replaces the file's, and the pack's
-			// other lines stay.
-			name: "resource-pack line",
+			// A file that holds another pack's lines: the seed's resource-pack
+			// lines replace all four.
+			name: "resource-pack lines",
 			seed: packSeed,
 			plant: func(t *testing.T, path string) {
-				if err := os.WriteFile(path, []byte("resource-pack=http://api:8000/p.zip\nresource-pack-sha1=abc\n"), 0o640); err != nil {
+				if err := os.WriteFile(path, []byte(otherPackLines+"motd=mine\n"), 0o640); err != nil {
 					t.Fatal(err)
 				}
 			},
-			seen:  []string{packSeed + "resource-pack-sha1=abc\n" + packSeed},
-			after: packSeed + "resource-pack-sha1=abc\n" + packSeed,
+			seen:  []string{packSeed + "motd=mine\n" + packSeed},
+			after: packSeed + "motd=mine\n" + packSeed,
+		},
+		{
+			// The file of a server with no pack that still holds a pack's lines:
+			// the seed has none, so they all go.
+			name: "no pack",
+			plant: func(t *testing.T, path string) {
+				if err := os.WriteFile(path, []byte(otherPackLines+"motd=mine\n"), 0o640); err != nil {
+					t.Fatal(err)
+				}
+			},
+			seen:  []string{testSeed + "motd=mine\n" + testSeed},
+			after: testSeed + "motd=mine\n" + testSeed,
 		},
 		{
 			// What the server's own code can put at the name. The
@@ -212,6 +231,24 @@ func TestLaunchAppliesTheSeedToWhatIsAtServerProperties(t *testing.T) {
 				t.Fatalf("server.properties after the start = %q, want %q", got, tt.after)
 			}
 		})
+	}
+}
+
+// The resource-pack keys a launch replaces are the ones the API writes, clears
+// and seeds: both lists are pinned to the shared contract file.
+func TestResourcePackKeysAreTheOnesTheAPIHolds(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "proto", "contract", "resource_pack_keys.json"))
+	if err != nil {
+		t.Fatalf("read the resource-pack keys contract: %v", err)
+	}
+	var contract struct {
+		Keys []string `json:"keys"`
+	}
+	if err := json.Unmarshal(data, &contract); err != nil {
+		t.Fatalf("parse the resource-pack keys contract: %v", err)
+	}
+	if !slices.Equal(resourcePackKeys, contract.Keys) {
+		t.Fatalf("resourcePackKeys = %q, the contract says %q", resourcePackKeys, contract.Keys)
 	}
 }
 
