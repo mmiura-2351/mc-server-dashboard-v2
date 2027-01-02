@@ -12,6 +12,8 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import socket
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -36,6 +38,7 @@ from mc_server_dashboard_api.storage.adapters.object_store import (
     ConditionalPutUnsupportedError,
     ObjectStorage,
     S3Client,
+    S3ClientFactory,
 )
 from mc_server_dashboard_api.storage.domain.errors import (
     NotFoundError,
@@ -45,6 +48,12 @@ from mc_server_dashboard_api.storage.domain.errors import (
     StorageError,
     StorageUnreachableError,
 )
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    CommunityId,
+    RelPath,
+    ServerId,
+)
+from tests.storage.fake_s3 import FakeS3Client, FakeS3Store
 
 
 def _client_error(code: str) -> ClientError:
@@ -1257,6 +1266,136 @@ async def test_short_body_over_a_real_socket_is_translated() -> None:
     finally:
         server.close()
         await server.wait_closed()
+
+
+# An upload to a store that takes the connection and then goes silent. The real
+# client runs one attempt with a budget of 1 s; 5 s leaves room for a loaded host,
+# and a wait with no bound runs into it.
+_SILENT_STORE_WAIT = 5.0
+
+_CREATED = (
+    b"<InitiateMultipartUploadResult><Bucket>bucket</Bucket><Key>k</Key>"
+    b"<UploadId>u</UploadId></InitiateMultipartUploadResult>"
+)
+
+
+@asynccontextmanager
+async def _silent_store(*, read: int = 0) -> AsyncIterator[S3ClientFactory]:
+    """A local S3 endpoint whose first PUT goes silent, and the real client for it.
+
+    The PUT goes silent once its headers are in or, with ``read``, once the
+    endpoint has taken that many bytes of its body. Its small receive buffer keeps
+    the rest of a large body from vanishing into the kernel. Every other request,
+    the multipart create and abort included, is answered as a store that took it.
+    """
+
+    released = asyncio.Event()
+    silent = 1
+
+    async def handle(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        nonlocal silent
+        try:
+            while request := await reader.readline():
+                method, target, _ = request.decode().split(" ", 2)
+                headers: dict[str, str] = {}
+                while (line := await reader.readline()) not in (b"\r\n", b""):
+                    name, _, value = line.decode().partition(":")
+                    headers[name.lower()] = value.strip()
+                goes_silent = method == "PUT" and silent > 0
+                if "expect" in headers and (read or not goes_silent):
+                    writer.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+                if goes_silent:
+                    silent -= 1
+                    await reader.readexactly(read)
+                    await released.wait()
+                    return
+                await reader.readexactly(int(headers.get("content-length", 0)))
+                body = _CREATED if target.endswith("?uploads") else b""
+                writer.write(
+                    b'HTTP/1.1 200 OK\r\nETag: "e"\r\n'
+                    + f"Content-Length: {len(body)}\r\n\r\n".encode()
+                    + body
+                )
+                await writer.drain()
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            writer.close()
+
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    listener.bind(("127.0.0.1", 0))
+    server = await asyncio.start_server(handle, sock=listener)
+    try:
+        yield make_s3_client_factory(
+            endpoint=f"http://127.0.0.1:{listener.getsockname()[1]}",
+            bucket="bucket",
+            access_key="ak",
+            secret_key="sk",
+            connect_timeout=0.5,
+            read_timeout=0.5,
+            retry_max_attempts=1,
+        )
+    finally:
+        released.set()
+        server.close()
+        await server.wait_closed()
+
+
+async def test_a_put_to_a_store_gone_silent_fails_as_an_outage_in_its_budget() -> None:
+    async with _silent_store() as factory, factory() as client:
+        async with asyncio.timeout(_SILENT_STORE_WAIT):
+            with pytest.raises(ObjectStoreUnavailableError) as failed:
+                await client.put_object("communities/k/x", b"x" * 100)
+
+    assert isinstance(failed.value.__cause__, ReadTimeoutError)
+
+
+async def test_a_part_whose_store_goes_silent_mid_body_fails_in_its_budget() -> None:
+    async def one_part() -> AsyncIterator[bytes]:
+        yield b"z" * object_client._PART
+
+    async with _silent_store(read=64 * 1024) as factory, factory() as client:
+        async with asyncio.timeout(_SILENT_STORE_WAIT):
+            with pytest.raises(ObjectStoreUnavailableError) as failed:
+                await client.upload_multipart("communities/k/x", one_part())
+
+    assert isinstance(failed.value.__cause__, ReadTimeoutError)
+
+
+class _PutsOverHttp(FakeS3Client):
+    """The in-memory store, each of whose PUTs is first sent over the real client."""
+
+    def __init__(self, store: FakeS3Store, http: S3Client) -> None:
+        super().__init__(store)
+        self._http = http
+
+    async def put_object(self, key: str, body: bytes) -> None:
+        await self._http.put_object(key, body)
+        await super().put_object(key, body)
+
+
+async def test_a_save_after_one_whose_put_went_silent_works() -> None:
+    store = FakeS3Store()
+    community, server = CommunityId(uuid.uuid4()), ServerId(uuid.uuid4())
+    path = RelPath("config/a.txt")
+
+    async with _silent_store() as http:
+
+        @asynccontextmanager
+        async def factory() -> AsyncIterator[S3Client]:
+            async with http() as client:
+                yield _PutsOverHttp(store, client)
+
+        storage = ObjectStorage(factory)
+        async with asyncio.timeout(2 * _SILENT_STORE_WAIT):
+            with pytest.raises(ObjectStoreUnavailableError):
+                await storage.write_file(community, server, path, b"lost")
+            await storage.write_file(community, server, path, b"saved")
+
+    assert await storage.read_file(community, server, path) == b"saved"
 
 
 _NOT_UTF8 = "communities/c/servers/s/snapshots/x/a\udcffb.dat"

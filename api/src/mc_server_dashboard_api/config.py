@@ -507,7 +507,9 @@ class StorageObjectSettings(_Section):
     # ``read_timeout`` bounds a SINGLE socket read, not a whole transfer: a
     # multi-GB hydrate/snapshot/backup streams in bounded chunks (``_PART``), each
     # read carrying its own budget, so 60s is generous per chunk while still
-    # capping a genuinely stalled read rather than hanging indefinitely.
+    # capping a genuinely stalled read rather than hanging indefinitely. With
+    # ``connect_timeout`` it also bounds each attempt of one upload request, a
+    # PutObject or an UploadPart, as a whole.
     read_timeout_seconds: float = Field(default=60.0, gt=0)
     # Total attempts (initial + retries) under the ``standard`` retry mode, which
     # replaces botocore's legacy mode with capped exponential backoff and a
