@@ -151,6 +151,7 @@ from tests.servers.fakes import (
     FakeStoreGenerationReader,
     FakeUnitOfWork,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _HYDRATE_FAILED = CommandOutcome(
@@ -2818,6 +2819,7 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
     app.state.stop_convergence = StopConvergenceGuard()
     app.state.worker_drain_locks = WorkerDrainLocks()
     app.state.plugin_facts = None
+    app.state.store_ownership = FakeStoreOwnership()
     app.state.settings = Settings(database=DatabaseSettings(url="postgresql://x/y"))
     app.state.listener_started_at = _NOW
     request = Request(scope={"type": "http", "app": app})

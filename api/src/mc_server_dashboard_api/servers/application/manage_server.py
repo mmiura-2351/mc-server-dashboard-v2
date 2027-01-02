@@ -51,6 +51,7 @@ from mc_server_dashboard_api.servers.domain.deleted_server_reclaim import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    BackupStorageUnavailableError,
     FileTooLargeError,
     InvalidCpuAllocationError,
     InvalidMemoryLimitError,
@@ -108,6 +109,7 @@ from mc_server_dashboard_api.servers.domain.snapshot_cadence import (
     SNAPSHOT_INTERVAL_CONFIG_KEY,
     override_from_config,
 )
+from mc_server_dashboard_api.servers.domain.store_ownership import StoreOwnership
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
     JAR_DELIVERED_CONFIG_FIELD,
@@ -1263,6 +1265,13 @@ class DeleteServer:
     server after the delete is then told apart from the kept one, and the row-less
     archive reclaim deletes it past its grace.
 
+    A store that is not this database's holds no world and no archive of the server,
+    as for a server that never published, and neither does one that goes away, as an
+    fs root whose mount drops or a bucket that is gone. So before the prune removes
+    anything, the delete asks ``ownership`` whether the store is this database's
+    (STORAGE.md Section 4.3). A refusal raises :class:`BackupStorageUnavailableError`,
+    with nothing removed and the row kept.
+
     The Storage work happens before the row delete, so a failure or crash in between
     leaves the row with its Storage pruned, and the delete is retried. For that, once
     the pack is durable and before the prune removes anything, the row is marked
@@ -1281,6 +1290,7 @@ class DeleteServer:
 
     uow: UnitOfWork
     backup_store: BackupArchiveStore
+    ownership: StoreOwnership
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
     # Forgets the server's in-memory Bedrock tunnel credential on delete: a stale entry
     # would keep validating for a server that is gone. A no-op by default, so non-relay
@@ -1312,8 +1322,19 @@ class DeleteServer:
 
             async def fence() -> None:
                 await lock.ensure_held()
-                # The store calls this after the pack and before it removes anything, so
-                # a row that survives a later failure is marked. Its own transaction:
+                # The store calls this after the pack, or once it found nothing to
+                # pack, and before it removes anything. A store that is not this
+                # database's has nothing to pack either, so it is refused here.
+                refusal = await self.ownership.refusal()
+                if refusal is not None:
+                    _logger.warning(
+                        "deleting the server refused: %s; nothing was removed and the "
+                        "row stays",
+                        refusal,
+                        extra={"server_id": str(server_id.value)},
+                    )
+                    raise BackupStorageUnavailableError(str(server_id.value))
+                # A row that survives a later failure is marked. Its own transaction:
                 # the row delete's may fail.
                 async with self.uow:
                     await self.uow.servers.mark_deletion_incomplete(server_id)

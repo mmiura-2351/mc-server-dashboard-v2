@@ -168,9 +168,9 @@ class _Env:
         return ref
 
     async def delete(self) -> None:
-        await DeleteServer(uow=self.uow, backup_store=self.backup_store)(
-            community_id=self.community, server_id=self.server
-        )
+        await DeleteServer(
+            uow=self.uow, backup_store=self.backup_store, ownership=FakeStoreOwnership()
+        )(community_id=self.community, server_id=self.server)
 
     async def reclaim(self, *, after: dt.timedelta) -> None:
         """Run the reclaim pass ``after`` from now."""

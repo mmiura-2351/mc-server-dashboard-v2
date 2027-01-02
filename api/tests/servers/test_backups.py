@@ -110,6 +110,7 @@ from tests.storage.helpers import (
     tar_cut_in_a_sparse_extension_block,
     tar_with_an_invalid_sparse_layout,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _COMMUNITY = CommunityId(uuid.uuid4())
@@ -767,9 +768,9 @@ async def test_restore_requires_stopped_server() -> None:
     uow = FakeUnitOfWork(servers=repo, backups=backups)
 
     with pytest.raises(ServerNotStoppedError):
-        await RestoreBackup(uow=uow, backup_store=archive)(
-            community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
-        )
+        await RestoreBackup(
+            uow=uow, backup_store=archive, ownership=FakeStoreOwnership()
+        )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
     assert archive.restored == []
 
 
@@ -797,9 +798,9 @@ async def test_restore_refuses_a_server_a_worker_still_holds(
     uow = FakeUnitOfWork(servers=repo, backups=backups)
 
     with pytest.raises(ServerAssignedError):
-        await RestoreBackup(uow=uow, backup_store=archive)(
-            community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
-        )
+        await RestoreBackup(
+            uow=uow, backup_store=archive, ownership=FakeStoreOwnership()
+        )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
 
     assert archive.restored == []
     assert archive.restore_calls == []
@@ -825,9 +826,9 @@ async def test_restore_at_rest_republishes_known_ref() -> None:
     archive.archives.add("ref")
     uow = FakeUnitOfWork(servers=repo, backups=backups)
 
-    result = await RestoreBackup(uow=uow, backup_store=archive)(
-        community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
-    )
+    result = await RestoreBackup(
+        uow=uow, backup_store=archive, ownership=FakeStoreOwnership()
+    )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
     assert archive.restored == [(server.id, "ref")]
     # A healthy restore is not forced-corrupt, force defaults to False, and the
     # backup's health is unchanged.
@@ -876,9 +877,9 @@ async def test_restore_corrupt_backup_without_force_quarantines_and_raises() -> 
     uow = FakeUnitOfWork(servers=repo, backups=backups)
 
     with pytest.raises(BackupCorruptError) as excinfo:
-        await RestoreBackup(uow=uow, backup_store=archive)(
-            community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
-        )
+        await RestoreBackup(
+            uow=uow, backup_store=archive, ownership=FakeStoreOwnership()
+        )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
     assert excinfo.value.corrupt_count == 4
     # Refused: nothing published, force was False, the backup is now quarantined.
     assert archive.restored == []
@@ -905,9 +906,9 @@ async def test_restore_corrupt_backup_with_force_publishes_and_quarantines() -> 
     archive.corrupt_count = 2
     uow = FakeUnitOfWork(servers=repo, backups=backups)
 
-    result = await RestoreBackup(uow=uow, backup_store=archive)(
-        community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id, force=True
-    )
+    result = await RestoreBackup(
+        uow=uow, backup_store=archive, ownership=FakeStoreOwnership()
+    )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id, force=True)
 
     assert archive.restored == [(server.id, "ref")]
     assert archive.restore_calls == [(server.id, "ref", True)]
@@ -929,9 +930,9 @@ async def test_restore_healthy_backup_with_force_stays_healthy() -> None:
     archive.archives.add("ref")
     uow = FakeUnitOfWork(servers=repo, backups=backups)
 
-    result = await RestoreBackup(uow=uow, backup_store=archive)(
-        community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id, force=True
-    )
+    result = await RestoreBackup(
+        uow=uow, backup_store=archive, ownership=FakeStoreOwnership()
+    )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id, force=True)
 
     assert result.forced_corrupt is False
     assert archive.restored == [(server.id, "ref")]
@@ -961,7 +962,9 @@ async def test_restore_unreadable_backup_is_refused_without_reading(
     uow = FakeUnitOfWork(servers=repo, backups=backups)
 
     with pytest.raises(BackupUnreadableError):
-        await RestoreBackup(uow=uow, backup_store=archive)(
+        await RestoreBackup(
+            uow=uow, backup_store=archive, ownership=FakeStoreOwnership()
+        )(
             community_id=_COMMUNITY,
             server_id=server.id,
             backup_id=backup.id,
@@ -993,7 +996,9 @@ async def test_restore_that_finds_the_archive_unreadable_marks_it_unreadable(
     uow = FakeUnitOfWork(servers=repo, backups=backups)
 
     with pytest.raises(BackupUnreadableError):
-        await RestoreBackup(uow=uow, backup_store=archive)(
+        await RestoreBackup(
+            uow=uow, backup_store=archive, ownership=FakeStoreOwnership()
+        )(
             community_id=_COMMUNITY,
             server_id=server.id,
             backup_id=backup.id,
@@ -1011,9 +1016,11 @@ async def test_restore_unknown_backup_is_not_found() -> None:
     repo.seed(server)
     uow = FakeUnitOfWork(servers=repo)
     with pytest.raises(BackupNotFoundError):
-        await RestoreBackup(uow=uow, backup_store=FakeBackupArchiveStore())(
-            community_id=_COMMUNITY, server_id=server.id, backup_id=BackupId.new()
-        )
+        await RestoreBackup(
+            uow=uow,
+            backup_store=FakeBackupArchiveStore(),
+            ownership=FakeStoreOwnership(),
+        )(community_id=_COMMUNITY, server_id=server.id, backup_id=BackupId.new())
 
 
 async def test_restore_backup_of_other_server_is_not_found() -> None:
@@ -1036,9 +1043,11 @@ async def test_restore_backup_of_other_server_is_not_found() -> None:
     backups.seed(backup)
     uow = FakeUnitOfWork(servers=repo, backups=backups)
     with pytest.raises(BackupNotFoundError):
-        await RestoreBackup(uow=uow, backup_store=FakeBackupArchiveStore())(
-            community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
-        )
+        await RestoreBackup(
+            uow=uow,
+            backup_store=FakeBackupArchiveStore(),
+            ownership=FakeStoreOwnership(),
+        )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
 
 
 async def test_delete_removes_archive_before_metadata_row() -> None:

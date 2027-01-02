@@ -60,6 +60,7 @@ from tests.storage.helpers import (
     tar_stream,
     tar_with_link_member,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -125,6 +126,7 @@ def test_restore_of_an_archive_holding_a_link_is_409_and_keeps_the_snapshot(
     use_case = RestoreBackup(
         uow=FakeUnitOfWork(servers=servers, backups=backups),
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
     )
     recorder = RecordingAuditRecorder()
     app = endpoints._app(

@@ -123,6 +123,7 @@ from tests.servers.fakes import (
     FakeVersionValidator,
 )
 from tests.storage.helpers import drain, read_tar
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _LATER = dt.datetime(2026, 6, 4, 13, 0, tzinfo=dt.timezone.utc)
@@ -2803,7 +2804,7 @@ async def test_delete_removes_server() -> None:
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
     uow.servers.seed(server)
-    await DeleteServer(uow=uow, backup_store=store)(
+    await DeleteServer(uow=uow, backup_store=store, ownership=FakeStoreOwnership())(
         community_id=community, server_id=server.id
     )
     assert server.id not in uow.servers.by_id
@@ -2836,9 +2837,12 @@ async def test_delete_evicts_bedrock_tunnel_credential_even_at_observed_unknown(
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, observed=ObservedState.UNKNOWN)
     uow.servers.seed(server)
-    await DeleteServer(uow=uow, backup_store=store, bedrock_tunnel=tunnel)(
-        community_id=community, server_id=server.id
-    )
+    await DeleteServer(
+        uow=uow,
+        backup_store=store,
+        ownership=FakeStoreOwnership(),
+        bedrock_tunnel=tunnel,
+    )(community_id=community, server_id=server.id)
     assert server.id not in uow.servers.by_id
     assert tunnel.closed == [server.id]
 
@@ -2853,9 +2857,12 @@ async def test_delete_does_not_evict_when_pack_fails() -> None:
     server = _server(community_id=community)
     uow.servers.seed(server)
     with pytest.raises(RuntimeError):
-        await DeleteServer(uow=uow, backup_store=store, bedrock_tunnel=tunnel)(
-            community_id=community, server_id=server.id
-        )
+        await DeleteServer(
+            uow=uow,
+            backup_store=store,
+            ownership=FakeStoreOwnership(),
+            bedrock_tunnel=tunnel,
+        )(community_id=community, server_id=server.id)
     assert server.id in uow.servers.by_id
     assert tunnel.closed == []
 
@@ -2881,9 +2888,12 @@ async def test_delete_reports_the_committed_delete_to_the_workers() -> None:
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
     uow.servers.seed(server)
-    await DeleteServer(uow=uow, backup_store=store, deleted_server_reclaim=reclaim)(
-        community_id=community, server_id=server.id
-    )
+    await DeleteServer(
+        uow=uow,
+        backup_store=store,
+        ownership=FakeStoreOwnership(),
+        deleted_server_reclaim=reclaim,
+    )(community_id=community, server_id=server.id)
     assert reclaim.reported == [(server.id, True)]
 
 
@@ -2895,9 +2905,12 @@ async def test_delete_reports_nothing_when_the_pack_fails() -> None:
     server = _server(community_id=community)
     uow.servers.seed(server)
     with pytest.raises(RuntimeError):
-        await DeleteServer(uow=uow, backup_store=store, deleted_server_reclaim=reclaim)(
-            community_id=community, server_id=server.id
-        )
+        await DeleteServer(
+            uow=uow,
+            backup_store=store,
+            ownership=FakeStoreOwnership(),
+            deleted_server_reclaim=reclaim,
+        )(community_id=community, server_id=server.id)
     assert reclaim.reported == []
 
 
@@ -2919,9 +2932,12 @@ async def test_delete_reports_nothing_when_the_commit_fails() -> None:
     server = _server(community_id=community)
     uow.servers.seed(server)
     with pytest.raises(ServerDeleteIncompleteError) as exc_info:
-        await DeleteServer(uow=uow, backup_store=store, deleted_server_reclaim=reclaim)(
-            community_id=community, server_id=server.id
-        )
+        await DeleteServer(
+            uow=uow,
+            backup_store=store,
+            ownership=FakeStoreOwnership(),
+            deleted_server_reclaim=reclaim,
+        )(community_id=community, server_id=server.id)
     assert str(exc_info.value.cause) == "simulated commit failure"
     assert reclaim.reported == []
 
@@ -2943,7 +2959,7 @@ async def test_delete_with_backups_keeps_newest_archive_and_prunes_the_rest() ->
     uow.backups.seed(
         _backup(server.id, ref="new", created_at=base + dt.timedelta(hours=2))
     )
-    await DeleteServer(uow=uow, backup_store=store)(
+    await DeleteServer(uow=uow, backup_store=store, ownership=FakeStoreOwnership())(
         community_id=community, server_id=server.id
     )
     # The newest ("new") is retained; the two older archives are deleted.
@@ -2970,7 +2986,7 @@ async def test_delete_keeps_the_newest_backup_whose_archive_exists() -> None:
     uow.backups.seed(
         _backup(server.id, ref="new", created_at=base + dt.timedelta(hours=2))
     )
-    await DeleteServer(uow=uow, backup_store=store)(
+    await DeleteServer(uow=uow, backup_store=store, ownership=FakeStoreOwnership())(
         community_id=community, server_id=server.id
     )
     assert store.archives == {"mid"}
@@ -2983,7 +2999,7 @@ async def test_delete_with_no_backups_keeps_only_the_packed_working_set() -> Non
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
     uow.servers.seed(server)
-    await DeleteServer(uow=uow, backup_store=store)(
+    await DeleteServer(uow=uow, backup_store=store, ownership=FakeStoreOwnership())(
         community_id=community, server_id=server.id
     )
     # No archive to keep or delete; only the working-set pack runs.
@@ -3007,7 +3023,7 @@ async def test_delete_aborts_when_packing_the_working_set_fails() -> None:
         _backup(server.id, ref="new", created_at=base + dt.timedelta(hours=1))
     )
     with pytest.raises(RuntimeError):
-        await DeleteServer(uow=uow, backup_store=store)(
+        await DeleteServer(uow=uow, backup_store=store, ownership=FakeStoreOwnership())(
             community_id=community, server_id=server.id
         )
     assert server.id in uow.servers.by_id
@@ -3028,7 +3044,7 @@ async def test_delete_rejects_while_running() -> None:
     )
     uow.servers.seed(server)
     with pytest.raises(ServerNotStoppedError):
-        await DeleteServer(uow=uow, backup_store=store)(
+        await DeleteServer(uow=uow, backup_store=store, ownership=FakeStoreOwnership())(
             community_id=community, server_id=server.id
         )
     assert server.id in uow.servers.by_id
@@ -3059,7 +3075,7 @@ async def test_delete_rechecks_at_rest_after_the_pack_window() -> None:
     store.on_prune = _start_during_pack
 
     with pytest.raises(ServerDeleteIncompleteError) as exc_info:
-        await DeleteServer(uow=uow, backup_store=store)(
+        await DeleteServer(uow=uow, backup_store=store, ownership=FakeStoreOwnership())(
             community_id=community, server_id=server.id
         )
     assert isinstance(exc_info.value.cause, ServerNotStoppedError)
@@ -3096,7 +3112,7 @@ async def test_delete_reconciles_a_backup_created_during_the_pack_window() -> No
 
     store.on_prune = _backup_created_during_pack
 
-    await DeleteServer(uow=uow, backup_store=store)(
+    await DeleteServer(uow=uow, backup_store=store, ownership=FakeStoreOwnership())(
         community_id=community, server_id=server.id
     )
     # The mid-pack backup is the newest by created_at at delete time, so it is the
@@ -3113,7 +3129,7 @@ async def test_delete_other_communitys_server_is_not_found() -> None:
     server = _server(community_id=CommunityId(uuid.uuid4()))
     uow.servers.seed(server)
     with pytest.raises(ServerNotFoundError):
-        await DeleteServer(uow=uow, backup_store=store)(
+        await DeleteServer(uow=uow, backup_store=store, ownership=FakeStoreOwnership())(
             community_id=CommunityId(uuid.uuid4()), server_id=server.id
         )
     assert store.pruned == []
@@ -3279,7 +3295,7 @@ async def test_delete_prunes_orphan_archives_without_db_rows() -> None:
     )
     # "orphan" has no DB row — it exists only in the store.
 
-    await DeleteServer(uow=uow, backup_store=store)(
+    await DeleteServer(uow=uow, backup_store=store, ownership=FakeStoreOwnership())(
         community_id=community, server_id=server.id
     )
 
@@ -3306,7 +3322,7 @@ async def test_delete_rejects_while_assignment_held() -> None:
     uow.servers.seed(server)
 
     with pytest.raises(ServerAssignedError):
-        await DeleteServer(uow=uow, backup_store=store)(
+        await DeleteServer(uow=uow, backup_store=store, ownership=FakeStoreOwnership())(
             community_id=community, server_id=server.id
         )
 
@@ -3335,7 +3351,7 @@ async def test_delete_rechecks_assignment_after_the_pack_window() -> None:
     store.on_prune = _assign_during_pack
 
     with pytest.raises(ServerDeleteIncompleteError) as exc_info:
-        await DeleteServer(uow=uow, backup_store=store)(
+        await DeleteServer(uow=uow, backup_store=store, ownership=FakeStoreOwnership())(
             community_id=community, server_id=server.id
         )
     assert isinstance(exc_info.value.cause, ServerAssignedError)

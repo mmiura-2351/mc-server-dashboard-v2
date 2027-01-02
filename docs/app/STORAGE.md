@@ -1541,16 +1541,18 @@ reason as `detail`), the plugin-cache GC, the resource-pack GC and the row-less
 archive reclaim (at startup and on the sweep loop). A refused pass
 deletes nothing and logs an ERROR on every pass, naming the marker and both
 installation ids. Everything
-else continues: serving, uploads, publishes, backups. Readiness (`/readyz`) is
+else continues: serving, uploads, publishes, backups, and restores that find
+their archive. A server delete, and a restore that finds no archive, refuse with
+503 (Section 7.3). Readiness (`/readyz`) is
 not affected either, because the data path still works; a refused pass only
 stops reclaiming space and orphaned staging, which the ERROR reports. A marker
 removed while the API runs is not written again until the next start or the
 claim command, and the passes refuse until a marker names this installation
 again; an API that claimed the store at startup then resumes at its next pass.
 An API that left the store unclaimed at startup keeps refusing until it
-restarts. The passes that do not diff the store against the
-database are not gated: the backup retention prune and the post-delete prune
-remove the objects of rows this database holds, by their ids.
+restarts. The backup retention prune does not diff the store against the
+database and is not gated: it removes the archives of rows this database holds,
+by their ids.
 
 The API reads its installation id once, at startup, and compares every pass
 against that. **Stop the API before replacing its database**: an API left running
@@ -3092,7 +3094,9 @@ A restore can also find no archive at all, a dangling row (issue #4824). The
 store raises `NotFoundError`, which the servers seam translates to
 `BackupNotFoundError` for the restore as for the probe. The restore use case
 then records `UNREADABLE`, as the sweep does for that row, and answers the same
-409. Only a backup row that does not exist answers 404 `not_found`.
+409. Only a backup row that does not exist answers 404 `not_found`. It records
+the verdict only while the owner marker names this database's installation,
+as the sweep does (below, issue #6407).
 
 **The object backend's local spools.** This backend spools whole archives in the
 API's temp directory while it works: a backup, a restore, a backup health check, a
@@ -3168,6 +3172,23 @@ this database's installation. It checks the marker before the pass and again
 before a missing archive marks its backup, so a store that goes away mid-pass
 stops it. Either way it exits 2. A store the API did not claim (Section 4.3) is
 refused too, until it is claimed.
+
+**A restore and a server delete check it too** (issue #6407). Neither may take
+a missing object for a fact while the store may be gone. A restore that finds
+no archive reads the marker before it marks the backup `unreadable`. A server
+delete reads it on every attempt, after the pack and before the prune removes
+anything: a store that went away holds no `current` to pack and no archive to
+keep, as if the server had never published, and the delete would drop the rows
+and leave the world and the archives in the store with no `final.tar.gz` and
+no kept-archive record (Section 2.1). While the marker does not name this
+database's installation, or cannot be read back, the restore writes no
+verdict, the delete removes nothing and keeps the rows, and both answer 503
+`storage_unavailable`. A WARNING in the API log names the marker's refusal.
+Both go on once the store is back: the backup restores, and a repeat of the
+delete packs the world. A store this API process did not claim at startup is
+refused in the same way, so until it is claimed and the API restarted, every
+server delete answers 503, and so does the restore of a backup whose archive is
+really gone.
 
 **Dangling-row repair.** The sweep marks a row with no archive `unreadable` but
 never deletes it. `integrity_sweep_cli --delete-dangling` is the repair (issue

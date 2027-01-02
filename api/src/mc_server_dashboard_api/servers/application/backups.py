@@ -158,6 +158,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupRestoreIncompleteError,
     BackupRestorePartiallyPublishedError,
     BackupStorageLowError,
+    BackupStorageUnavailableError,
     BackupUnchangedError,
     BackupUnreadableError,
     BackupUnsettledError,
@@ -621,7 +622,11 @@ class RestoreBackup:
     unreadable is refused the same way and records ``UNREADABLE``, the verdict the sweep
     would have reached, so the next attempt is refused up front. So is one that finds no
     archive in the store at all: the row exists, so it is not
-    :class:`BackupNotFoundError`.
+    :class:`BackupNotFoundError`. A store that is not this database's holds none of its
+    archives, and neither does one that goes away, as an fs root whose mount drops or a
+    bucket that is gone. So a missing archive condemns the backup only while
+    ``ownership`` says the store is this database's (STORAGE.md Section 4.3); otherwise
+    the restore writes no verdict and raises :class:`BackupStorageUnavailableError`.
 
     A backup carries the working set as it was when the backup was taken, so the
     republished ``server.properties`` holds the platform-managed values of THAT moment —
@@ -669,6 +674,7 @@ class RestoreBackup:
 
     uow: UnitOfWork
     backup_store: BackupArchiveStore
+    ownership: StoreOwnership
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
     file_store: FileStore | None = None
     cache: PluginCacheStore | None = None
@@ -782,7 +788,21 @@ class RestoreBackup:
                     # The row exists but its archive is gone from the store, the sweep's
                     # dangling row: nothing to restore, override or not. The sweep's
                     # verdict and the unreadable answer, so the next attempt is refused
-                    # up front; only a row that does not exist is not found.
+                    # up front; only a row that does not exist is not found. Unless the
+                    # store is not this database's, which answers NotFound for every
+                    # archive: then the archive may be intact, and no verdict is
+                    # written.
+                    refusal = await self.ownership.refusal()
+                    if refusal is not None:
+                        _LOG.warning(
+                            "restore of backup %s: its archive is missing, but %s; "
+                            "no verdict written",
+                            backup_id.value,
+                            refusal,
+                        )
+                        raise BackupStorageUnavailableError(
+                            str(server_id.value)
+                        ) from exc
                     _LOG.warning(
                         "restore of backup %s: its archive is missing; marking "
                         "unreadable",

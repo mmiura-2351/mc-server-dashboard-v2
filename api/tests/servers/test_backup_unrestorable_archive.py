@@ -183,6 +183,7 @@ def test_restore_of_an_unrestorable_archive_is_409_and_keeps_the_snapshot(
     use_case = RestoreBackup(
         uow=FakeUnitOfWork(servers=servers, backups=backups),
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
     )
     recorder = RecordingAuditRecorder()
     app = endpoints._app(
@@ -235,6 +236,7 @@ def test_restore_of_a_missing_archive_is_409_and_records_unreadable(
     use_case = RestoreBackup(
         uow=FakeUnitOfWork(servers=servers, backups=backups),
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
     )
     recorder = RecordingAuditRecorder()
     app = endpoints._app(
