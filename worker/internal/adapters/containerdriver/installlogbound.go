@@ -19,8 +19,8 @@ import (
 // starts and keeps every attempt of it, and once that would pass
 // execution.ForgeInstallLogMaxBytes it keeps the start of the install, a line
 // saying how much was omitted, and the latest output — the latest attempt whole
-// when it fits, and always the end of the output, where the installer prints
-// what it died of.
+// when it is longer than half the room and fits, and always the end of the
+// output, where the installer prints what it died of.
 
 const (
 	// installLogHeadBytes bounds the start of the install the log keeps above
@@ -142,10 +142,13 @@ func (l *installLog) write(p []byte) {
 
 // compact rewrites the log as its head, the omission line and the latest output,
 // the output just written included. The latest output is the current attempt
-// whole when it fits, and otherwise at least half the room, less what it takes
-// to start at a line found within installLogLineSearchBytes or else at a
-// character, so the next compaction is that far off: the log is rewritten a few
-// times an install, not once a write.
+// whole when it is longer than half the room and fits, and otherwise half the
+// room, less what it takes to start at a line found within
+// installLogLineSearchBytes or else at a character, so the next compaction is
+// that far off: the log is rewritten a few times an install, not once a write.
+// An attempt shorter than half the room is kept with the output before it. When
+// the kept part of that output holds no line end, the first one the search finds
+// can be the one that ends the attempt's first line, and that line is dropped.
 //
 // The rewrite is written over the file before the file is cut to its end, never
 // the other way round, and nothing is synced: a Worker that dies in between

@@ -332,8 +332,9 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         community, server = _scope(community_id, server_id)
         # The DeleteServer reclaim path: Storage packs ``current/`` into a retained
         # final tar.gz and drops the working-set tree, fail-closed on a pack failure. No
-        # NotFoundError translation: an unpublished snapshot is a no-op on Storage, not
-        # an error.
+        # NotFoundError translation: a server with no published snapshot is not an
+        # error on Storage, which packs nothing but still clears any leftover
+        # working-set tree and advances the generation.
         try:
             await self._storage.prune_to_final_snapshot(community, server, fence=fence)
         except StorageUnavailableError as exc:

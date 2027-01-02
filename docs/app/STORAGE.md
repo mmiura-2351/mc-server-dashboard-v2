@@ -1597,12 +1597,14 @@ it; the passes then refuse until this reset.
 
 ### 4.4 Single-file writes
 
-`write_file` (Section 3.4) also publishes atomically, by the same principle at
-file granularity: write to a file staged under the server's `incoming/`, fsync
-it, atomically rename it over the target, then fsync the target's directory
-(fs / remote-fs), or PUT the new object then update the pointer (object). This
-keeps a concurrent `read_file` from ever seeing a torn file, and a listing from
-ever showing the write's bytes under a name other than the target's. Capturing
+`write_file` (Section 3.4) also publishes atomically, at file granularity. On
+fs / remote-fs it writes a file staged under the server's `incoming/`, fsyncs
+it, atomically renames it over the target, then fsyncs the target's directory.
+On object it uploads the new object over the target's key under the live
+prefix, in one PUT or, for a longer file, a multipart upload, either of which the
+store completes whole at once; that upload publishes it, and the pointer is then
+written back unchanged. This keeps a concurrent `read_file` from ever seeing a
+torn file, and a listing from ever showing the write's bytes under a name other than the target's. Capturing
 the prior version into `versions/` (Section 5) happens **before** the overwrite,
 so a crash mid-write leaves both the old `current/` content and the retained
 version consistent.
@@ -1832,12 +1834,13 @@ otherwise non-transiently rejected — the Worker retains its scratch dir so the
 only copy of the world survives. Not every next start touches it. A start
 assigned to that Worker skips the hydrate and runs those files in place while
 the store has not moved past the generation the Worker holds, or has moved past
-it only by that Worker's own publish whose answer was lost
-([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1), and an unpinned start
-prefers that Worker when the server's `final_snapshot_failure` names it and a
-start there would skip the hydrate (REQUIREMENTS.md FR-WRK-3, issue #6268). A
-start placed on another Worker hydrates there and leaves the scratch where it
-is. The scratch is displaced only by a hydrate **on that Worker**, such as a
+it only by that Worker's own publish whose answer was lost, while the Worker has
+not registered again since ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1),
+and an unpinned start prefers that Worker when the server's
+`final_snapshot_failure` names it and a start there would skip the hydrate
+(REQUIREMENTS.md FR-WRK-3, issue #6268). A start placed on another Worker
+hydrates there and leaves the scratch where it is. The scratch is displaced
+only by a hydrate **on that Worker**, such as a
 start there after a store write since the failure (an at-rest edit, a restore,
 or the owed player-group files a start writes before it places), or the
 reconciler's placement there of a server that should be running, which always
@@ -2398,8 +2401,11 @@ deleting the server.
 
 ## 5. File version retention
 
-**Requirement (FR-FILE-3).** Each file edit is versioned; any retained version
-can be restored.
+**Requirement (FR-FILE-3).** Prior versions of each file are retained, and a
+file can be rolled back to any retained version. On a stopped server each edit
+retains the content it replaces. On a running server an edit retains the content
+as of the last snapshot, so at most one edit between two snapshots adds a
+version, and none does before a snapshot holds the file.
 
 **Decision — copy-on-write per file, count-bounded retention.** On every
 `write_file` (and `rollback_file`), the **prior** content of that file is

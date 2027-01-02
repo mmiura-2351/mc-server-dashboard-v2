@@ -405,7 +405,8 @@ protection is enforced on the Worker side as well as in the `Storage` adapter
   reaches a Worker as part of the normal hydrate
   (data plane) — the Worker never fetches JARs from the internet. The exception
   is a Forge or NeoForge server's install: the installer container the Worker
-  runs to install such a server downloads the loader's libraries itself
+  runs to install such a server downloads the loader's libraries itself, and a
+  NeoForge install downloads Minecraft's server jar too
   ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 6, "Forge servers
   install on first start").
 - **Java runtime selection is Worker-side.** The Worker (its `ExecutionDriver`)
@@ -424,9 +425,9 @@ protection is enforced on the Worker side as well as in the `Storage` adapter
 
 **Rationale.** Alternative 1 contradicts the storage-agnostic, no-inbound,
 replaceable Worker (FR-DATA-3) and would duplicate retry/cache logic per Worker;
-centralizing JAR retrieval on the API gives one cache and one egress point for
-the server JAR (a Forge or NeoForge install still downloads its libraries,
-above).
+centralizing JAR retrieval on the API gives one cache for the server JAR. It is
+not the only egress for one: a NeoForge install downloads Minecraft's server
+jar, and a Forge or NeoForge install its libraries (above).
 Alternative 2 leaks a host detail (which Java versions are installed *on a
 specific Worker*) into the authoritative service; the installed runtimes are a
 property of the Worker host, so the choice belongs where that knowledge lives —

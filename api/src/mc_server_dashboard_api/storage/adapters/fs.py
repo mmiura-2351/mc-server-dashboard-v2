@@ -2148,9 +2148,11 @@ class FsStorage(Storage):
         try:
             raw = self._marker_path(server_root).read_text()
         except FileNotFoundError:
-            # No marker yet (never published): generation 0, no publisher — matching
-            # the Worker's "nothing held" default so the reconciler's worker-gen <
-            # store-gen comparison treats both consistently.
+            # No marker yet (nothing has published or pruned the server; a prune
+            # writes one even for a server that never published): generation 0, no
+            # publisher — matching the Worker's "nothing held" default so the
+            # reconciler's worker-gen < store-gen comparison treats both
+            # consistently.
             return GenerationStamp(0)
         return _parse_generation_marker(raw)
 
@@ -2502,8 +2504,9 @@ class FsStorage(Storage):
     async def current_generation(
         self, community_id: CommunityId, server_id: ServerId
     ) -> int:
-        # Read the counter ``commit_snapshot`` bumps. A server with no
-        # published snapshot has no counter file -> generation 0.
+        # Read the counter ``commit_snapshot`` bumps. A server with no counter
+        # file -> generation 0. A prune writes one even for a server that never
+        # published.
         server_root = self._server_root(community_id, server_id)
         return await asyncio.to_thread(self._read_generation, server_root)
 

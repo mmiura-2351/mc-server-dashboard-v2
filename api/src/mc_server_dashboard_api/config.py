@@ -486,9 +486,10 @@ class StorageObjectSettings(_Section):
     """Object-storage-backend settings (CONFIGURATION.md Section 5.2).
 
     The S3-compatible endpoint/bucket and the access-key/secret-key credentials
-    behind the ``object`` adapter (STORAGE.md Section 7.3). Only read when
-    ``storage.backend = object``; endpoint/bucket/access_key/secret_key are
-    required in that case, enforced at the edge. ``access_key`` / ``secret_key``
+    behind the ``object`` adapter (STORAGE.md Section 7.3). Validated whatever
+    the backend, and used only when ``storage.backend = object``;
+    endpoint/bucket/access_key/secret_key are required in that case, enforced at
+    the edge. ``access_key`` / ``secret_key``
     are secrets sourced from the environment and masked in any dump (Section 5.2
     marks them secret); the timeout/retry knobs are non-secret.
     """
