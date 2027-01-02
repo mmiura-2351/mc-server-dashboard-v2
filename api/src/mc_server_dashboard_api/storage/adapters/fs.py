@@ -928,6 +928,10 @@ class FsStorage(Storage):
         self._max_backup_entries = max_backup_entries
         self._seam = failure_seam or FailureSeam()
         self._tar_member_hook = tar_member_hook
+        # The version each file's last edit kept, until that edit succeeds
+        # (Section 5), keyed by the file's ring. Read and written under the
+        # server lock. In memory, like that lock: a restart forgets every entry.
+        self._pending_versions: dict[Path, str] = {}
         # Active-reader leases: a snapshot directory an open hydrate stream is
         # reading is held here (refcounted) so a concurrent publish/sweep does not
         # reclaim it out from under the reader. Guarded by ``_lease_lock`` because
@@ -3102,9 +3106,14 @@ class FsStorage(Storage):
             # Capture the prior version BEFORE overwriting (Section 4.4/5), so a
             # crash mid-write leaves both the old content and the retained version
             # consistent.
+            versions = self._versions_dir(community_id, server_id, rel_path)
             captured = keep_version and target.is_file()
             if captured:
-                self._capture_version(community_id, server_id, rel_path, target, origin)
+                self._keep_prior_version(
+                    community_id, server_id, rel_path, target, origin
+                )
+            else:
+                self._pending_versions.pop(versions, None)
             self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
             target.parent.mkdir(parents=True, exist_ok=True)
             # Bump the generation on this authoritative edit: an
@@ -3117,6 +3126,8 @@ class FsStorage(Storage):
                 self._server_root(community_id, server_id), API_EDIT_PUBLISHER
             )
             self._atomic_write(community_id, server_id, target, data)
+            # Succeeded: the version it kept records a change that landed.
+            self._pending_versions.pop(versions, None)
         if captured:
             self._prune_after_edit(community_id, server_id, rel_path)
 
@@ -3201,6 +3212,7 @@ class FsStorage(Storage):
         # takes.
         current = self._current_dir(community_id, server_id)
         target = self._safe_target(current, rel_path)
+        versions = self._versions_dir(community_id, server_id, rel_path)
         # A leaf symlink is the one mutation a link supports besides listing:
         # unlink the LINK dirent itself -- working, dangling and
         # looping alike -- never the target it points at. No version is
@@ -3208,6 +3220,7 @@ class FsStorage(Storage):
         # refuses it), so rollback is asymmetric here (see the Port docs).
         # Checked before ``_existing_file``, which follows the link.
         if _is_symlink(target):
+            self._pending_versions.pop(versions, None)
             # Bumped before the unlink, as every edit is.
             self._bump_marker(
                 self._server_root(community_id, server_id), API_EDIT_PUBLISHER
@@ -3219,11 +3232,14 @@ class FsStorage(Storage):
         # ``_existing_file`` answers False rather than raising
         # ENAMETOOLONG, so it takes the not-found path below instead of a 500.
         if not _existing_file(target):
+            self._pending_versions.pop(versions, None)
             raise NotFoundError(f"file not found: {rel_path.value!r}")
         # Capture the content BEFORE removing it (Section 5), so a delete is
         # reversible by rollback exactly like an overwrite is.
         if keep_version:
-            self._capture_version(community_id, server_id, rel_path, target, origin)
+            self._keep_prior_version(community_id, server_id, rel_path, target, origin)
+        else:
+            self._pending_versions.pop(versions, None)
         self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
         # Authoritative edit -> bump the generation, before the
         # mutation.
@@ -3232,6 +3248,8 @@ class FsStorage(Storage):
         )
         target.unlink()
         _fsync_dir(target.parent)
+        # Succeeded: the version it kept records a change that landed.
+        self._pending_versions.pop(versions, None)
         self._prune_after_edit(community_id, server_id, rel_path)
 
     async def delete_dir(
@@ -3528,19 +3546,54 @@ class FsStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         source: Path,
+        version_id: str,
         origin: VersionOrigin | None,
-    ) -> str:
-        """Copy the current content of ``source`` into ``versions/``, then
-        record ``origin`` beside it when one is given (Section 5). Returns the
-        new version's id."""
+    ) -> None:
+        """Copy the current content of ``source`` into ``versions/`` as
+        ``version_id``, then record ``origin`` beside it when one is given
+        (Section 5)."""
 
         versions = self._versions_dir(community_id, server_id, rel_path)
         versions.mkdir(parents=True, exist_ok=True)
-        version_id = _new_version_id()
         self._atomic_copy(source, versions / version_id)
         if origin is not None:
             _write_version_origin(versions, version_id, origin)
-        return version_id
+
+    def _keep_prior_version(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        source: Path,
+        origin: VersionOrigin | None,
+    ) -> None:
+        """Capture ``source`` as the file's newest version before an edit changes
+        it, marked pending from before the copy until that edit succeeds
+        (Section 5).
+
+        A pending version that is still the newest, with the file still equal to
+        it, was kept by an edit that failed before it changed anything, and
+        records no change. It is removed before this capture, so repeating a
+        failed edit adds no version to the bounded ring, and the edit that lands
+        has its own id, and so date, and origin. Every other version records a
+        change that landed, and stays.
+        """
+
+        versions = self._versions_dir(community_id, server_id, rel_path)
+        pending = self._pending_versions.get(versions)
+        if (
+            pending is not None
+            and self._matches_newest_version(versions, source) == pending
+        ):
+            self._remove_version(versions, pending)
+        # The mark moves on only after the compare and any removal, so a capture
+        # that fails at either leaves it to the next one; and before the copy, so
+        # a copy that lands but reports a failure is marked.
+        version_id = _new_version_id()
+        self._pending_versions[versions] = version_id
+        self._capture_version(
+            community_id, server_id, rel_path, source, version_id, origin
+        )
 
     async def retain_file_version(
         self,
@@ -3626,43 +3679,50 @@ class FsStorage(Storage):
         if not _existing_file(target):
             return None  # no authoritative copy yet: nothing to retain
         versions = self._versions_dir(community_id, server_id, rel_path)
-        if self._matches_newest_version(versions, target):
+        if self._matches_newest_version(versions, target) is not None:
             return None  # unchanged since the newest retained version: skip churn
-        version_id = self._capture_version(
-            community_id, server_id, rel_path, target, None
+        version_id = _new_version_id()
+        self._capture_version(
+            community_id, server_id, rel_path, target, version_id, None
         )
         self._prune_versions(versions)
         return VersionId(version_id)
 
-    def _matches_newest_version(self, versions: Path, source: Path) -> bool:
-        """True if ``source`` equals the newest retained version under ``versions``.
+    def _matches_newest_version(self, versions: Path, source: Path) -> str | None:
+        """The id of the newest retained version under ``versions`` if ``source``
+        equals it, else None.
 
         Compares by size first (a cheap stat reject), then by SHA-256 so two large
         identical blobs are hashed independently rather than both held in memory.
         """
 
         if not versions.is_dir():
-            return False
+            return None
         names = _ring_members(versions)
         if not names:
-            return False
+            return None
         newest = versions / names[-1]  # ids are time-ordered (_new_version_id)
         if source.stat().st_size != newest.stat().st_size:
-            return False
-        return _file_sha256(source) == _file_sha256(newest)
+            return None
+        if _file_sha256(source) != _file_sha256(newest):
+            return None
+        return names[-1]
 
     def _prune_versions(self, versions: Path) -> None:
         existing = _ring_members(versions)
         excess = len(existing) - self._version_retention
         for name in existing[:excess] if excess > 0 else []:
-            # The origin first, so a fault between the two leaves no sidecar
-            # without its version (Section 5). Only a regular file is a sidecar:
-            # a directory there is a ring kept under an ``<id>.meta`` name
-            # without the leading DEL of :func:`_ring_dir_name`.
-            sidecar = versions / (name + VERSION_ORIGIN_SUFFIX)
-            if sidecar.is_file():
-                sidecar.unlink()
-            (versions / name).unlink(missing_ok=True)
+            self._remove_version(versions, name)
+
+    def _remove_version(self, versions: Path, name: str) -> None:
+        # The origin first, so a fault between the two leaves no sidecar
+        # without its version (Section 5). Only a regular file is a sidecar:
+        # a directory there is a ring kept under an ``<id>.meta`` name
+        # without the leading DEL of :func:`_ring_dir_name`.
+        sidecar = versions / (name + VERSION_ORIGIN_SUFFIX)
+        if sidecar.is_file():
+            sidecar.unlink()
+        (versions / name).unlink(missing_ok=True)
 
     def _prune_after_edit(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath

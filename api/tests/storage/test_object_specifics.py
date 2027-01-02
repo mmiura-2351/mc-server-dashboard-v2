@@ -1404,7 +1404,7 @@ async def test_retain_file_version_survives_concurrent_pointer_flip() -> None:
 
     async def _wait_for_publish(
         self: ObjectStorage, client: S3Client, versions: str, source_key: str
-    ) -> bool:
+    ) -> str | None:
         # Signal that retain is past head_object() and about to hash/copy.
         retain_entered.set()
         # Wait for the concurrent publish to complete. With the lock: publish

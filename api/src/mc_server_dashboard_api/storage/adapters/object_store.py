@@ -494,6 +494,10 @@ class ObjectStorage(Storage):
         self._max_backup_entries = max_backup_entries
         self._seam = failure_seam or FailureSeam()
         self._temp_dir_reclaimed = False
+        # The version each file's last edit kept, until that edit succeeds
+        # (Section 5), keyed by the file's ring. Read and written under the
+        # server lock. In memory, like that lock: a restart forgets every entry.
+        self._pending_versions: dict[str, str] = {}
         self._leases: dict[str, int] = {}
         # Active-staging handles: the ``incoming/<transfer>/`` prefix of each
         # in-flight transfer is held here for the life of its handle (begin ->
@@ -2447,12 +2451,15 @@ class ObjectStorage(Storage):
                     client, snapshot_prefix, sub.rpartition("/")[0], rel_path
                 )
                 # Capture the prior version BEFORE overwriting (Section 4.4/5).
+                versions = self._versions_prefix(community_id, server_id, rel_path)
                 replaces = await client.head_object(key) is not None
                 captured = replaces and keep_version
                 if captured:
-                    await self._capture_version(
+                    await self._keep_prior_version(
                         client, community_id, server_id, rel_path, key, origin
                     )
+                else:
+                    self._pending_versions.pop(versions, None)
                 self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
                 # Bump the generation on this authoritative edit: an
                 # in-place write replaces the published world just like a
@@ -2474,6 +2481,8 @@ class ObjectStorage(Storage):
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
                 )
+                # Succeeded: the version it kept records a change that landed.
+                self._pending_versions.pop(versions, None)
                 if captured:
                     await self._prune_after_edit(
                         client, community_id, server_id, rel_path
@@ -2547,14 +2556,18 @@ class ObjectStorage(Storage):
                     client, community_id, server_id
                 )
                 key = _key(snapshot_prefix, sub)
+                versions = self._versions_prefix(community_id, server_id, rel_path)
                 if await client.head_object(key) is None:
+                    self._pending_versions.pop(versions, None)
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
                 # Capture the content BEFORE removing it (Section 5), so a delete is
                 # reversible by rollback exactly like an overwrite is.
                 if keep_version:
-                    await self._capture_version(
+                    await self._keep_prior_version(
                         client, community_id, server_id, rel_path, key, origin
                     )
+                else:
+                    self._pending_versions.pop(versions, None)
                 self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
                 # Authoritative edit -> bump the generation, before the
                 # mutation.
@@ -2570,6 +2583,8 @@ class ObjectStorage(Storage):
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
                 )
+                # Succeeded: the version it kept records a change that landed.
+                self._pending_versions.pop(versions, None)
                 await self._prune_after_edit(client, community_id, server_id, rel_path)
 
     async def delete_dir(
@@ -2744,20 +2759,60 @@ class ObjectStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         source_key: str,
+        version_id: str,
         origin: VersionOrigin | None,
-    ) -> str:
-        """Copy ``source_key`` into the file's ring, then record ``origin``
-        beside it when one is given (Section 5). Returns the new version's id."""
+    ) -> None:
+        """Copy ``source_key`` into the file's ring as ``version_id``, then
+        record ``origin`` beside it when one is given (Section 5)."""
 
         versions = self._versions_prefix(community_id, server_id, rel_path)
-        version_id = _new_version_id()
         version_key = versions + version_id
         await client.copy_object(source_key, version_key)
         if origin is not None:
             await client.put_object(
                 version_key + VERSION_ORIGIN_SUFFIX, encode_version_origin(origin)
             )
-        return version_id
+
+    async def _keep_prior_version(
+        self,
+        client: S3Client,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        source_key: str,
+        origin: VersionOrigin | None,
+    ) -> None:
+        """Capture ``source_key`` as the file's newest version before an edit
+        changes it, marked pending from before the copy until that edit succeeds
+        (Section 5).
+
+        A pending version that is still the newest, with the file still equal to
+        it, was kept by an edit that failed before it changed anything, and
+        records no change. It is removed before this capture, so repeating a
+        failed edit adds no version to the bounded ring, and the edit that lands
+        has its own id, and so date, and origin. Every other version records a
+        change that landed, and stays.
+        """
+
+        versions = self._versions_prefix(community_id, server_id, rel_path)
+        pending = self._pending_versions.get(versions)
+        if (
+            pending is not None
+            and await self._matches_newest_version(client, versions, source_key)
+            == versions + pending
+        ):
+            # The origin first, so a fault between the two leaves no sidecar
+            # without its version (Section 5).
+            await client.delete_object(versions + pending + VERSION_ORIGIN_SUFFIX)
+            await client.delete_object(versions + pending)
+        # The mark moves on only after the compare and any removal, so a capture
+        # that fails at either leaves it to the next one; and before the copy, so
+        # a copy that lands but reports a failure is marked.
+        version_id = _new_version_id()
+        self._pending_versions[versions] = version_id
+        await self._capture_version(
+            client, community_id, server_id, rel_path, source_key, version_id, origin
+        )
 
     @staticmethod
     def _ring_members(objs: list[S3Object], versions_prefix: str) -> list[S3Object]:
@@ -2840,10 +2895,14 @@ class ObjectStorage(Storage):
                 if await client.head_object(key) is None:
                     return None  # no authoritative copy yet: nothing to retain
                 versions = self._versions_prefix(community_id, server_id, rel_path)
-                if await self._matches_newest_version(client, versions, key):
+                if (
+                    await self._matches_newest_version(client, versions, key)
+                    is not None
+                ):
                     return None  # unchanged since the newest retained version
-                version_id = await self._capture_version(
-                    client, community_id, server_id, rel_path, key, None
+                version_id = _new_version_id()
+                await self._capture_version(
+                    client, community_id, server_id, rel_path, key, version_id, None
                 )
                 await self._prune_versions(client, versions)
                 return VersionId(version_id)
@@ -2873,8 +2932,9 @@ class ObjectStorage(Storage):
 
     async def _matches_newest_version(
         self, client: S3Client, versions: str, source_key: str
-    ) -> bool:
-        """True if ``source_key`` equals the newest retained version under ``versions``.
+    ) -> str | None:
+        """The key of the newest retained version under ``versions`` if
+        ``source_key`` equals it, else None.
 
         Compares by size first (a cheap HEAD reject), then by SHA-256 of the
         streamed bodies so two large identical objects are hashed independently
@@ -2883,14 +2943,16 @@ class ObjectStorage(Storage):
 
         objs = self._ring_members(await client.list_objects(versions), versions)
         if not objs:
-            return False
+            return None
         newest = objs[-1].key  # ids are time-ordered (_new_version_id)
         source_size = await client.head_object(source_key)
         if source_size is None or source_size != objs[-1].size:
-            return False
-        return await _stream_sha256(client, source_key) == await _stream_sha256(
+            return None
+        if await _stream_sha256(client, source_key) != await _stream_sha256(
             client, newest
-        )
+        ):
+            return None
+        return newest
 
     async def list_file_versions(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
