@@ -10,7 +10,7 @@ Three entry points:
 - :meth:`sync_observed` — the Port method. Opens its own session for the Geyser
   plugin read, then opens/closes the tunnel.  Called by the lifecycle use cases
   when they write observed=running/stopped directly (INVALID_STATE convergence,
-  confirmed-stop convergence).
+  confirmed-stop convergence), and when a stale stop's release lands.
 
 - :meth:`sync_with_session` — session-taking method.  Called by
   :class:`ServersServerStateSink`, which already holds a session from its
