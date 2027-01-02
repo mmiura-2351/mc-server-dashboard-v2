@@ -915,8 +915,11 @@ class InstallPlugin:
                 rel_path = await self._installable_path(server, filename)
                 loader_type = loader_type_for_server_type(server.server_type)
 
-                # A client-only mod is cached but never deployed.
-                sha256 = await ingest_into_cache(self.cache, content)
+                # A client-only mod is cached but never deployed. A blob already
+                # cached is written again, which restarts its store time, so the
+                # plugin-cache GC does not take it for an old orphan before the row
+                # commits.
+                sha256 = await ingest_into_cache(self.cache, content, rewrite=True)
 
                 # Paper plugins are always server-side.
                 if server.server_type is ServerType.PAPER:

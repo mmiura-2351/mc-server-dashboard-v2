@@ -906,8 +906,13 @@ stores the jar in the cache before the row changes, unless the cache already
 holds the blob the row names, and after the commit, before it removes the file,
 it checks that the cache still holds the jar and stores it again if not. A store that cannot take it is a `503` with nothing changed. Only
 a garbage-collection pass that judged the cached jar before the change stored
-it, and deletes it after the change's check, can still take the last copy. The
-import of an export stores the
+it, and deletes it after the change's check, can still take the last copy. An
+upload, a catalog install, an update and the import of an export write each jar
+to the cache even when the cache already holds it, which restarts its age for
+garbage collection, so a pass that runs between that write and the commit of the
+plugin's row keeps the jar. They do not check the cache again after the commit,
+so a pass that judged the cached jar before the write, and deletes it after, can
+still take it. The import of an export stores the
 archive's jars in this deployment's cache. Enable, disable and side commit the
 new state first, so it stands:
 the plugin list shows it, the working set holds no file for the plugin, and

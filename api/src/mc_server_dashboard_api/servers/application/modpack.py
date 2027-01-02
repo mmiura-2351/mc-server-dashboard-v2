@@ -694,7 +694,6 @@ class CreateServerFromModpack:
                             catalog=self.catalog,
                             cache=self.cache,
                             file=source,
-                            rewrite=True,
                         )
                     else:
                         content, jar.sha256 = await _download_sha512_content(
