@@ -3267,18 +3267,22 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > #    in the directory above the checkout, beside the archive of step 2:
 > #    `make update` refuses a checkout with an untracked file in it. The dump
 > #    and the archive hold password hashes and session data, so both are
-> #    written by your shell under `umask 077`: readable by you only.
-> docker compose stop api worker relay cloudflared
-> (umask 077 && docker compose exec -T db pg_dumpall -U mcsd > ../backup-pg17.sql)   # check $?
-> tail -n 5 ../backup-pg17.sql | grep 'PostgreSQL database cluster dump complete'
+> #    written by your shell under `umask 077`: readable by you only. `set -C`
+> #    refuses to write over an existing file, whose mode `>` would keep, or
+> #    which may not be yours: move a file left by an earlier attempt aside.
+> #    Steps 1 and 2 are one chain, which stops at the first command that
+> #    fails, before the volume is removed.
+> docker compose stop api worker relay cloudflared &&
+>   (set -C && umask 077 && docker compose exec -T db pg_dumpall -U mcsd > ../backup-pg17.sql) &&
+>   tail -n 5 ../backup-pg17.sql | grep 'PostgreSQL database cluster dump complete' &&
 >
 > # 2. Archive the volume BEFORE releasing it, and list the archive back. Without
 > #    this the dump is the only copy of the data the moment the volume goes.
-> docker compose down
-> (umask 077 && docker run --rm --entrypoint sh -v mcsd_db-data:/src:ro postgres:17 \
->   -c 'tar czf - -C /src .' > ../db-data-pg17.tar.gz)
-> tar tzf ../db-data-pg17.tar.gz | grep PG_VERSION   # prints it, or the archive is bad
-> docker volume rm mcsd_db-data
+>   docker compose down &&
+>   (set -C && umask 077 && docker run --rm --entrypoint sh -v mcsd_db-data:/src:ro postgres:17 \
+>     -c 'tar czf - -C /src .' > ../db-data-pg17.tar.gz) &&
+>   tar tzf ../db-data-pg17.tar.gz | grep PG_VERSION &&   # prints it, or the archive is bad
+>   docker volume rm mcsd_db-data
 >
 > # 3. Start the 18 db on a fresh volume (step 0 already put its compose.yaml
 > #    in place).
