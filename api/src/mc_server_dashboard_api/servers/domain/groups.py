@@ -223,12 +223,10 @@ class UnpublishedGroupFile:
 
     ``generation`` is the store's generation read once the launch that named
     ``worker_id`` succeeded, or ``None`` with no holder, when the store could not
-    be read, or once a snapshot of the running server published while the launch
-    ran. A publish from ``worker_id`` above it took a set packed after that launch,
+    be read, or when an upload of the server from ``worker_id`` was still in flight
+    then. A publish from ``worker_id`` above it took a set packed after that launch,
     which holds the file, so a start drops the record when the store's stamp shows
-    one, as after a snapshot whose answer was lost. A running snapshot that packed
-    before the launch and published after it is the exception its answer removes:
-    it leaves the records made meanwhile with no generation.
+    one, as after a snapshot whose answer was lost.
 
     ``token`` changes every time the record is made again, so a snapshot of a
     running server clears only the record it read before it was taken: a launch

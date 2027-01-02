@@ -102,38 +102,22 @@ async def _unpublished_before(
 
 
 async def _record_published(
-    uow: UnitOfWork,
-    server: Server,
-    worker_id: WorkerId,
-    unpublished: list[UnpublishedGroupFile],
+    uow: UnitOfWork, server: Server, unpublished: list[UnpublishedGroupFile]
 ) -> None:
-    """Record that a snapshot of ``server`` on ``worker_id`` published.
+    """Record that a snapshot of ``server`` published.
 
     Clears the failure ``server`` was read with, and the records of the player files
     read before the snapshot (:func:`_unpublished_before`): the store holds them now.
-
-    A record that names ``worker_id`` after that clear was made while the snapshot
-    ran: a launch wrote its file into the set, perhaps after the snapshot packed it.
-    The store's stamp now names this publish, above the generation the launch
-    recorded, though it says nothing of the file, so the record keeps no generation
-    until a launch names its Worker again (:meth:`UnpublishedGroupFile.published_in`).
     """
 
+    if server.final_snapshot_failure is None and not unpublished:
+        return
     async with uow:
         if server.final_snapshot_failure is not None:
             await uow.servers.clear_final_snapshot_failure(
                 server.id, server.final_snapshot_failure
             )
         await uow.groups.clear_unpublished(server.id, unpublished)
-        made_meanwhile = [
-            record
-            for record in await uow.groups.list_unpublished(server.id)
-            if record.worker_id == worker_id and record.generation is not None
-        ]
-        if made_meanwhile:
-            await uow.groups.hold_unpublished(
-                server.id, made_meanwhile, worker_id, None
-            )
         await uow.commit()
 
 
@@ -370,7 +354,7 @@ class RunSnapshotCadenceTick:
             )
             await record_corrupt_working_set(uow, server, outcome)
             return
-        await _record_published(uow, server, server.assigned_worker_id, unpublished)
+        await _record_published(uow, server, unpublished)
         if server.observed_state is ObservedState.CRASHED:
             # The at-rest branch dropped the scratch after this publish, so the
             # next trigger would only be refused working_set_absent. A start the
@@ -415,5 +399,5 @@ class SnapshotServer:
             raise dispatch_failure(
                 server_id=server_id, kind="SnapshotServer", outcome=outcome
             )
-        await _record_published(self.uow, server, worker_id, unpublished)
+        await _record_published(self.uow, server, unpublished)
         return server

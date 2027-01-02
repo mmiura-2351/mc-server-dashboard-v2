@@ -739,16 +739,31 @@ async def _generation_after_launch(
     store_generation: StoreGenerationReader,
     community_id: CommunityId,
     server_id: ServerId,
+    worker_id: WorkerId,
 ) -> int | None:
-    """The store's generation once a launch succeeded, for the records it names.
+    """The store's generation once a launch on ``worker_id`` succeeded.
 
-    A publish from the launch's Worker above it took a working set packed after
-    that launch (:meth:`UnpublishedGroupFile.published_in`). ``None`` when Storage
-    could not be read: a start then never drops those records from the stamp, and
-    only a snapshot whose answer is recorded clears them.
+    For the records the launch names, so that a publish from ``worker_id`` above it
+    took a working set packed after that launch
+    (:meth:`UnpublishedGroupFile.published_in`). The Worker runs a launch of a
+    server only once a snapshot of it queued ahead has returned, and a session that
+    ends cancels its snapshots' uploads. A set packed before the launch can still
+    publish after it only through an upload the API holds whole and goes on
+    committing after its command ended, at its deadline or with its session. That
+    upload is in flight until it has published, so the generation is ``None`` while
+    one of the server from ``worker_id`` is, and is read only once none is. ``None``
+    too when Storage could not be read. A start never drops a record with no
+    generation from the stamp; only a snapshot whose answer is recorded clears it.
     """
 
     try:
+        if not await store_generation.uploads_settled(
+            community_id=community_id,
+            server_id=server_id,
+            worker_id=worker_id,
+            timeout=0,
+        ):
+            return None
         stamp = await store_generation.current_stamp(
             community_id=community_id, server_id=server_id
         )
@@ -785,7 +800,7 @@ async def _clear_applied_group_files(
     if not owed.marks and not owed.unpublished:
         return
     generation = await _generation_after_launch(
-        store_generation, community_id, server_id
+        store_generation, community_id, server_id, worker_id
     )
     async with uow:
         await uow.groups.clear_sync_pending(server_id, owed.marks)
@@ -818,7 +833,7 @@ async def _record_written_on_worker(
     if not owed.marks and not owed.unpublished:
         return
     generation = await _generation_after_launch(
-        store_generation, community_id, server_id
+        store_generation, community_id, server_id, worker_id
     )
     async with uow:
         await uow.groups.clear_sync_pending(server_id, owed.marks)
