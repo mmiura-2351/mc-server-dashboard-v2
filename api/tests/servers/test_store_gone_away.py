@@ -9,7 +9,9 @@ world and archives are still in the store. Both ask the store owner marker first
 
 An API that starts while the store is away does not claim the stand-in, empty or
 holding an upload accepted meanwhile, once its database has had a marked store: so a
-server delete still answers 503 after the restart.
+server delete still answers 503 after the restart. Nor does its pass over the restores
+a killed API left finish one against the stand-in, or against a store that another
+installation's marker names: the plugin rows would follow a ``mods/`` that is not there.
 
 Each test runs the real use case, through its route where the answer is pinned,
 over the real servers seam, a real :class:`FsStorage` or :class:`ObjectStorage` and
@@ -21,8 +23,10 @@ and comes back whole.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import datetime as dt
 import gzip
+import hashlib
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -37,10 +41,16 @@ from mc_server_dashboard_api.audit.domain.events import Outcome
 from mc_server_dashboard_api.servers.adapters.backup_store import (
     StorageBackupStoreAdapter,
 )
+from mc_server_dashboard_api.servers.adapters.file_store import (
+    StorageFileStoreAdapter,
+)
 from mc_server_dashboard_api.servers.adapters.store_ownership import (
     StorageStoreOwnership,
 )
-from mc_server_dashboard_api.servers.application.backups import RestoreBackup
+from mc_server_dashboard_api.servers.application.backups import (
+    FinishInterruptedRestores,
+    RestoreBackup,
+)
 from mc_server_dashboard_api.servers.application.manage_server import DeleteServer
 from mc_server_dashboard_api.servers.domain.backup import (
     Backup,
@@ -50,6 +60,12 @@ from mc_server_dashboard_api.servers.domain.backup import (
 )
 from mc_server_dashboard_api.servers.domain.backup_store import KeptArchive
 from mc_server_dashboard_api.servers.domain.entities import Server
+from mc_server_dashboard_api.servers.domain.plugin import (
+    LoaderType,
+    PluginId,
+    PluginSource,
+    ServerPlugin,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
@@ -65,9 +81,13 @@ from mc_server_dashboard_api.storage.adapters.ownership import (
     FsStoreOwnership,
     ObjectStoreOwnership,
 )
+from mc_server_dashboard_api.storage.domain.errors import NotFoundError
 from mc_server_dashboard_api.storage.domain.port import Storage
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
+)
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    RelPath,
 )
 from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
@@ -380,3 +400,116 @@ def test_a_start_while_the_store_is_away_claims_nothing_and_a_delete_is_503(
     assert resp.status_code == 503
     assert resp.json()["reason"] == "storage_unavailable"
     assert server.id in uow.servers.by_id
+
+
+_JAR = b"the mod's jar"
+_PROPERTIES = RelPath("server.properties")
+
+
+def _plugin(server: Server) -> ServerPlugin:
+    """A catalog mod's row, whose checksum names :data:`_JAR`."""
+
+    return ServerPlugin(
+        id=PluginId.new(),
+        server_id=server.id,
+        rel_path="mods/mod.jar",
+        filename="mod.jar",
+        display_name="mod",
+        description=None,
+        loader_type=LoaderType.MOD,
+        source=PluginSource.MODRINTH,
+        source_project_id="project",
+        source_version_id="version",
+        version_number="1.0.0",
+        checksum_sha512=hashlib.sha512(_JAR).hexdigest(),
+        sha256=None,
+        size_bytes=len(_JAR),
+        enabled=True,
+        installed_by=None,
+        created_at=_NOW,
+        updated_at=_NOW,
+    )
+
+
+async def _left_by_a_killed_restore(
+    store: _Store, uow: FakeUnitOfWork
+) -> tuple[Server, ServerPlugin]:
+    """A Fabric server whose restore published a working set holding its mod, by an
+    API killed before the steps."""
+
+    server = dataclasses.replace(
+        _server(), server_type=ServerType.FABRIC, restore_incomplete=True
+    )
+    uow.servers.seed(dataclasses.replace(server))
+    plugin = _plugin(server)
+    uow.plugins.seed(dataclasses.replace(plugin))
+    await publish(store.storage, *_scope(server), {"mods/mod.jar": _JAR})  # type: ignore[arg-type]
+    return server, plugin
+
+
+async def _start_api(store: _Store, uow: FakeUnitOfWork, server: Server) -> None:
+    """Restart the API on the store as it is, whose database has had a marked store,
+    and run its pass over the restores a killed API left, wired as the app wires it."""
+
+    restarted = store.restart()
+    await restarted.claim(
+        store.installation,
+        database=FakeStoreDatabase(
+            rows=True, communities=[server.community_id.value], marked=True
+        ),
+    )
+    restore = RestoreBackup(
+        uow=uow,
+        backup_store=StorageBackupStoreAdapter(storage=store.storage),
+        ownership=StorageStoreOwnership(restarted),
+        file_store=StorageFileStoreAdapter(storage=store.storage),
+    )
+    await FinishInterruptedRestores(uow=uow, finish=restore.finish)()
+
+
+async def _not_this_databases(store: _Store, marker: str) -> None:
+    """Take the store away, for a stand-in with no marker or another
+    installation's."""
+
+    store.away()
+    if marker == "foreign":
+        assert await store.restart().claim_explicitly(uuid.uuid4()) is None
+
+
+# Each fs publish fsyncs, at 10 s each plus 30 s.
+@pytest.mark.timeout(6 * 10 + 30)
+@pytest.mark.parametrize("marker", ["missing", "foreign"])
+async def test_a_start_on_a_store_not_this_databases_leaves_a_killed_restore(
+    store: _Store, marker: str
+) -> None:
+    uow = FakeUnitOfWork()
+    server, plugin = await _left_by_a_killed_restore(store, uow)
+    await _not_this_databases(store, marker)
+
+    await _start_api(store, uow, server)
+
+    assert await uow.plugins.list_for_server(server.id) == [plugin]
+    assert uow.servers.by_id[server.id].restore_incomplete is True
+    assert uow.servers.by_id[server.id] == server
+    with pytest.raises(NotFoundError):
+        await store.storage.read_file(*_scope(server), _PROPERTIES)
+
+
+# Each fs publish and file write fsyncs, at 10 s each plus 30 s.
+@pytest.mark.timeout(8 * 10 + 30)
+@pytest.mark.parametrize("marker", ["missing", "foreign"])
+async def test_the_start_once_the_store_is_back_finishes_a_killed_restore(
+    store: _Store, marker: str
+) -> None:
+    uow = FakeUnitOfWork()
+    server, plugin = await _left_by_a_killed_restore(store, uow)
+    await _not_this_databases(store, marker)
+    await _start_api(store, uow, server)
+
+    store.back()
+    await _start_api(store, uow, server)
+
+    assert await uow.plugins.list_for_server(server.id) == [plugin]
+    assert uow.servers.by_id[server.id].restore_incomplete is False
+    properties = await store.storage.read_file(*_scope(server), _PROPERTIES)
+    assert b"enable-rcon=true" in properties
