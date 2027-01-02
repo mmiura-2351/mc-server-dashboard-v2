@@ -3013,7 +3013,8 @@ part of a gzip bomb can still inflate to the whole cap, so the probe
 decompresses each part the store delivers on a worker thread, not on the event
 loop (issue #3914). The bytes the read delivers are
 spooled to a local temp file, which a sound read then walks member by member the
-way restore does, discarding the bytes: bytes the store can produce can still hold
+way restore does, discarding the bytes of every member but a `.mca` one
+(below): bytes the store can produce can still hold
 nothing restore can stage. A member the archive member rule (Section 3.3)
 refuses raises `ArchiveUnreadableError`, and so does an archive that does not
 read to its end the way restore reads it (One archive member rule, Section 3.3);

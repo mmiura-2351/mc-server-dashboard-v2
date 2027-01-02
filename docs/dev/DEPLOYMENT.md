@@ -1540,7 +1540,8 @@ the install; it never launches the tree it held without it. If that install
 fails, the server goes `crashed` as below, and its next start installs again.
 
 The first start therefore takes noticeably longer than a vanilla/Paper start while
-the installer downloads Forge's libraries. The installer's combined output is
+the installer downloads Forge's libraries and Minecraft's server jar. The
+installer's combined output is
 written to `logs/forge-install.log` in the server's working set, readable through
 the file API — check it if a Forge first start fails or stalls. The log holds
 the latest start's install only: each start empties it as its install begins,
@@ -2456,18 +2457,17 @@ for any new code is in place before the worker starts emitting it.
 >   # expect: your own public address, not 10.61.47.2
 >   ```
 
-> **Upgrading past issue #5747: assign a resource pack that has a plain-text
-> prompt again.** Before that version the prompt was written to
-> `server.properties` as typed. Minecraft parses the line as JSON, so players
-> see no prompt that was typed as plain text. The upgrade does not rewrite the
-> line, and neither does a start or a settings save. It affects each server
-> whose pack was assigned with such a prompt before the upgrade. A prompt typed
-> as JSON, such as `{"text":"Hello"}`, already works and needs no action, but
-> an assign or a backup restore on the new version makes it show players the
-> JSON itself: type it as plain text then. To fix a plain-text prompt, stop the
-> server, open its Settings tab, and under **Resource pack** press **Change**,
-> then **Assign**: the dialog opens with the current pack and prompt. A backup
-> restore on the new version fixes the line too.
+> **Upgrading past issue #6314: type a resource-pack prompt typed as JSON
+> before issue #5747 again, as plain text.** Before issue #5747 an assign
+> wrote the prompt to `server.properties` as typed, and until issue #6314 a
+> start kept that line. From that version every start or restart of a server
+> with an assigned port writes the prompt from the assignment, as a JSON
+> string, the form the server parses. A prompt typed as plain text, which
+> players did not see, then shows as typed and needs no step. A prompt typed as
+> JSON, such as `{"text":"Hello"}`, then shows players the JSON itself. Type it
+> again as plain text: stop the server, open its Settings tab, and under
+> **Resource pack** press **Change**, type the prompt as plain text, then press
+> **Assign**. The dialog opens with the current pack and prompt.
 
 > **Upgrading past issue #5855: a server restored before the update.** Before
 > that version a restore brought back the backup's `server.properties` but left
@@ -3265,17 +3265,18 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > #    `api` is the only DB client (`worker` and `relay` reach it over gRPC), so
 > #    anything written after the dump would be lost on restore. The dump goes
 > #    in the directory above the checkout, beside the archive of step 2:
-> #    `make update` refuses a checkout with an untracked file in it.
+> #    `make update` refuses a checkout with an untracked file in it. The dump
+> #    and the archive hold password hashes and session data, so both are
+> #    written by your shell under `umask 077`: readable by you only.
 > docker compose stop api worker relay cloudflared
-> docker compose exec -T db pg_dumpall -U mcsd > ../backup-pg17.sql   # check $?
+> (umask 077 && docker compose exec -T db pg_dumpall -U mcsd > ../backup-pg17.sql)   # check $?
 > tail -n 5 ../backup-pg17.sql | grep 'PostgreSQL database cluster dump complete'
 >
 > # 2. Archive the volume BEFORE releasing it, and list the archive back. Without
 > #    this the dump is the only copy of the data the moment the volume goes.
 > docker compose down
-> docker run --rm --entrypoint sh \
->   -v mcsd_db-data:/src:ro -v "$(pwd)/..":/out postgres:17 \
->   -c 'tar czf /out/db-data-pg17.tar.gz -C /src .'
+> (umask 077 && docker run --rm --entrypoint sh -v mcsd_db-data:/src:ro postgres:17 \
+>   -c 'tar czf - -C /src .' > ../db-data-pg17.tar.gz)
 > tar tzf ../db-data-pg17.tar.gz | grep PG_VERSION   # prints it, or the archive is bad
 > docker volume rm mcsd_db-data
 >
@@ -3973,8 +3974,8 @@ backup restore refuses a backup whose own file is past 4 MiB
 (`409 backup_unreadable`, issue #5065). Its `detail` says so when that restore
 read the archive; a backup the integrity sweep marked `unreadable` first is
 refused without one. The restore re-applies this server's port, RCON keys and
-resource pack to the file, and the server's next start writes its port and
-RCON lines before and after the file's other lines, with a fresh RCON
+resource pack to the file, and the server's next start writes its port, RCON
+and resource-pack lines before and after the file's other lines, with a fresh RCON
 password (issues #4769, #5050). Either can take a file near
 4 MiB past it, so the restore refuses such a backup too, before it publishes, with the same answer and a
 `detail` saying so; that backup is not marked `unreadable` (issue #5115).
