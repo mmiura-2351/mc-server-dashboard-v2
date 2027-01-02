@@ -86,6 +86,7 @@ from mc_server_dashboard_api.servers.application.groups import (
 )
 from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.platform_properties import (
+    read_assigned_resource_pack,
     refuse_platform_key_change,
 )
 from mc_server_dashboard_api.servers.application.spooled_upload import size_of
@@ -131,7 +132,10 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     NullLifecycleLock,
 )
 from mc_server_dashboard_api.servers.domain.plugin import content_dir_for_server_type
-from mc_server_dashboard_api.servers.domain.server_properties import properties_fit
+from mc_server_dashboard_api.servers.domain.server_properties import (
+    ResourcePackProperties,
+    properties_fit,
+)
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.upload_filename import (
     is_refused_filename_character,
@@ -528,15 +532,21 @@ async def _current_properties(
 
 
 async def _refuse_platform_key_change(
-    current: bytes, incoming: bytes, *, at_rest: bool, seeded: bool
+    current: bytes,
+    incoming: bytes,
+    *,
+    at_rest: bool,
+    seeded: bool,
+    resource_pack: ResourcePackProperties | None,
 ) -> None:
     """Raise when *incoming* changes a platform-managed key relative to *current*.
 
     The first offending key (sorted) names the refusal so the edge can say which
     one is off limits. *at_rest* says *current* is the Storage copy, where
-    ``rcon.password`` is not compared, and *seeded* that the server has an
-    assigned port, so each of its starts writes its seed over the file first
-    (:func:`refuse_platform_key_change`).
+    ``rcon.password`` is not compared, *seeded* that the server has an
+    assigned port, so each of its starts writes its seed over the file first,
+    and *resource_pack* the pack whose lines that seed begins with
+    (:func:`refuse_platform_key_change`, :func:`_seeded_pack`).
 
     *incoming* past :data:`MAX_EDIT_BYTES` is :class:`FileTooLargeError` (413)
     instead of a comparison. The comparison is a full parse of the whole body, so
@@ -561,7 +571,33 @@ async def _refuse_platform_key_change(
 
     if len(incoming) > MAX_EDIT_BYTES:
         raise FileTooLargeError(str(len(incoming)))
-    await refuse_platform_key_change(current, incoming, at_rest=at_rest, seeded=seeded)
+    await refuse_platform_key_change(
+        current,
+        incoming,
+        at_rest=at_rest,
+        seeded=seeded,
+        # A files-API write changes no assignment.
+        current_pack=resource_pack,
+        incoming_pack=resource_pack,
+    )
+
+
+async def _seeded_pack(
+    uow: UnitOfWork, server_id: ServerId, rel_path: str, public_base_url: str
+) -> ResourcePackProperties | None:
+    """The assigned pack, whose lines the server's next start seeds first, for a
+    write to the root ``server.properties``; ``None``, unread, for any other path.
+
+    Read in *uow*, which the caller has entered, with the ``public_base_url`` a
+    start renders the pack's address with, so the guard models those lines byte
+    for byte.
+    """
+
+    if not _is_root_server_properties(rel_path):
+        return None
+    return await read_assigned_resource_pack(
+        uow, server_id=server_id, public_base_url=public_base_url
+    )
 
 
 async def _guard_at_rest_properties(
@@ -572,6 +608,7 @@ async def _guard_at_rest_properties(
     rel_path: str,
     incoming: bytes,
     seeded: bool,
+    resource_pack: ResourcePackProperties | None,
 ) -> None:
     """Refuse an at-rest write that changes a platform-managed key.
 
@@ -586,7 +623,7 @@ async def _guard_at_rest_properties(
     A path that is not the root file returns before any Storage read, so an
     ordinary delete/rename/upload costs no extra I/O. Oversized *incoming* bytes
     are 413 rather than compared (see :func:`_refuse_platform_key_change`, which
-    *seeded* is passed to).
+    *seeded* and *resource_pack* are passed to).
     """
 
     if not _is_root_server_properties(rel_path):
@@ -596,6 +633,7 @@ async def _guard_at_rest_properties(
         incoming,
         at_rest=True,
         seeded=seeded,
+        resource_pack=resource_pack,
     )
 
 
@@ -822,6 +860,9 @@ class WriteFile:
     control_plane: ControlPlane
     file_store: FileStore
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
+    # The deployment's public base URL, which a start renders the assigned pack's
+    # ``resource-pack`` line with: the platform-key guard models that line.
+    public_base_url: str = ""
 
     async def __call__(
         self,
@@ -859,6 +900,9 @@ class WriteFile:
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await load_server(self.uow, community_id, server_id)
+                pack = await _seeded_pack(
+                    self.uow, server_id, rel_path, self.public_base_url
+                )
 
             _guard_content_dir(server.server_type, rel_path)
             if _is_root_server_properties(rel_path):
@@ -872,6 +916,7 @@ class WriteFile:
                     rel_path=rel_path,
                     content=content,
                     seeded=server.game_port is not None,
+                    resource_pack=pack,
                 )
                 # The at-rest write relies on the lifecycle lock.
                 await lock.ensure_held()
@@ -892,6 +937,7 @@ class WriteFile:
                     rel_path=rel_path,
                     content=content,
                     seeded=server.game_port is not None,
+                    resource_pack=pack,
                 )
                 # Version the authoritative copy before the worker overwrites the live
                 # working set, so a running edit is as recoverable as an at-rest one
@@ -942,6 +988,7 @@ class WriteFile:
         rel_path: str,
         content: bytes,
         seeded: bool,
+        resource_pack: ResourcePackProperties | None,
     ) -> None:
         """Refuse a ``server.properties`` write that changes a platform key.
 
@@ -980,6 +1027,7 @@ class WriteFile:
                 rel_path=rel_path,
                 incoming=content,
                 seeded=seeded,
+                resource_pack=resource_pack,
             )
             return
         if not _is_root_server_properties(rel_path):
@@ -999,7 +1047,11 @@ class WriteFile:
             # refused below.
             current = b""
         await _refuse_platform_key_change(
-            current, content, at_rest=False, seeded=seeded
+            current,
+            content,
+            at_rest=False,
+            seeded=seeded,
+            resource_pack=resource_pack,
         )
 
     async def _snapshot_authoritative(
@@ -1160,6 +1212,9 @@ class RollbackFile:
     uow: UnitOfWork
     file_store: FileStore
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
+    # The deployment's public base URL, which a start renders the assigned pack's
+    # ``resource-pack`` line with: the platform-key guard models that line.
+    public_base_url: str = ""
 
     async def __call__(
         self,
@@ -1182,6 +1237,9 @@ class RollbackFile:
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await load_server(self.uow, community_id, server_id)
+                pack = await _seeded_pack(
+                    self.uow, server_id, rel_path, self.public_base_url
+                )
             if not server.is_quiescent():
                 raise server.not_quiescent_error(ServerNotStoppedError)
             _guard_content_dir(server.server_type, rel_path)
@@ -1211,6 +1269,7 @@ class RollbackFile:
                     version_content,
                     at_rest=True,
                     seeded=server.game_port is not None,
+                    resource_pack=pack,
                 )
             # The republish relies on the lifecycle lock.
             await lock.ensure_held()
@@ -1737,6 +1796,9 @@ class UploadFile:
     max_bytes: int = MAX_UPLOAD_BYTES
     max_entries: int = MAX_ARCHIVE_ENTRIES
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
+    # The deployment's public base URL, which a start renders the assigned pack's
+    # ``resource-pack`` line with: the platform-key guard models that line.
+    public_base_url: str = ""
 
     async def __call__(
         self,
@@ -1833,6 +1895,15 @@ class UploadFile:
             async with self.lifecycle_lock.hold(server_id) as lock:
                 async with self.uow:
                     server = await load_server(self.uow, community_id, server_id)
+                    # An extract writes the root file through its members.
+                    pack = await _seeded_pack(
+                        self.uow,
+                        server_id,
+                        _PROPERTIES_REL_PATH
+                        if properties
+                        else _join(dir_path, filename),
+                        self.public_base_url,
+                    )
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
 
@@ -1863,6 +1934,7 @@ class UploadFile:
                             incoming,
                             at_rest=True,
                             seeded=server.game_port is not None,
+                            resource_pack=pack,
                         )
                     # A member landing on the root or a directory, or below a file, is
                     # refused by the store only at its own write: judge them all against
@@ -1923,6 +1995,7 @@ class UploadFile:
                         rel_path=_join(dir_path, filename),
                         incoming=incoming,
                         seeded=server.game_port is not None,
+                        resource_pack=pack,
                     )
                 # The write relies on the lifecycle lock.
                 await lock.ensure_held()
@@ -2245,6 +2318,9 @@ class DeleteFile:
                     rel_path=rel_path,
                     incoming=b"",
                     seeded=server.game_port is not None,
+                    # No line of the file is left for a start to read after a
+                    # seed's pack lines.
+                    resource_pack=None,
                 )
                 # The delete relies on the lifecycle lock.
                 await lock.ensure_held()
@@ -2393,6 +2469,9 @@ class RenameFile:
     uow: UnitOfWork
     file_store: FileStore
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
+    # The deployment's public base URL, which a start renders the assigned pack's
+    # ``resource-pack`` line with: the platform-key guard models that line.
+    public_base_url: str = ""
 
     async def __call__(
         self,
@@ -2419,6 +2498,9 @@ class RenameFile:
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await load_server(self.uow, community_id, server_id)
+                pack = await _seeded_pack(
+                    self.uow, server_id, to_path, self.public_base_url
+                )
             if not server.is_quiescent():
                 raise server.not_quiescent_error(ServerFilesUnsettledError)
 
@@ -2483,6 +2565,9 @@ class RenameFile:
                     rel_path=from_path,
                     incoming=b"",
                     seeded=server.game_port is not None,
+                    # No line of the file is left for a start to read after a
+                    # seed's pack lines.
+                    resource_pack=None,
                 )
                 if _is_root_server_properties(to_path):
                     # The guards cap what they parse, so an oversized source is
@@ -2503,6 +2588,7 @@ class RenameFile:
                         rel_path=to_path,
                         incoming=source,
                         seeded=server.game_port is not None,
+                        resource_pack=pack,
                     )
                 # The move relies on the lifecycle lock.
                 await lock.ensure_held()

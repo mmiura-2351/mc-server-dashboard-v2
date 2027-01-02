@@ -49,6 +49,7 @@ from mc_server_dashboard_api.dependencies import (
     get_permission_checker,
     get_servers_file_store,
 )
+from mc_server_dashboard_api.gc_pass import ResumePoint
 from mc_server_dashboard_api.servers.application import modpack
 from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
@@ -63,6 +64,11 @@ from mc_server_dashboard_api.servers.application.modpack import (
     CreateServerFromModpack,
 )
 from mc_server_dashboard_api.servers.application.mrpack import MAX_DOWNLOAD_URL_CHARS
+from mc_server_dashboard_api.servers.application.plugin_cache_gc import (
+    GC_SAFETY_WINDOW,
+    LivePluginCacheReferences,
+    RunPluginCacheGc,
+)
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogFile,
     CatalogProject,
@@ -101,6 +107,7 @@ from tests.servers.fakes import (
 )
 from tests.servers.test_backup_plugin_reconcile import _fabric_jar
 from tests.servers.test_export_import import _server
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 12, 14, 12, 0, tzinfo=dt.UTC)
 _COMMUNITY = uuid.uuid4()
@@ -1137,6 +1144,90 @@ def test_a_jar_already_in_the_cache_is_written_to_it_again(
     assert env.catalog.downloads == (
         [] if named_by_a_row == jar else [_url("mods/cached.jar", jar)]
     )
+
+
+class _GcBetweenStoreAndRows(FakePluginCacheStore):
+    """The GC's first delete waits until the creation has stored a jar, and the
+    creation then waits for the end of the pass before it goes on to its rows."""
+
+    def __init__(self, *, clock: Callable[[], dt.datetime]) -> None:
+        super().__init__(clock=clock)
+        self.gc_deleting = asyncio.Event()
+        self.stored = asyncio.Event()
+        self.gc_done = asyncio.Event()
+
+    async def delete(self, sha256: str) -> None:
+        if not self.gc_deleting.is_set():
+            self.gc_deleting.set()
+            await asyncio.wait_for(self.stored.wait(), timeout=10)
+        await super().delete(sha256)
+
+    async def put(
+        self, sha256: str, stream: AsyncIterator[bytes], *, rewrite: bool = False
+    ) -> None:
+        if self.stored.is_set():
+            await super().put(sha256, stream, rewrite=rewrite)
+            return
+        await asyncio.wait_for(self.gc_deleting.wait(), timeout=10)
+        await super().put(sha256, stream, rewrite=rewrite)
+        self.stored.set()
+        await asyncio.wait_for(self.gc_done.wait(), timeout=10)
+
+
+class _RowReferences(LivePluginCacheReferences):
+    def __init__(self, env: _Env) -> None:
+        self._env = env
+
+    async def live(self) -> set[str]:
+        return {row.sha256 for row in _rows(self._env).values() if row.sha256}
+
+
+@pytest.mark.parametrize("source", ["download", "override"])
+async def test_a_gc_pass_during_a_creation_leaves_every_row_its_jar(
+    source: str,
+) -> None:
+    # A client-only jar has no other copy than its blob. The cache holds that blob
+    # from an earlier creation, old and named by no row. The GC pass makes every
+    # read it makes before a delete, the creation stores the jar, and the pass
+    # deletes it before the creation adds its rows.
+    env = _env()
+    cache = _GcBetweenStoreAndRows(clock=env.clock.now)
+    env.use_case = replace(env.use_case, cache=cache)
+    jar = _fabric_jar("hud", environment="client")
+    cache.blobs[_sha256(jar)] = jar
+    cache.modified_at[_sha256(jar)] = _NOW - GC_SAFETY_WINDOW - dt.timedelta(hours=1)
+    if source == "download":
+        pack = _mrpack(_index([_served(env, "mods/hud.jar", jar)]))
+    else:
+        pack = _mrpack(_index(), {"overrides/mods/hud.jar": jar})
+    gc = RunPluginCacheGc(
+        cache=cache,
+        references=_RowReferences(env),
+        clock=env.clock,
+        ownership=FakeStoreOwnership(),
+        resume_point=ResumePoint(),
+    )
+
+    async def gc_pass() -> None:
+        try:
+            assert (await gc()).deleted == 1
+        finally:
+            cache.gc_done.set()
+
+    created, _ = await asyncio.gather(
+        env.use_case(
+            community_id=ServersCommunityId(_COMMUNITY),
+            name="pack-server",
+            content=io.BytesIO(pack),
+        ),
+        gc_pass(),
+    )
+
+    assert created.server.creation_incomplete is False
+    [row] = _rows(env).values()
+    assert row.side == "client"
+    assert row.sha256 == _sha256(jar)
+    assert cache.blobs.get(_sha256(jar)) == jar
 
 
 _CATALOG_URL = f"/api/communities/{_COMMUNITY}/servers/modpack/catalog"

@@ -28,6 +28,7 @@ injected at a chosen call); only the database is a fake.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import datetime as dt
 import functools
 import hashlib
@@ -75,6 +76,9 @@ from mc_server_dashboard_api.servers.application.files import (
 from mc_server_dashboard_api.servers.application.groups import AttachGroup, DetachGroup
 from mc_server_dashboard_api.servers.application.lifecycle import StartServer
 from mc_server_dashboard_api.servers.application.manage_server import UpdateServer
+from mc_server_dashboard_api.servers.application.platform_properties import (
+    pack_download_url,
+)
 from mc_server_dashboard_api.servers.application.plugins import (
     InstallPlugin,
     RemovePlugin,
@@ -113,6 +117,10 @@ from mc_server_dashboard_api.servers.domain.resource_pack import (
     ResourcePack,
     ResourcePackAssignment,
     ResourcePackId,
+)
+from mc_server_dashboard_api.servers.domain.server_properties import (
+    RESOURCE_PACK_KEYS,
+    read_values,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -184,7 +192,12 @@ def _cut_off_at_an_empty_folder() -> Callable[[str, str], bool]:
 class _Rig:
     """An at-rest server whose working set and jar cache sit on a faultable store."""
 
-    def __init__(self, *, server_type: ServerType = ServerType.VANILLA) -> None:
+    def __init__(
+        self,
+        *,
+        server_type: ServerType = ServerType.VANILLA,
+        game_port: int | None = None,
+    ) -> None:
         self.faults = Faults()
         self.backing = FakeS3Store()
         factory = faulty_s3_factory(self.backing, self.faults)
@@ -206,6 +219,7 @@ class _Rig:
             assigned_worker_id=None,
             created_at=_NOW,
             updated_at=_NOW,
+            game_port=game_port,
         )
         self.uow.servers.seed(self.server)
 
@@ -438,13 +452,13 @@ async def test_start_whose_eula_write_hits_an_outage_is_finished_by_a_repeat() -
     assert control_plane.dispatched[-1] == ("start", worker, rig.server.id)
 
 
-def _seed_pack(rig: _Rig) -> ResourcePack:
+def _seed_pack(rig: _Rig, *, sha1_hash: str = "abc123") -> ResourcePack:
     pack = ResourcePack(
         id=ResourcePackId.new(),
         filename="pack.zip",
         display_name="Pack",
         description=None,
-        sha1_hash="abc123",
+        sha1_hash=sha1_hash,
         sha256_hash="def456",
         size_bytes=1234,
         uploaded_by=uuid.uuid4(),
@@ -530,6 +544,54 @@ async def test_unassign_whose_write_hits_an_outage_is_finished_by_a_repeat() -> 
 
     assert await rig.uow.resource_packs.get_assignment_by_server(rig.server.id) is None
     assert b"resource-pack=url" not in await rig.read("server.properties")
+
+
+async def test_a_start_after_an_assign_whose_write_failed_seeds_its_pack_keys() -> None:
+    """The assign commits the row naming B before it writes ``server.properties``,
+    so a write that does not land leaves the file with A's keys. The next start's
+    seed carries every pack key as B's row sets it, which the Worker writes over
+    the file's."""
+
+    base = "https://example.com"
+    rig = _Rig(game_port=25565)
+    await rig.seed({"server.properties": b"motd=hi\n", "eula.txt": b"eula=true\n"})
+    old = _seed_pack(rig, sha1_hash="a" * 40)
+    new = _seed_pack(rig, sha1_hash="b" * 40)
+    assign = AssignResourcePack(
+        uow=rig.uow, file_store=rig.files, clock=FakeClock(_NOW)
+    )
+
+    async def _assign(pack: ResourcePack, *, require: bool, prompt: str) -> None:
+        await assign(
+            **rig.scope,
+            resource_pack_id=pack.id,
+            require_resource_pack=require,
+            resource_pack_prompt=prompt,
+            assigned_by=uuid.uuid4(),
+            public_base_url=base,
+        )
+
+    await _assign(old, require=False, prompt="Old")
+    rig.faults.when = _working_set_put("server.properties")
+    with pytest.raises(WorkingSetSeedFailedError):
+        await _assign(new, require=True, prompt="New")
+    rig.faults.clear()
+    assert read_values(await rig.read("server.properties"), utf8=True)[
+        "resource-pack-sha1"
+    ] == ("a" * 40)
+    control_plane = FakeControlPlane(place_to=WorkerId(uuid.uuid4()))
+
+    await dataclasses.replace(_start(rig, control_plane), public_base_url=base)(
+        **rig.scope
+    )
+
+    seed = read_values(control_plane.start_server_properties_seed, utf8=True)
+    assert {key: seed.get(key) for key in sorted(RESOURCE_PACK_KEYS)} == {
+        "require-resource-pack": "true",
+        "resource-pack": pack_download_url(base, new.id, new.filename),
+        "resource-pack-prompt": '"New"',
+        "resource-pack-sha1": "b" * 40,
+    }
 
 
 def _install(rig: _Rig) -> InstallPlugin:
