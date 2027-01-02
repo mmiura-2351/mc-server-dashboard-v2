@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -17,7 +20,17 @@ from fastapi.testclient import TestClient
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import Outcome
-from mc_server_dashboard_api.community.domain.entities import Community
+from mc_server_dashboard_api.community.domain.entities import (
+    Community,
+    Membership,
+    ResourceGrant,
+    Role,
+)
+from mc_server_dashboard_api.community.domain.errors import (
+    CommunityAlreadyExistsError,
+    InvalidCommunityNameError,
+    OwnerUserNotFoundError,
+)
 from mc_server_dashboard_api.community.domain.permission_checker import (
     MembershipVisibility,
     PermissionChecker,
@@ -26,22 +39,51 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     AuthUser,
     CommunityId,
     CommunityName,
+    MembershipId,
     Permission,
+    ResourceGrantId,
     ResourceRef,
+    RoleId,
+    RoleName,
     UserId,
 )
 from mc_server_dashboard_api.dependencies import (
+    get_add_member,
+    get_add_player,
+    get_attach_group,
     get_audit_recorder,
+    get_create_grant,
+    get_create_group,
+    get_create_role,
+    get_create_schedule,
     get_create_server,
     get_current_user,
+    get_delete_community,
+    get_delete_group,
+    get_delete_role,
+    get_delete_schedule,
+    get_delete_server,
+    get_detach_group,
     get_login,
     get_membership_visibility,
     get_permission_checker,
     get_provision_community,
+    get_read_server,
     get_refresh_session,
+    get_remove_member,
+    get_remove_player,
+    get_rename_community,
+    get_rename_group,
+    get_restart_server,
     get_restore_session,
+    get_revoke_grant,
+    get_send_server_command,
     get_set_worker_drain,
     get_start_server,
+    get_update_role,
+    get_update_schedule,
+    get_update_server,
+    get_upload_backup,
 )
 from mc_server_dashboard_api.identity.application.login import LoginResult
 from mc_server_dashboard_api.identity.application.restore_session import RestoreResult
@@ -52,6 +94,12 @@ from mc_server_dashboard_api.identity.domain.errors import (
     PasswordVerificationUnavailableError,
     RefreshTokenReuseError,
 )
+from mc_server_dashboard_api.servers.domain.backup import (
+    Backup,
+    BackupHealth,
+    BackupId,
+    BackupSource,
+)
 from mc_server_dashboard_api.servers.domain.control_plane import NoWorkerState
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -60,6 +108,19 @@ from mc_server_dashboard_api.servers.domain.errors import (
     LifecycleTransitionConflictError,
     NoEligibleWorkerError,
     ServerCreationIncompleteError,
+    ServerNotRunningError,
+)
+from mc_server_dashboard_api.servers.domain.groups import (
+    GroupId,
+    GroupKind,
+    GroupName,
+    PlayerGroup,
+)
+from mc_server_dashboard_api.servers.domain.schedule import (
+    Cadence,
+    Schedule,
+    ScheduleAction,
+    ScheduleId,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
@@ -494,3 +555,457 @@ def test_set_worker_drain_unknown_worker_records_nothing() -> None:
 
     assert resp.status_code == 404
     assert recorder.events == []
+
+
+_SERVER = uuid.uuid4()
+_TARGET = uuid.uuid4()
+_PLAYER = uuid.uuid4()
+_C = f"/api/communities/{_COMMUNITY}"
+_S = f"{_C}/servers/{_SERVER}"
+
+
+def _server() -> Server:
+    return Server(
+        id=ServerId(_SERVER),
+        community_id=ServersCommunityId(_COMMUNITY),
+        name=ServerName("survival"),
+        mc_edition="java",
+        mc_version="1.20.4",
+        server_type=ServerType.VANILLA,
+        config={},
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
+        observed_at=None,
+        assigned_worker_id=None,
+        created_at=_NOW,
+        updated_at=_NOW,
+    )
+
+
+_MEMBERSHIP = Membership(
+    id=MembershipId.new(),
+    user_id=UserId(_TARGET),
+    community_id=CommunityId(_COMMUNITY),
+    created_at=_NOW,
+)
+_GRANT = ResourceGrant(
+    id=ResourceGrantId(_TARGET),
+    membership_id=MembershipId.new(),
+    user_id=UserId(uuid.uuid4()),
+    community_id=CommunityId(_COMMUNITY),
+    resource_type="server",
+    resource_id=_SERVER,
+    permissions={Permission("server:start")},
+    created_at=_NOW,
+    updated_at=_NOW,
+)
+_ROLE = Role(
+    id=RoleId(_TARGET),
+    community_id=CommunityId(_COMMUNITY),
+    name=RoleName("mods"),
+    permissions={Permission("server:start")},
+    created_at=_NOW,
+    updated_at=_NOW,
+)
+_COMMUNITY_ENTITY = Community(
+    id=CommunityId(_COMMUNITY),
+    name=CommunityName("guild"),
+    created_at=_NOW,
+    updated_at=_NOW,
+)
+_GROUP = PlayerGroup(
+    id=GroupId(_TARGET),
+    community_id=ServersCommunityId(_COMMUNITY),
+    name=GroupName("admins"),
+    kind=GroupKind.OP,
+    players=[],
+)
+_SCHEDULE = Schedule(
+    id=ScheduleId(_TARGET),
+    server_id=ServerId(_SERVER),
+    name="nightly",
+    action=ScheduleAction.RESTART,
+    cadence=Cadence.from_interval(3600),
+    enabled=True,
+    created_at=_NOW,
+    updated_at=_NOW,
+    next_run_at=_NOW,
+)
+_BACKUP = Backup(
+    id=BackupId(_TARGET),
+    server_id=ServerId(_SERVER),
+    storage_ref="ref",
+    size_bytes=9,
+    source=BackupSource.UPLOADED,
+    health=BackupHealth.UNKNOWN,
+    created_by=uuid.uuid4(),
+    created_at=_NOW,
+)
+
+
+@dataclass(frozen=True)
+class _Row:
+    """One mutating route, its faked use cases, and the one row it must record."""
+
+    method: str
+    path: str
+    fakes: Mapping[Callable[..., object], _FakeUseCase]
+    status: int
+    expected: tuple[str, Outcome, str | None]
+    request: Mapping[str, Any] = field(default_factory=dict)
+    platform_admin: bool = False
+
+
+def _ok(result: object = None) -> _FakeUseCase:
+    return _FakeUseCase(result=result)
+
+
+def _provision_refused(error: Exception, status: int) -> _Row:
+    # A refused provisioning creates no community, so its row has no target.
+    return _Row(
+        "POST",
+        "/api/communities",
+        {get_provision_community: _FakeUseCase(error=error)},
+        status,
+        (ops.COMMUNITY_PROVISION, Outcome.DENIED, None),
+        {"json": {"name": "guild", "owner_user_id": str(_TARGET)}},
+        platform_admin=True,
+    )
+
+
+_ROWS = [
+    pytest.param(
+        _Row(
+            "POST",
+            f"{_C}/members",
+            {get_add_member: _ok(_MEMBERSHIP)},
+            201,
+            (ops.MEMBER_ADD, Outcome.SUCCESS, ops.TARGET_USER),
+            {"json": {"user_id": str(_TARGET)}},
+        ),
+        id="member:add",
+    ),
+    pytest.param(
+        _Row(
+            "DELETE",
+            f"{_C}/members/{_TARGET}",
+            {get_remove_member: _ok()},
+            204,
+            (ops.MEMBER_REMOVE, Outcome.SUCCESS, ops.TARGET_USER),
+        ),
+        id="member:remove",
+    ),
+    pytest.param(
+        _Row(
+            "POST",
+            f"{_C}/grants",
+            {get_create_grant: _ok(_GRANT)},
+            201,
+            (ops.GRANT_CREATE, Outcome.SUCCESS, ops.TARGET_GRANT),
+            {
+                "json": {
+                    "user_id": str(uuid.uuid4()),
+                    "resource_type": "server",
+                    "resource_id": str(_SERVER),
+                    "permissions": ["server:start"],
+                }
+            },
+        ),
+        id="grant:create",
+    ),
+    pytest.param(
+        _Row(
+            "DELETE",
+            f"{_C}/grants/{_TARGET}",
+            {get_revoke_grant: _ok()},
+            204,
+            (ops.GRANT_REVOKE, Outcome.SUCCESS, ops.TARGET_GRANT),
+        ),
+        id="grant:revoke",
+    ),
+    pytest.param(
+        _Row(
+            "POST",
+            f"{_C}/roles",
+            {get_create_role: _ok(_ROLE)},
+            201,
+            (ops.ROLE_CREATE, Outcome.SUCCESS, ops.TARGET_ROLE),
+            {"json": {"name": "mods", "permissions": ["server:start"]}},
+        ),
+        id="role:create",
+    ),
+    pytest.param(
+        _Row(
+            "PATCH",
+            f"{_C}/roles/{_TARGET}",
+            {get_update_role: _ok(_ROLE)},
+            200,
+            (ops.ROLE_UPDATE, Outcome.SUCCESS, ops.TARGET_ROLE),
+            {"json": {"name": "mods"}},
+        ),
+        id="role:update",
+    ),
+    pytest.param(
+        _Row(
+            "DELETE",
+            f"{_C}/roles/{_TARGET}",
+            {get_delete_role: _ok()},
+            204,
+            (ops.ROLE_DELETE, Outcome.SUCCESS, ops.TARGET_ROLE),
+        ),
+        id="role:delete",
+    ),
+    pytest.param(
+        _Row(
+            "PATCH",
+            _C,
+            {get_rename_community: _ok(_COMMUNITY_ENTITY)},
+            200,
+            (ops.COMMUNITY_UPDATE, Outcome.SUCCESS, ops.TARGET_COMMUNITY),
+            {"json": {"name": "guild"}},
+        ),
+        id="community:update",
+    ),
+    pytest.param(
+        _Row(
+            "DELETE",
+            _C,
+            {get_delete_community: _ok()},
+            204,
+            (ops.COMMUNITY_DELETE, Outcome.SUCCESS, ops.TARGET_COMMUNITY),
+        ),
+        id="community:delete",
+    ),
+    pytest.param(
+        _provision_refused(OwnerUserNotFoundError(), 422),
+        id="community:provision-owner_not_found",
+    ),
+    pytest.param(
+        _provision_refused(CommunityAlreadyExistsError(), 409),
+        id="community:provision-name_taken",
+    ),
+    pytest.param(
+        _provision_refused(InvalidCommunityNameError(), 422),
+        id="community:provision-invalid_name",
+    ),
+    pytest.param(
+        _Row(
+            "POST",
+            f"{_C}/groups",
+            {get_create_group: _ok(_GROUP)},
+            201,
+            (ops.GROUP_CREATE, Outcome.SUCCESS, ops.TARGET_GROUP),
+            {"json": {"name": "admins", "kind": "op"}},
+        ),
+        id="group:create",
+    ),
+    pytest.param(
+        _Row(
+            "PATCH",
+            f"{_C}/groups/{_TARGET}",
+            {get_rename_group: _ok(_GROUP)},
+            200,
+            (ops.GROUP_UPDATE, Outcome.SUCCESS, ops.TARGET_GROUP),
+            {"json": {"name": "admins"}},
+        ),
+        id="group:update",
+    ),
+    pytest.param(
+        _Row(
+            "DELETE",
+            f"{_C}/groups/{_TARGET}",
+            {get_delete_group: _ok()},
+            204,
+            (ops.GROUP_DELETE, Outcome.SUCCESS, ops.TARGET_GROUP),
+        ),
+        id="group:delete",
+    ),
+    pytest.param(
+        _Row(
+            "POST",
+            f"{_C}/groups/{_TARGET}/players",
+            {get_add_player: _ok(_GROUP)},
+            200,
+            (ops.GROUP_PLAYER_ADD, Outcome.SUCCESS, ops.TARGET_GROUP),
+            {"json": {"uuid": str(_PLAYER), "username": "jeb_"}},
+        ),
+        id="group:player_add",
+    ),
+    pytest.param(
+        _Row(
+            "DELETE",
+            f"{_C}/groups/{_TARGET}/players/{_PLAYER}",
+            {get_remove_player: _ok(_GROUP)},
+            200,
+            (ops.GROUP_PLAYER_REMOVE, Outcome.SUCCESS, ops.TARGET_GROUP),
+        ),
+        id="group:player_remove",
+    ),
+    pytest.param(
+        _Row(
+            "PUT",
+            f"{_C}/groups/{_TARGET}/servers/{_SERVER}",
+            {get_attach_group: _ok()},
+            204,
+            (ops.GROUP_ATTACH, Outcome.SUCCESS, ops.TARGET_GROUP),
+        ),
+        id="group:attach",
+    ),
+    pytest.param(
+        _Row(
+            "DELETE",
+            f"{_C}/groups/{_TARGET}/servers/{_SERVER}",
+            {get_detach_group: _ok()},
+            204,
+            (ops.GROUP_DETACH, Outcome.SUCCESS, ops.TARGET_GROUP),
+        ),
+        id="group:detach",
+    ),
+    pytest.param(
+        _Row(
+            "POST",
+            f"{_S}/schedules",
+            {get_create_schedule: _ok(_SCHEDULE)},
+            201,
+            (ops.SCHEDULE_CREATE, Outcome.SUCCESS, ops.TARGET_SCHEDULE),
+            {
+                "json": {
+                    "name": "nightly",
+                    "action": "restart",
+                    "interval_seconds": 3600,
+                }
+            },
+        ),
+        id="schedule:create",
+    ),
+    pytest.param(
+        _Row(
+            "PATCH",
+            f"{_S}/schedules/{_TARGET}",
+            {get_update_schedule: _ok(_SCHEDULE)},
+            200,
+            (ops.SCHEDULE_UPDATE, Outcome.SUCCESS, ops.TARGET_SCHEDULE),
+            {"json": {"enabled": True}},
+        ),
+        id="schedule:update",
+    ),
+    pytest.param(
+        _Row(
+            "DELETE",
+            f"{_S}/schedules/{_TARGET}",
+            {get_delete_schedule: _ok()},
+            204,
+            (ops.SCHEDULE_DELETE, Outcome.SUCCESS, ops.TARGET_SCHEDULE),
+        ),
+        id="schedule:delete",
+    ),
+    pytest.param(
+        _Row(
+            "POST",
+            f"{_S}/backups/upload",
+            {get_upload_backup: _ok(_BACKUP)},
+            201,
+            (ops.BACKUP_UPLOAD, Outcome.SUCCESS, ops.TARGET_BACKUP),
+            {"files": {"file": ("backup.tar.gz", b"\x1f\x8b", "application/gzip")}},
+        ),
+        id="backup:upload",
+    ),
+    pytest.param(
+        _Row(
+            "PATCH",
+            _S,
+            {get_update_server: _ok(_server())},
+            200,
+            (ops.SERVER_UPDATE, Outcome.SUCCESS, ops.TARGET_SERVER),
+            {"json": {"name": "survival"}},
+        ),
+        id="server:update",
+    ),
+    pytest.param(
+        _Row(
+            "DELETE",
+            _S,
+            {get_delete_server: _ok()},
+            204,
+            (ops.SERVER_DELETE, Outcome.SUCCESS, ops.TARGET_SERVER),
+        ),
+        id="server:delete",
+    ),
+    pytest.param(
+        _Row(
+            "POST",
+            f"{_S}/start",
+            {get_start_server: _ok(_server()), get_read_server: _ok(_server())},
+            200,
+            (ops.SERVER_START, Outcome.SUCCESS, ops.TARGET_SERVER),
+        ),
+        id="server:start",
+    ),
+    pytest.param(
+        _Row(
+            "POST",
+            f"{_S}/restart",
+            {get_restart_server: _ok(_server())},
+            200,
+            (ops.SERVER_RESTART, Outcome.SUCCESS, ops.TARGET_SERVER),
+        ),
+        id="server:restart",
+    ),
+    pytest.param(
+        _Row(
+            "POST",
+            f"{_S}/restart",
+            {
+                get_restart_server: _FakeUseCase(
+                    error=LifecycleTransitionConflictError()
+                )
+            },
+            409,
+            (ops.SERVER_RESTART, Outcome.DENIED, ops.TARGET_SERVER),
+        ),
+        id="server:restart-refused",
+    ),
+    pytest.param(
+        _Row(
+            "POST",
+            f"{_S}/command",
+            {get_send_server_command: _ok("done")},
+            200,
+            (ops.SERVER_COMMAND, Outcome.SUCCESS, ops.TARGET_SERVER),
+            {"json": {"line": "say hi"}},
+        ),
+        id="server:command",
+    ),
+    pytest.param(
+        _Row(
+            "POST",
+            f"{_S}/command",
+            {get_send_server_command: _FakeUseCase(error=ServerNotRunningError())},
+            409,
+            (ops.SERVER_COMMAND, Outcome.DENIED, ops.TARGET_SERVER),
+            {"json": {"line": "say hi"}},
+        ),
+        id="server:command-refused",
+    ),
+]
+
+
+def _provide(fake: _FakeUseCase) -> Callable[[], _FakeUseCase]:
+    return lambda: fake
+
+
+@pytest.mark.parametrize("row", _ROWS)
+def test_route_records_its_one_audit_row(row: _Row) -> None:
+    # The whole event list, so a missing row, a second row, a wrong operation
+    # name, outcome or target type each fails.
+    recorder = RecordingAuditRecorder()
+    app, _ = _base_app(recorder, platform_admin=row.platform_admin)
+    for dependency, fake in row.fakes.items():
+        app.dependency_overrides[dependency] = _provide(fake)
+
+    resp = _client(app).request(row.method, row.path, **row.request)
+
+    assert resp.status_code == row.status
+    assert [(e.operation, e.outcome, e.target_type) for e in recorder.events] == [
+        row.expected
+    ]
