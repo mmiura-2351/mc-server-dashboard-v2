@@ -228,6 +228,39 @@ func TestHydrateNoContentLeavesDestEmpty(t *testing.T) {
 	}
 }
 
+// No URL the API hands the Worker redirects, so a hydrate follows no redirect: it
+// fails before the swap even when the page the redirect names serves a working set,
+// and the working dir keeps what it held.
+func TestHydrateFollowsNoRedirect(t *testing.T) {
+	body := tarOf(map[string]string{"world/level.dat": "elsewhere"})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			t.Error("the hydrate followed the redirect")
+			_, _ = w.Write(body)
+			return
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	dest := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dest, "world"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, "world", "level.dat"), []byte("held"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := New(srv.Client()).Hydrate(context.Background(), srv.URL+"/working-set", "tok", dest, "", plainMarker)
+	if !errors.Is(err, scratchformat.ErrBeforeSwap) {
+		t.Fatalf("Hydrate = %v, want a failure before the swap", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dest, "world", "level.dat"))
+	if err != nil || string(got) != "held" {
+		t.Fatalf("world/level.dat = %q, %v; want the held working set untouched", got, err)
+	}
+}
+
 func TestHydrateRejectsPathEscape(t *testing.T) {
 	// A member with a ../ escape must be refused, leaving nothing outside dest.
 	body := tarOf(map[string]string{"../escape.txt": "pwned"})

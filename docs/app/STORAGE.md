@@ -3074,7 +3074,8 @@ part of a gzip bomb can still inflate to the whole cap, so the probe
 decompresses each part the store delivers on a worker thread, not on the event
 loop (issue #3914). The bytes the read delivers are
 spooled to a local temp file, which a sound read then walks member by member the
-way restore does, discarding the bytes: bytes the store can produce can still hold
+way restore does, discarding the bytes of every member but a `.mca` one
+(below): bytes the store can produce can still hold
 nothing restore can stage. A member the archive member rule (Section 3.3)
 refuses raises `ArchiveUnreadableError`, and so does an archive that does not
 read to its end the way restore reads it (One archive member rule, Section 3.3);
@@ -3631,7 +3632,11 @@ regardless as a regular file (hard link) or leaves it out (symlink), and an
 object has no way to be one, issue #3371), and the unpack refuses, before its
 swap, a body that does not end at the tar end-of-archive marker, issue #4812;
 snapshot = pack the
-working dir into a tar and POST it with a `Content-Length`. Before packing, the
+working dir into a tar and POST it with a `Content-Length`. Only the `204`
+above counts as a publish, and neither call follows a redirect, since no URL
+the API hands the Worker answers one: a redirect, or a `200` page from
+something in front of the API, fails the transfer, so a stop's final snapshot
+answered that way keeps the scratch (issue #6419). Before packing, the
 Worker runs a structural region fsck over the working set: if any
 `.mca` file is found corrupt, the snapshot is refused at source with a
 `TRANSFER_FAILED` outcome whose message reads `snapshot refused: <n>/<total>

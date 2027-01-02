@@ -11,8 +11,9 @@
  * itself when an open socket drops, because lines emitted while it is down are
  * never replayed.
  *
- * On socket loss the client reconnects with backoff, and the hook refetches the
- * detail query once and reports `degraded` for the banner. There is no
+ * On socket loss the client reconnects with backoff, and the hook reports
+ * `degraded` for the banner and refetches the detail query at the drop and
+ * after every failed reconnect attempt. There is no
  * log/metrics polling: those streams resume when the socket reopens. The API
  * replays no missed frames, but it opens every connection, and follows every
  * gap frame that dropped status, with a status snapshot, which patches the
