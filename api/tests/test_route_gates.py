@@ -1,9 +1,11 @@
 """Each route of the API refuses the callers its gate must refuse.
 
-``_GATES`` lists every ``APIRoute`` of the app, method by method, with the gate it
-must have. The first test fails for a route missing from it, and for a row with no
-route. The second sends each gated route the callers its gate must refuse, with fakes
-for the token check, the membership and the permissions:
+``_GATES`` lists every HTTP route of the API, method by method, and every Web socket
+route (method ``WS``), with the gate it must have. The first test fails for a route
+missing from it, and for a row with no route. The second sends each gated route the
+callers its gate must refuse, with fakes for the token check, the membership and the
+permissions. A Web socket route refuses before it accepts, with the close code
+``_WS_REFUSALS`` maps to each status below.
 
 - no token: 401;
 - for a route that asks a permission: a non-member gets 404 from the membership
@@ -15,8 +17,7 @@ for the token check, the membership and the permissions:
 - for a platform-admin route, or one that needs ``server:update`` in some community:
   an ordinary user gets 403.
 
-The Web socket routes, the OpenAPI document and the docs assets are not
-``APIRoute``s, and are not in the table.
+The OpenAPI document and the docs assets are not in the table.
 """
 
 from __future__ import annotations
@@ -27,10 +28,10 @@ import uuid
 from dataclasses import dataclass
 
 import pytest
-from fastapi import FastAPI
-from fastapi.routing import APIRoute, iter_route_contexts
+from fastapi import FastAPI, WebSocket
+from fastapi.routing import APIRoute, APIWebSocketRoute, iter_route_contexts
 from fastapi.testclient import TestClient
-from httpx2 import Response
+from starlette.websockets import WebSocketDisconnect
 
 from mc_server_dashboard_api.community.domain.permission_checker import (
     MembershipVisibility,
@@ -45,6 +46,7 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 )
 from mc_server_dashboard_api.dependencies import (
     get_authenticate_request,
+    get_current_user_ws,
     get_membership_visibility,
     get_permission_checker,
     holds_server_update_in_any_community,
@@ -74,6 +76,9 @@ class _Gate(enum.Enum):
 
 
 _MEMBERSHIP = "membership"
+
+# The close code a Web socket route refuses with, for the status an HTTP route answers.
+_WS_REFUSALS = {4401: 401, 4403: 403, 4404: 404}
 
 _C = "/communities/{community_id}"
 _S = _C + "/servers/{server_id}"
@@ -106,6 +111,7 @@ _GATES: dict[tuple[str, str], _Asks | _Gate] = {
     ("GET", _C): _Asks("community:read"),
     ("PATCH", _C): _Asks("community:update"),
     ("GET", _C + "/audit"): _Asks("audit:read"),
+    ("WS", _C + "/events"): _Asks("server:read"),
     ("GET", _C + "/grants"): _Asks("grant:read"),
     ("POST", _C + "/grants"): _Asks("grant:manage"),
     ("DELETE", _C + "/grants/{grant_id}"): _Asks("grant:manage"),
@@ -160,6 +166,7 @@ _GATES: dict[tuple[str, str], _Asks | _Gate] = {
     ("GET", _S + "/client-mods/mrpack"): _Asks("plugin:read"),
     ("HEAD", _S + "/client-mods/mrpack"): _Asks("plugin:read"),
     ("POST", _S + "/command"): _Asks("server:command"),
+    ("WS", _S + "/events"): _Asks("server:read"),
     ("GET", _S + "/export"): _Asks("file:read"),
     ("HEAD", _S + "/export"): _Asks("file:read"),
     ("POST", _S + "/export/download-grant"): _Asks("file:read"),
@@ -274,6 +281,11 @@ class _Caller:
         async def authenticate(*, access_token: str) -> Authentication:
             return make_authentication(make_user(is_platform_admin=caller.admin))
 
+        def authenticate_socket(websocket: WebSocket) -> Authentication | None:
+            if "authorization" not in websocket.headers:
+                return None
+            return make_authentication(make_user(is_platform_admin=caller.admin))
+
         class Visibility(MembershipVisibility):
             async def is_member(
                 self, *, user_id: UserId, community_id: CommunityId
@@ -289,33 +301,43 @@ class _Caller:
                 return False
 
         app.dependency_overrides[get_authenticate_request] = lambda: authenticate
+        app.dependency_overrides[get_current_user_ws] = authenticate_socket
         app.dependency_overrides[get_membership_visibility] = Visibility
         app.dependency_overrides[get_permission_checker] = Checker
         app.dependency_overrides[holds_server_update_in_any_community] = lambda: False
         self._client = enter_client(TestClient(app))
 
-    def request(
+    def status(
         self,
         route: tuple[str, str],
         *,
         token: bool = True,
         member: bool = False,
         admin: bool = False,
-    ) -> Response:
+    ) -> int:
+        """The status the route answers, or 101 for a Web socket it accepts."""
+
         self.member, self.admin, self.asked = member, admin, []
         method, path = route
         url = "/api" + re.sub(r"{[^}]+}", lambda _: str(uuid.uuid4()), path)
         headers = {"Authorization": "Bearer token"} if token else {}
-        return self._client.request(method, url, headers=headers)
+        if method != "WS":
+            return self._client.request(method, url, headers=headers).status_code
+        try:
+            with self._client.websocket_connect(url, headers=headers):
+                return 101
+        except WebSocketDisconnect as refused:
+            return _WS_REFUSALS.get(refused.code, refused.code)
 
 
 def test_every_route_is_in_the_table(shared_app: FastAPI) -> None:
-    routes = {
-        (method, (context.path or "").removeprefix("/api"))
-        for context in iter_route_contexts(shared_app.routes)
-        if isinstance(context.original_route, APIRoute)
-        for method in context.methods or ()
-    }
+    routes = set()
+    for context in iter_route_contexts(shared_app.routes):
+        path = (context.path or "").removeprefix("/api")
+        if isinstance(context.original_route, APIWebSocketRoute):
+            routes.add(("WS", path))
+        elif isinstance(context.original_route, APIRoute):
+            routes.update((method, path) for method in context.methods or ())
     assert routes == _GATES.keys()
 
 
@@ -329,14 +351,14 @@ def test_the_route_refuses_whom_its_gate_refuses(
 ) -> None:
     gate = _GATES[route]
     caller = _Caller(shared_app)
-    assert caller.request(route, token=False).status_code == 401
+    assert caller.status(route, token=False) == 401
     if gate in (_Gate.ADMIN, _Gate.SERVER_UPDATER):
-        assert caller.request(route).status_code == 403
+        assert caller.status(route) == 403
     if isinstance(gate, _Asks) or gate is _Gate.MEMBER:
         admin_passes = isinstance(gate, _Asks) and gate.admin_passes
         for admin in [False] if admin_passes else [False, True]:
-            assert caller.request(route, admin=admin).status_code == 404
+            assert caller.status(route, admin=admin) == 404
             assert caller.asked == [_MEMBERSHIP]
     if isinstance(gate, _Asks):
-        assert caller.request(route, member=True).status_code == 403
+        assert caller.status(route, member=True) == 403
         assert caller.asked == [_MEMBERSHIP, gate.code]

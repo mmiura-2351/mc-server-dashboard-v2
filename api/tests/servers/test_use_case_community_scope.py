@@ -53,9 +53,15 @@ _THEIRS = CommunityId(uuid.uuid4())
 # They stream the backup that ``DownloadBackup.resolve`` read, and read no row.
 _READS_NO_ROW = {"DownloadBackup.archive_size", "DownloadBackup.archive_stream"}
 
+# The use case methods discovery finds today. A rename that hides some from it fails
+# here, instead of leaving the test to run fewer cases, or none and skip.
+_FOUND_TODAY = 84
+
 
 def _use_cases() -> list[Any]:
-    return list(_discover())
+    cases = list(_discover())
+    assert len(cases) >= _FOUND_TODAY, f"discovery found only {len(cases)} cases"
+    return cases
 
 
 def _discover() -> Iterator[Any]:
