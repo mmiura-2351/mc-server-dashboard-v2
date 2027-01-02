@@ -16,18 +16,16 @@ the blobs once, at its start, and spares each one whose store time is less than
 blob first stored after the listing is not in the pass. Immediately before it
 deletes a blob, the pass re-reads the references and then the blob's store time,
 and keeps the blob if a row now names it or if it was stored again within the
-window. A producer that writes a cached blob again (``rewrite``) restarts its
-store time, so a pass that re-reads the time after that write keeps the blob. An
-install that reuses a cached blob without writing it again leaves the time old:
-its blob is kept only when its row has committed by the re-read of the references,
-and otherwise it is deleted, even under an install that has not committed its row
-yet.
+window. A producer that reuses a cached blob writes it again (``rewrite``), which
+restarts its store time, so a pass that reads the time after that write, in its
+listing or in its re-read, keeps the blob.
 
 A write that lands between the pass's re-read of the store time and its delete
 is lost with the blob. A backup restore, a side change to ``client`` and a
-modpack creation write a blob they reuse again, and once the row naming it has
-committed they check that the cache still holds it and store it again if it
-does not.
+modpack creation then check, once the row naming the blob has committed, that
+the cache still holds it, and store it again if it does not. An upload, a
+catalog install or update and the import of an export do not: such a delete
+leaves their row naming a blob the cache does not hold.
 
 **Ownership.** The reference model holds only if the bucket belongs to this
 database: in a bucket another database also uses, that database's blobs are named

@@ -1466,8 +1466,9 @@ async def _reconcile_plugins(
             await lock.ensure_held()
             await uow.commit()
 
+    lost: set[str] = set()
     if cache is not None and stored:
-        await _store_again_if_gone(
+        lost = await _store_again_if_gone(
             lock,
             uow=uow,
             file_store=file_store,
@@ -1483,6 +1484,7 @@ async def _reconcile_plugins(
         if (
             cache is not None
             and plugin.sha256 is not None
+            and plugin.sha256 not in lost
             and await _holds_blob(cache, plugin.sha256)
         ):
             client_jars.append(jar_path)
@@ -1517,7 +1519,7 @@ async def _store_again_if_gone(
     community_id: CommunityId,
     server_id: ServerId,
     stored: dict[str, str],
-) -> None:
+) -> set[str]:
     """Store again each blob of ``stored`` that the cache no longer holds.
 
     A committed row keeps its blob from the plugin-cache GC, which re-reads the rows
@@ -1526,7 +1528,7 @@ async def _store_again_if_gone(
     the reconcile stored is checked once its rows have committed, and a gone one is
     stored again from the jar it was read from. One that cannot be leaves its rows
     naming no blob, as a failed store before the commit does, so a later restore
-    stores the jar again.
+    stores the jar again. Returns the blobs that could not be stored again.
     """
 
     lost: set[str] = set()
@@ -1548,7 +1550,7 @@ async def _store_again_if_gone(
             )
             lost.add(sha256)
     if not lost:
-        return
+        return lost
     await lock.ensure_held()
     async with uow:
         for plugin in await uow.plugins.list_for_server(server_id):
@@ -1558,6 +1560,7 @@ async def _store_again_if_gone(
                     plugin.updated_at = clock.now()
                 await uow.plugins.update(plugin)
         await uow.commit()
+    return lost
 
 
 async def _holds_blob(cache: PluginCacheStore, sha256: str) -> bool:

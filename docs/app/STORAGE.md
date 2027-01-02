@@ -2946,8 +2946,8 @@ unaffected while a genuinely stalled read is still capped; retries use botocore'
 `standard` mode (capped exponential backoff, broader retryable-error set).
 
 **At-rest integrity sweep limitation.** The at-rest **structural**
-fsck (`check_current_health`, Section 3.1; the `.mca` walk behind
-`check_backup_health`) does not inspect the stored regions on the object backend.
+fsck of a published snapshot (`check_current_health`, Section 3.1) does not
+inspect the stored regions on the object backend.
 The reason is structural: the object backend has no local working-set directory to
 walk; the fsck implementation walks a local filesystem tree (the `current/` symlink
 target on fs), and no equivalent materialisation exists on the object side. The
@@ -2966,7 +2966,7 @@ sweep is defense-in-depth.
 returns `None` — **not examined** — rather than a healthy `WorkingSetReport`: a
 healthy report here would be a verdict nothing produced, and one an operator could
 not tell apart from a real one, given that `check_backup_health` on this backend
-*does* read the bytes (below). The servers seam reports `None` as
+*does* read the bytes and check the regions (below). The servers seam reports `None` as
 `SnapshotScan.NOT_EXAMINED` and the sweep counts it as `snapshots_not_examined`,
 printed on its own `integrity_sweep_cli` line and kept out of `snapshots scanned`.
 A backend that examines nothing answers this for **every** server, published or
@@ -3001,8 +3001,12 @@ nothing restore can stage. A member the archive member rule (Section 3.3)
 refuses raises `ArchiveUnreadableError`, and so does an archive that does not
 read to its end the way restore reads it (One archive member rule, Section 3.3);
 an archive decompressing past the restore decompressed-size
-cap raises `ArchiveTooLargeError`, as in restore. It does not stage members or
-region-fsck — that stays fs-only, above.
+cap raises `ArchiveTooLargeError`, as in restore. It stages no member, but reads
+each `.mca` member whole and checks it by the single region rule set
+(`check_region_bytes`, as the restore's region gate checks each staged region), so
+its report names the torn regions as the fs probe's does. The sweep then records a
+torn world as `QUARANTINED` on this backend too, the verdict a restore's region
+check reaches for it.
 
 The spool has an operational cost that operators on this backend must provision
 for:
@@ -3014,6 +3018,8 @@ for:
   runs only after the whole archive has been downloaded into the spool.
 - **CPU.** The member walk decompresses the archive a second time, after the
   gzip probe.
+- **Memory.** One region file at a time, held whole while it is checked, as the
+  restore's region gate holds each staged region.
 
 A transient fault on the spool (the fs errno policy's set, such as `EIO`) is
 `StorageUnavailableError`: the sweep stops with no verdict written, exactly as for
@@ -3732,9 +3738,10 @@ snapshot with `not_4096_aligned`). Strict adds detection power **only** under th
 invalid invariant, so there is one rule set and no source header. Every gate — the
 Worker's pre-pack fsck on either path, the API publish gate,
 `create_backup_from_current`, `restore_backup`, `check_current_health`,
-`check_backup_health`, and the integrity-sweep fscks — runs the single rule set, so
-a legitimately unpadded set committed into `current/` (or any archive derived from
-it) is never falsely rejected.
+`check_backup_health`, and the integrity-sweep fscks — runs the single rule set
+(on the object backend `check_current_health` checks no region at all, Section
+7.3), so a legitimately unpadded set committed into `current/` (or any archive
+derived from it) is never falsely rejected.
 
 Because `check_backup_health` runs the single rule set and the sweep rewrites the
 health column every pass, a quarantine is not sticky: a backup whose recorded

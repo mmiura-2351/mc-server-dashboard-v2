@@ -1961,21 +1961,19 @@ class ObjectStorage(Storage):
     async def check_backup_health(
         self, community_id: CommunityId, server_id: ServerId, key: BackupKey
     ) -> WorkingSetReport:
-        # The one-shot sweep's per-backup probe. The structural ``.mca``
-        # fsck extracts a local working set and walks it, which the
-        # object backend does not stage — that part stays fs-only. What this adapter
-        # DOES answer is the question a confirmed-exists ``HEAD`` never could:
-        # can the stored archive still be produced end to end? The
-        # returned ``WorkingSetReport`` is therefore always empty here — a sound
-        # archive is "healthy" and an unproducible one raises ArchiveUnreadableError,
+        # The one-shot sweep's per-backup probe. It answers the question a
+        # confirmed-exists ``HEAD`` never could: can the stored archive still be
+        # produced end to end? An unproducible one raises ArchiveUnreadableError,
         # which is a verdict about the bytes, not about the world inside them.
         #
         # Bytes the store can produce can still hold nothing a restore can stage:
         # a member escaping the prefix, members inflating past the
         # decompressed-size cap, or an archive that does not read to its end.
         # So the read that proves the archive is spooled, and the
-        # spool is walked the way restore walks it, discarding the bytes —
-        # ArchiveUnreadableError / ArchiveTooLargeError, as restore.
+        # spool is walked the way restore walks it —
+        # ArchiveUnreadableError / ArchiveTooLargeError, as restore. The walk
+        # checks each ``.mca`` member as the restore gate checks a staged region,
+        # and the report of that check is returned.
         # The spool is local disk, not the store: a transient fault on it is the
         # fs errno policy's StorageUnavailableError, raised past the short-body
         # classifier so it can never condemn the archive.
@@ -1997,13 +1995,15 @@ class ObjectStorage(Storage):
                         f"{probe.defect}"
                     )
                 with _translating_io_faults():
-                    await _drain_restorable_members(spool, self._max_restore_bytes)
+                    report = await _check_restorable_members(
+                        spool, self._max_restore_bytes
+                    )
             except BaseException:
                 # The pending error, not a cleanup fault, is what the caller sees.
                 await _discard_spool(spool, raise_fault=False)
                 raise
             await _discard_spool(spool, raise_fault=True)
-        return WorkingSetReport()
+        return report
 
     async def _probe_archive(
         self, client: S3Client, backup_key: str, declared: int, spool: Path
@@ -3697,22 +3697,34 @@ async def _archive_file_member_streams(
         await jobs.close(archive)
 
 
-async def _drain_restorable_members(spool: Path, max_bytes: int) -> None:
-    """Walk the spooled ``tar.gz`` as restore does, discarding the bytes.
+async def _check_restorable_members(spool: Path, max_bytes: int) -> WorkingSetReport:
+    """Walk the spooled ``tar.gz`` as restore does, and check its region files.
 
     The same member stream and decompressed-size budget as ``restore_backup``, so
     the health check refuses exactly what a restore would: an unsafe or unreadable
     member, an archive that does not read to its end (:class:`ArchiveUnreadableError`),
-    or a bomb (:class:`ArchiveTooLargeError`).
+    or a bomb (:class:`ArchiveTooLargeError`). Each ``.mca`` member is read whole and
+    checked by :func:`check_region_bytes`, as the restore gate checks each staged
+    region; the other members' bytes are discarded.
     """
 
     budget = _RestoreBudget(max_bytes)
+    # By name: a later member at a path restores over the earlier one.
+    regions: dict[str, RegionFinding | None] = {}
     async with aclosing(
         _archive_file_member_streams(spool, budget, dropped=[])
     ) as members:
-        async for _name, parts in members:
-            async for _chunk in parts:
-                pass
+        async for name, parts in members:
+            if not name.endswith(".mca"):
+                async for _chunk in parts:
+                    pass
+                continue
+            data = b"".join([part async for part in parts])
+            regions[name] = check_region_bytes(name, data)
+    return WorkingSetReport(
+        scanned=len(regions),
+        corrupt=[finding for finding in regions.values() if finding is not None],
+    )
 
 
 async def _fileobj_parts(

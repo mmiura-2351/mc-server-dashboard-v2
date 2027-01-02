@@ -10,7 +10,8 @@ artifacts of every server (or of one) and record the result:
   whose bytes cannot be read back or are missing. What the probe does is
   backend-specific: the fs adapter extracts the archive under the
   decompressed-byte cap and fscks the region files; the object adapter streams the
-  stored archive end to end and proves the store can still produce it. Every row
+  stored archive end to end, proving the store can still produce it, and fscks
+  each region file as it walks the archive's members. Every row
   is re-read whatever its current health, so a condemned row whose archive now
   reads back sound returns to ``HEALTHY``.
 - **Snapshots** (no DB row): fsck the published ``current`` world in place and
