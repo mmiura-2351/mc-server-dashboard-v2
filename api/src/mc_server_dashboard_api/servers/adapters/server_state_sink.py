@@ -51,6 +51,9 @@ from mc_server_dashboard_api.servers.adapters.repositories import (
     SqlAlchemyServerRepository,
     commit_and_publish,
 )
+from mc_server_dashboard_api.servers.application.groups import (
+    owe_group_files_of_adopted_instance,
+)
 from mc_server_dashboard_api.servers.application.lifecycle import adoption_event
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.control_plane import ControlPlane
@@ -188,8 +191,9 @@ class ServersServerStateSink(ServerStateSink):
             # crash/timeout mid-window. So this sink only caches the observed state.
             #
             # A ``running`` write that lands clears the row's ``awaiting_hydrate``, and
-            # when it was set, the report adopts the instance (``adoption_event``). Read
-            # under the row's lock, so it is the mark the write clears.
+            # when it was set, the report adopts the instance (``adoption_event``) and
+            # owes its player files again. Read under the row's lock, so it is the mark
+            # the write clears.
             awaiting_hydrate = (
                 observed is ObservedState.RUNNING
                 and await repo.lock_awaiting_hydrate(ServerId(parsed))
@@ -225,9 +229,15 @@ class ServersServerStateSink(ServerStateSink):
                 # launch's answer never came. In a transaction of its own: holding
                 # the server row's lock while waiting on a group row could deadlock
                 # with a launch's bookkeeping, which takes the group rows first.
-                await SqlAlchemyGroupRepository(session).resolve_unanswered_launch(
+                groups = SqlAlchemyGroupRepository(session)
+                await groups.resolve_unanswered_launch(
                     ServerId(parsed), WorkerId(parsed_worker)
                 )
+                if awaiting_hydrate:
+                    # The row does not record who set the mark, so the adopted
+                    # instance may be one no launch of the store's working set
+                    # started, whose snapshots publish its own player files.
+                    await owe_group_files_of_adopted_instance(groups, ServerId(parsed))
                 await session.commit()
             if applied and awaiting_hydrate:
                 # No user is behind a Worker's report.

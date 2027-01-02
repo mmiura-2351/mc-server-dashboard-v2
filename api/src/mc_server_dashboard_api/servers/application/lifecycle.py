@@ -69,9 +69,10 @@ itself is the same case observed synchronously, and also records observed=runnin
 A hydrate the placed Worker refuses ``INVALID_STATE`` proves an instance already
 live on that Worker, one the row did not name, which placement cannot see. Both
 ``__call__`` and ``place_and_start`` keep the assignment and record
-observed=running. In the same transaction they owe the group-managed player files
-again: the start regenerated them into the store, but the instance runs its own
-working set, and its snapshots publish that set's files over the store.
+observed=running. A write that lands adopts the instance, and in the same
+transaction owes the group-managed player files again: the start regenerated them
+into the store, but the instance runs its own working set, and its snapshots
+publish that set's files over the store.
 ``place_and_start`` then returns, as nothing failed; ``__call__`` answers
 ``InvalidLifecycleTransitionError``, since its start launched nothing and the
 instance may run an older working set than the store's. Both write a
@@ -96,7 +97,10 @@ data plane refuses every publish from the Worker. A ``running`` report from the
 Worker clears it too, since that instance's working set is what its snapshots
 capture from then on. A write of ``running`` that clears the mark, that report's or
 the convergence of an ``INVALID_STATE`` answer, records the instance's adoption as
-a ``server:adopt_instance`` audit row (``adoption_event``).
+a ``server:adopt_instance`` audit row (``adoption_event``), and owes the
+group-managed player files again (``owe_group_files_of_adopted_instance``). The
+keep itself owes none: a retry that hydrates and launches runs the store's files,
+as the last snapshot published them.
 
 A live instance is the ONLY meaning of ``INVALID_STATE`` on a start or a hydrate,
 which is what makes every convergence to observed=running sound. A pending
@@ -136,6 +140,7 @@ from mc_server_dashboard_api.servers.application.final_snapshot_session_ends imp
 from mc_server_dashboard_api.servers.application.groups import (
     OwedGroupFiles,
     drop_published_group_files,
+    owe_group_files_of_adopted_instance,
     regenerate_pending_group_files,
     render_pending_group_files,
 )
@@ -212,7 +217,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
 from mc_server_dashboard_api.servers.domain.groups import (
-    GroupKind,
     PendingGroupSync,
     UnpublishedGroupFile,
 )
@@ -1246,9 +1250,7 @@ class StartServer:
             # retries the start on it. On ``_launch``'s replay with a hydrate the
             # start was sent already, which keeps the Worker as it is.
             if not dispatch.attempted:
-                await self._record_unknown(
-                    server, worker_id, owe_again=owed_group_files.marks
-                )
+                await self._record_unknown(server, worker_id)
             raise
         except Exception as exc:
             # A timeout/lost-response AFTER the start was sent MAY have been applied by
@@ -1261,9 +1263,7 @@ class StartServer:
             # Worker instead, as one refused BUSY does below: the lost answer may have
             # said an instance runs there.
             if not dispatch.attempted and _unanswered_hydrate(exc):
-                await self._record_unknown(
-                    server, worker_id, owe_again=owed_group_files.marks
-                )
+                await self._record_unknown(server, worker_id)
             elif not dispatch.attempted:
                 await self._compensate(
                     community_id,
@@ -1359,9 +1359,7 @@ class StartServer:
             # place it on another Worker while that instance runs. So keep
             # desired=running and the assignment for the reconciler's
             # redispatch_start to this Worker, and record what is known.
-            await self._record_unknown(
-                server, worker_id, owe_again=owed_group_files.marks
-            )
+            await self._record_unknown(server, worker_id)
             raise failure
         # A failed transfer's ``swap_began`` is not read here, unlike in
         # ``redispatch_start``. The row's mark is this placement's own, and the
@@ -1522,9 +1520,7 @@ class StartServer:
             # SAME Worker. Only a pre-dispatch unavailable is safe to unassign, and not
             # a hydrate that got no answer: it is kept as in ``__call__``.
             if not dispatch.attempted and _unanswered_hydrate(exc):
-                await self._record_unknown(
-                    server, worker_id, owe_again=owed_group_files.marks
-                )
+                await self._record_unknown(server, worker_id)
             elif not dispatch.attempted:
                 await self._unassign(
                     community_id,
@@ -1537,9 +1533,7 @@ class StartServer:
         except SnapshotUploadInFlightError:
             # Kept on this Worker for the next tick, as ``__call__`` keeps it. This
             # path always hydrates, so nothing was sent yet.
-            await self._record_unknown(
-                server, worker_id, owe_again=owed_group_files.marks
-            )
+            await self._record_unknown(server, worker_id)
             raise
         if not outcome.success:
             if not dispatch.attempted and outcome.status is CommandStatus.INVALID_STATE:
@@ -1577,9 +1571,7 @@ class StartServer:
             # transfer's ``swap_began`` is not read.
             if not dispatch.attempted:
                 if outcome.status in _HYDRATE_REFUSALS_KEEPING_THE_WORKER:
-                    await self._record_unknown(
-                        server, worker_id, owe_again=owed_group_files.marks
-                    )
+                    await self._record_unknown(server, worker_id)
                 else:
                     await self._unassign(
                         community_id,
@@ -1645,10 +1637,10 @@ class StartServer:
         (e.g. observed=unknown after an API restart) and the reconciler re-selects
         and redispatches it every tick forever. We do not unassign: the instance is
         live and keeps its Worker. A write that clears the row's
-        ``awaiting_hydrate`` records the adoption, with no actor
-        (:meth:`_record_running`). This arm is deliberately NOT gated on whether the
-        start was reached, so it also converges a refused HYDRATE: "already running"
-        is the code's only meaning on either leg.
+        ``awaiting_hydrate`` records the adoption, with no actor, and owes the player
+        files again (:meth:`_record_running`). This arm is deliberately NOT gated on
+        whether the start was reached, so it also converges a refused HYDRATE:
+        "already running" is the code's only meaning on either leg.
         """
 
         # Read before the load that finds the intent. Another start committed it, so
@@ -1784,9 +1776,13 @@ class StartServer:
             # say, an older Worker's, may have swapped.
             await self._unmark(marked, worker_id, stop_intent_count)
         if outcome.status is CommandStatus.INVALID_STATE:
-            # No user is behind the reconciler's re-sent start.
             await self._record_running(
-                server, worker_id, answered_at=outcome.answered_at, actor_id=None
+                server,
+                worker_id,
+                answered_at=outcome.answered_at,
+                # No user is behind the reconciler's re-sent start.
+                actor_id=None,
+                owe_again=owed.marks,
             )
             return server
         if outcome.status is CommandStatus.BUSY:
@@ -2191,14 +2187,13 @@ class StartServer:
         or after the Worker's session ended, whose ``unknown`` it would then outlive.
         An outcome no Worker sent carries no instant and is stamped now.
 
-        ``owe_again`` is passed when the refused step was the hydrate: the marks of the
-        files the start regenerated, for a launch that did not happen. The files are
-        owed again in this same transaction, as :meth:`_owe_group_files_again` says.
-
         A write that lands and clears the row's ``awaiting_hydrate`` adopts the
         instance, and records it with ``actor_id`` (:func:`adoption_event`):
         the user whose start this is, or ``None`` for a scheduled start, the
-        reconciler's placement and its re-sent start.
+        reconciler's placement and its re-sent start. In the same transaction it owes
+        the player files again (:func:`owe_group_files_of_adopted_instance`):
+        ``owe_again`` are the marks of the files the start read, for a launch that did
+        not happen, and every file a group manages is owed with them.
         """
 
         observed_at = self.clock.now() if answered_at is None else answered_at
@@ -2211,8 +2206,10 @@ class StartServer:
                 observed_at=observed_at,
                 expected_worker=worker_id,
             )
-            if owe_again is not None:
-                await self._owe_group_files_again(server.id, owe_again)
+            if applied and awaiting_hydrate:
+                await owe_group_files_of_adopted_instance(
+                    self.uow.groups, server.id, owe_again or ()
+                )
             await self.uow.commit()
         if applied and awaiting_hydrate:
             await self.audit.record(adoption_event(server, actor_id))
@@ -2230,13 +2227,7 @@ class StartServer:
                 running=True,
             )
 
-    async def _record_unknown(
-        self,
-        server: Server,
-        worker_id: WorkerId,
-        *,
-        owe_again: list[PendingGroupSync],
-    ) -> None:
+    async def _record_unknown(self, server: Server, worker_id: WorkerId) -> None:
         """Record observed=unknown for a server kept on ``worker_id``.
 
         The Worker refused the hydrate with an answer that does not rule out an
@@ -2255,12 +2246,18 @@ class StartServer:
         round trip has landed already, and the freshness guard keeps that newer fact
         rather than overwrite it, a crash reason included.
 
-        ``owe_again`` is the marks of the files the start regenerated, for a launch
-        that did not happen. They are owed again in the same transaction, by the
-        rule :meth:`_owe_group_files_again` states for an instance adopted on this
-        Worker. That is the instance this Worker may turn out to run, and
-        ``redispatch_start`` adopts it without owing anything, so the keep owes
-        what that adoption would.
+        No player file is owed again here. The marks the start read stand, since no
+        launch cleared them. While the row's ``awaiting_hydrate`` stands, nothing
+        publishes from this Worker but an upload that passed the data plane's check
+        before the mark was set. A re-sent start whose hydrate finds an instance
+        running here, or this Worker's ``running`` report, adopts it with the write
+        that clears the mark, which owes the files then
+        (:func:`owe_group_files_of_adopted_instance`). A re-sent start that hydrates
+        and launches runs the store's files as the last snapshot published them. One
+        that skips the hydrate (:func:`_skips_hydrate`), as it can after a keep by
+        ``place_and_start``, which always hydrates, clears the mark before its start:
+        a refusal of that start over a running instance adopts nothing and owes
+        nothing.
         """
 
         observed_at = server.updated_at
@@ -2271,34 +2268,9 @@ class StartServer:
                 observed_at=observed_at,
                 expected_worker=worker_id,
             )
-            await self._owe_group_files_again(server.id, owe_again)
             await self.uow.commit()
         if applied:
             server.observe(ObservedState.UNKNOWN, observed_at)
-
-    async def _owe_group_files_again(
-        self, server_id: ServerId, owe_again: list[PendingGroupSync]
-    ) -> None:
-        """Owe again the player files a start regenerated for no launch.
-
-        Run inside the caller's unit of work, for an instance of the server on the
-        start's Worker that it adopts (:meth:`_record_running`) or may turn out to
-        run (:meth:`_record_unknown`). That instance keeps its own working set, and
-        its snapshots publish that set's player files over the store. So two sets of
-        files are owed: those of the marks the start read (``owe_again``), and every
-        file a group manages, since the launch of another instance may have cleared a
-        mark this one never applied. A file no group manages is left as the game left
-        it. That includes one whose last group was detached or deleted, once the
-        mark that change left is cleared: by its own write at rest, by a Files write
-        of the file, or by the launch of another instance.
-        """
-
-        attached = await self.uow.groups.list_groups_for_server(server_id)
-        owed = {mark.kind for mark in owe_again}
-        owed |= {group.kind for group in attached}
-        for kind in GroupKind:
-            if kind in owed:
-                await self.uow.groups.mark_sync_pending([server_id], kind)
 
     async def _generation_before_hydrate(
         self, community_id: CommunityId, server_id: ServerId

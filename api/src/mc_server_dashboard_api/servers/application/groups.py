@@ -50,10 +50,19 @@ What the launch paths do with the owed files:
   that working set before the process starts. Once the Worker answers that the
   launch succeeded, the marks clear and each marked file is recorded as
   unpublished, held by that Worker (:class:`UnpublishedGroupFile`);
-- a start or placement whose hydrate the Worker refuses because it already runs
-  the server keeps it there and launches nothing. The instance's snapshots publish
-  its own files over the regenerated ones, so the start owes them again: the marks
-  it read, and every file a group manages.
+- an instance of the server that its Worker already runs, which a start,
+  placement or re-sent start finds when the Worker refuses its hydrate, or which
+  the Worker reports running, is adopted by the write of ``running`` that clears
+  the row's ``awaiting_hydrate``. The row does not record who set that mark, so
+  the instance may be one that no launch of the store's working set started, whose
+  snapshots publish its own files. So that write owes them again: the marks the
+  start read, and every file a group manages
+  (:func:`owe_group_files_of_adopted_instance`). A start kept on a Worker that may
+  run such an instance owes nothing more: until the mark clears, nothing publishes
+  from that Worker but an upload that passed the data plane's check before the
+  mark was set, and a launch there that hydrates runs the store's files. A launch
+  there that skips the hydrate clears the mark before its start, so a refusal of
+  that start over a running instance adopts nothing and owes nothing.
 
 **Unpublished files.** A file a launch wrote into a Worker's working set reaches
 the store only with a snapshot of that set. Until one publishes, the store holds the
@@ -124,6 +133,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
+from mc_server_dashboard_api.servers.domain.group_repository import GroupRepository
 from mc_server_dashboard_api.servers.domain.groups import (
     GroupId,
     GroupKind,
@@ -679,6 +689,46 @@ async def drop_published_group_files(
     if published:
         await uow.groups.clear_unpublished(server_id, published)
         await uow.commit()
+
+
+async def owe_group_files_of_adopted_instance(
+    groups: GroupRepository,
+    server_id: ServerId,
+    read: Iterable[PendingGroupSync] = (),
+) -> None:
+    """Owe again the player files of an instance of ``server_id`` it adopts.
+
+    Run inside the caller's unit of work, for the write of ``running`` that clears
+    the server's ``awaiting_hydrate``: in that write's transaction for a start,
+    placement or re-sent start whose hydrate the Worker refused because it runs the
+    server, and in the transaction after it for the Worker's ``running`` report. The
+    server does not record who set the mark that write clears, so the instance may
+    be one that no launch of the store's working set started. Such an instance keeps
+    its own working set, and its snapshots publish that set's player files over the
+    store. The server's own instance, when a re-sent start that hydrates has marked
+    the server again, is owed them too, which costs what the game changed in them.
+    So two sets of files are owed: those of the marks the caller read (``read``),
+    and every file a group manages, since the launch of another instance may have
+    cleared a mark this one never applied. A file no group manages is left as the
+    game left it. That includes one whose last group was detached or deleted, once
+    the mark that change left is cleared: by its own write at rest, by a Files write
+    of the file, or by the launch of another instance.
+
+    A start that keeps a Worker which may run an instance owes nothing more until
+    then. While the mark stands, nothing publishes from that Worker but an upload
+    that passed the data plane's check before the mark was set, and a start there
+    that hydrates launches the store's files as the last snapshot published them,
+    with what the game changed in them. One that skips the hydrate clears the mark
+    before its start, so a refusal of that start over a running instance adopts
+    nothing and does not come here.
+    """
+
+    attached = await groups.list_groups_for_server(server_id)
+    owed = {mark.kind for mark in read}
+    owed |= {group.kind for group in attached}
+    for kind in GroupKind:
+        if kind in owed:
+            await groups.mark_sync_pending([server_id], kind)
 
 
 @dataclass(frozen=True)
