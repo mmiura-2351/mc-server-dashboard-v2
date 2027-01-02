@@ -246,7 +246,9 @@ def test_register_records_only_auth_register_for_non_admin() -> None:
         },
     )
     assert resp.status_code == 201
-    assert [e.operation for e in recorder.events] == [ops.AUTH_REGISTER]
+    assert [(e.operation, e.target_type) for e in recorder.events] == [
+        (ops.AUTH_REGISTER, ops.TARGET_USER)
+    ]
 
 
 def test_first_user_bootstrap_records_platform_admin_grant() -> None:

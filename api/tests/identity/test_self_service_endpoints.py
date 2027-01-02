@@ -104,7 +104,9 @@ def test_change_password_returns_204_and_audits() -> None:
             "new_password": _VALID_PASSWORD,
         }
     ]
-    assert [e.operation for e in recorder.events] == [ops.AUTH_PASSWORD_CHANGE]
+    assert [(e.operation, e.target_type) for e in recorder.events] == [
+        (ops.AUTH_PASSWORD_CHANGE, ops.TARGET_USER)
+    ]
     assert recorder.events[0].actor_id == user.id.value
     assert recorder.events[0].outcome == Outcome.SUCCESS
 
@@ -190,7 +192,9 @@ def test_update_profile_returns_user_and_audits() -> None:
     assert fake.calls == [
         {"user_id": user.id, "username": "alice2", "email": "alice2@example.com"}
     ]
-    assert [e.operation for e in recorder.events] == [ops.AUTH_PROFILE_UPDATE]
+    assert [(e.operation, e.target_type) for e in recorder.events] == [
+        (ops.AUTH_PROFILE_UPDATE, ops.TARGET_USER)
+    ]
 
 
 def test_update_profile_declares_no_store() -> None:
@@ -238,7 +242,9 @@ def test_delete_account_returns_204_and_audits() -> None:
     resp = client.request("DELETE", "/api/users/me", json={"password": _VALID_PASSWORD})
     assert resp.status_code == 204
     assert fake.calls == [{"user_id": user.id, "password": _VALID_PASSWORD}]
-    assert [e.operation for e in recorder.events] == [ops.AUTH_ACCOUNT_DELETE]
+    assert [(e.operation, e.target_type) for e in recorder.events] == [
+        (ops.AUTH_ACCOUNT_DELETE, ops.TARGET_USER)
+    ]
     assert recorder.events[0].actor_id == user.id.value
     assert recorder.events[0].target_id == user.id.value
 
