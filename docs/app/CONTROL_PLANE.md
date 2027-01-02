@@ -188,7 +188,7 @@ a WARN that names the command kind and server id (never the payload):
 | `Event{StatusChange}.detail` | a Worker-authored sentence or a daemon error (≤ a few KiB) | The transition is sent without its detail. |
 | `Register.held_servers`, `Register.unheld_scratch_server_ids`, `RegisterAck.unknown_held_server_ids` | 38–44 B per scratch directory on the Worker, at any generation below 2,097,152 | Not guarded — operator-scale, not tenant-sized: the lists reach the limit at about 97,000 to 112,000 scratch directories on one Worker. Past that, the over-limit `Register` ends the stream on every attempt, so that Worker cannot register: registration has no command to fail in its place (issue #3363). |
 | `Event{Metrics}` | at most 100 player names of at most 128 bytes each (capped at the source), about 13 KiB | — |
-| `StartServer`, `RestartServer` | the `server.properties` seed (Section 5) and any owed player-group files (`edits_before_launch`), which grow with the server's operator and whitelist groups: under 1 KiB with no player, about 45 KiB with 200 players in both files | Not sent; the dispatch returns `INTERNAL`. |
+| `StartServer`, `RestartServer` | the `server.properties` seed (Section 5) and any owed player-group files (`edits_before_launch`), which grow with the server's operator and whitelist groups: under 1 KiB with no player and no resource pack, about 45 KiB with 200 players in both files | Not sent; the dispatch returns `INTERNAL`. |
 | `Heartbeat`, `StopServer`, triggers, tunnel commands | fixed, well under 1 KiB (a tunnel CA bundle is operator configuration) | — |
 
 A command that arrives over the limit despite this — only a peer that does not
@@ -1228,14 +1228,13 @@ Notes:
   comes after both checks passed, with the reservation held through the
   transfer. The one site that answers it before them needs a Worker with no
   data-plane client, which a deployed Worker always has. `WORKING_SET_TORN`
-  comes after the reservation check passed. With a verdict already recorded it
-  comes before the check for a container the Worker does not track, but the
-  Worker writes a verdict only over a set at rest, and refuses every later
-  launch of that set before it creates a container, so no such container runs
-  beside it. The API also marks the server torn on that Worker
-  (`working_set_torn_worker_id`, Section 7): a user start goes back to
-  `stopped`, and no start of the server is sent until a platform administrator
-  clears the mark. `FILE_ACCESS_DENIED`
+  comes after the reservation check passed, and with a verdict already
+  recorded before the check for a container the Worker does not track. The
+  API also marks the server torn on that Worker (`working_set_torn_worker_id`,
+  Section 7). While the mark stands, no start of the server is sent to any
+  Worker, so the next placement cannot start the world on a second host; only
+  a platform administrator clears it. A user start goes back to `stopped`.
+  `FILE_ACCESS_DENIED`
   (a server id that is not a canonical UUID), and the session's `INTERNAL`
   (an unsupported kind, an oversized result) and `SERVER_NOT_FOUND` (an empty
   server id), cannot answer a hydrate the API sends. A hydrate that gets no
