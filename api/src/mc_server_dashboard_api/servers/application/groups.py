@@ -50,10 +50,15 @@ What the launch paths do with the owed files:
   that working set before the process starts. Once the Worker answers that the
   launch succeeded, the marks clear and each marked file is recorded as
   unpublished, held by that Worker (:class:`UnpublishedGroupFile`);
-- a start or placement whose hydrate the Worker refuses because it already runs
-  the server keeps it there and launches nothing. The instance's snapshots publish
-  its own files over the regenerated ones, so the start owes them again: the marks
-  it read, and every file a group manages.
+- an instance of the server that its Worker already runs, which a start,
+  placement or re-sent start finds when the Worker refuses its hydrate, or which
+  the Worker reports running, is adopted by the write of ``running`` that clears
+  the row's ``awaiting_hydrate``. No launch of the store's working set started it,
+  and its snapshots publish its own files, so that write owes them again: the
+  marks the start read, and every file a group manages
+  (:func:`owe_group_files_of_adopted_instance`). A start kept on a Worker that may
+  run such an instance owes nothing more: nothing publishes from that Worker
+  before the adoption, and a launch there that hydrates runs the store's files.
 
 **Unpublished files.** A file a launch wrote into a Worker's working set reaches
 the store only with a snapshot of that set. Until one publishes, the store holds the
@@ -689,17 +694,18 @@ async def owe_group_files_of_adopted_instance(
 ) -> None:
     """Owe again the player files of an instance of ``server_id`` it adopts.
 
-    Run inside the caller's unit of work, by the write of ``running`` that clears
-    the server's ``awaiting_hydrate``: that of a start, placement or re-sent start
-    whose hydrate the Worker refused because it runs the server, or the Worker's
-    ``running`` report. No launch of the store's working set started that
-    instance. It keeps its own working set, and its snapshots publish that set's
-    player files over the store. So two sets of files are owed: those of the marks
-    the caller read (``read``), and every file a group manages, since the launch of
-    another instance may have cleared a mark this one never applied. A file no group
-    manages is left as the game left it. That includes one whose last group was
-    detached or deleted, once the mark that change left is cleared: by its own write
-    at rest, by a Files write of the file, or by the launch of another instance.
+    Run inside the caller's unit of work, for the write of ``running`` that clears
+    the server's ``awaiting_hydrate``: in that write's transaction for a start,
+    placement or re-sent start whose hydrate the Worker refused because it runs the
+    server, and in the transaction after it for the Worker's ``running`` report. No
+    launch of the store's working set started that instance. It keeps its own
+    working set, and its snapshots publish that set's player files over the store.
+    So two sets of files are owed: those of the marks the caller read (``read``),
+    and every file a group manages, since the launch of another instance may have
+    cleared a mark this one never applied. A file no group manages is left as the
+    game left it. That includes one whose last group was detached or deleted, once
+    the mark that change left is cleared: by its own write at rest, by a Files write
+    of the file, or by the launch of another instance.
 
     A start that keeps a Worker which may run an instance owes nothing more until
     then. While the mark stands nothing publishes from that Worker, and a start

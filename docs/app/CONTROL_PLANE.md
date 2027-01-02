@@ -1186,13 +1186,15 @@ Notes:
   next reports it (Section 6), which narrows the window in which a start finds
   one.
   The player files that operator and whitelist groups manage are the
-  exception: the start regenerated them into the store before the hydrate was
-  refused, so in the same write that records `observed=running` the API owes
-  every group-managed file again. The next start after a stop regenerates them
-  over what the instance published. A file no group manages is left as the
-  instance has it. So is one whose last group was detached or deleted, if an
-  earlier start that never launched already cleared the mark that change left:
-  nothing owes that file any more.
+  exception: no launch of the store's working set started the instance, so its
+  working set may not hold the group lists as they are now. The write of
+  `observed=running` that adopts it owes every group-managed file again: the
+  start's, placement's or re-sent start's in that write's transaction, and the
+  report's in the transaction right after it. The next start after a stop
+  regenerates them over what the instance published. A file no group manages
+  is left as the instance has it. So is one whose last group was detached or
+  deleted, once the mark that change left is cleared: by its own write at
+  rest, by a Files write of the file, or by the launch of another instance.
 - **A hydrate refusal that does not rule out an instance keeps the server on
   that Worker too.** The Worker rules out an instance of the server only once
   its reservation check (`reserve()`) and its check for a container it does not
@@ -1219,15 +1221,18 @@ Notes:
   reconciler re-sends the start to that Worker once its grace lapses, even
   where the server read a stale `running`. A stop whose dispatch fails is sent
   again rather than released under the instance on the strength of a stale
-  `stopped`. In the same write the API owes again the player-file marks the
-  start cleared before its hydrate, for a launch that did not happen, and every
-  group-managed file, as for an `INVALID_STATE` hydrate (the previous note). If
-  the Worker turns out to run the server, the re-sent start keeps that instance
-  without owing anything (issue #3901), and its snapshots publish its own
-  player files, so the next start after a stop regenerates them. Once the
-  reservation, orphan, leftover or queue clears, the re-sent start hydrates and
-  launches there. If the Worker's session ends instead, the server waits for it
-  as any of its servers does, until an operator stop releases it (Section 4.4).
+  `stopped`. The keep owes no player file again (issue #6439). The marks the
+  start read stand, since no launch cleared them, and nothing publishes from
+  that Worker while the server awaits its hydrate (the next note). If the
+  re-sent start's hydrate or the Worker's `running` report then finds the
+  server running there, that write adopts the instance and owes every
+  group-managed file (the previous note). Once the reservation, orphan,
+  leftover or queue clears, the re-sent start hydrates and launches there,
+  with the player files the store holds: as the last snapshot published them,
+  operators added with `/op` and players added with `/whitelist add` in the
+  game included, with the owed group changes written over them. If the
+  Worker's session ends instead, the server waits for it as any of its
+  servers does, until an operator stop releases it (Section 4.4).
   Every other answer to a hydrate gives the Worker back. `TRANSFER_FAILED`
   comes after both checks passed, with the reservation held through the
   transfer. The one site that answers it before them needs a Worker with no

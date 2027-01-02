@@ -69,9 +69,10 @@ itself is the same case observed synchronously, and also records observed=runnin
 A hydrate the placed Worker refuses ``INVALID_STATE`` proves an instance already
 live on that Worker, one the row did not name, which placement cannot see. Both
 ``__call__`` and ``place_and_start`` keep the assignment and record
-observed=running. In the same transaction they owe the group-managed player files
-again: the start regenerated them into the store, but the instance runs its own
-working set, and its snapshots publish that set's files over the store.
+observed=running. A write that lands adopts the instance, and in the same
+transaction owes the group-managed player files again: the start regenerated them
+into the store, but the instance runs its own working set, and its snapshots
+publish that set's files over the store.
 ``place_and_start`` then returns, as nothing failed; ``__call__`` answers
 ``InvalidLifecycleTransitionError``, since its start launched nothing and the
 instance may run an older working set than the store's. Both write a
@@ -96,7 +97,10 @@ data plane refuses every publish from the Worker. A ``running`` report from the
 Worker clears it too, since that instance's working set is what its snapshots
 capture from then on. A write of ``running`` that clears the mark, that report's or
 the convergence of an ``INVALID_STATE`` answer, records the instance's adoption as
-a ``server:adopt_instance`` audit row (``adoption_event``).
+a ``server:adopt_instance`` audit row (``adoption_event``), and owes the
+group-managed player files again (``owe_group_files_of_adopted_instance``). The
+keep itself owes none: a retry that hydrates and launches runs the store's files,
+as the last snapshot published them.
 
 A live instance is the ONLY meaning of ``INVALID_STATE`` on a start or a hydrate,
 which is what makes every convergence to observed=running sound. A pending

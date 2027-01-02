@@ -1129,6 +1129,18 @@ includes a kind whose last group was detached or deleted after the backup was
 taken, once the row the detach or delete left is cleared: by its own write at
 rest, by a Files write of the file, or by a launch.
 
+An instance a server adopts records a row too, for each kind that has a group
+attached, with the write of `observed=running` that clears the server's
+`awaiting_hydrate` (Section 9, `server:adopt_instance`;
+[`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5). No launch of the store's
+working set started that instance, and its snapshots publish its own files. A
+start that keeps its Worker without learning whether such an instance runs
+there (its hydrate refused `BUSY`, `UNAVAILABLE` or `EXPIRED`, left
+unanswered, or not sent because the wait for that Worker's uploads ran out)
+records no row: while the mark stands nothing publishes from that Worker, and
+a retry that hydrates and launches there keeps the in-game changes the last
+snapshot published (#6439).
+
 #### `server_group_sync_pending`
 
 One row per server and kind whose file is owed a regeneration.
