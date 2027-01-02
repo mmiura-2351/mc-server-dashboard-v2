@@ -249,8 +249,9 @@ class JarPoolEntry:
 
     The unit the reference-counted GC scans: ``key`` is the content address,
     ``size_bytes`` the on-store size (the freed-bytes accounting), and
-    ``modified_at`` the store/upload time the GC's safety window reads (never
-    delete a JAR younger than the window). ``modified_at`` is timezone-aware UTC.
+    ``modified_at`` the store/upload time the GC's safety window reads (a pass
+    spares each JAR whose time in its one listing is less than the window old).
+    ``modified_at`` is timezone-aware UTC.
     """
 
     key: JarKey

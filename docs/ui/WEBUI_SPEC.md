@@ -1003,6 +1003,7 @@ version catalog refresh, JAR pool stats/GC, global backup statistics.
    #audit      community audit log
    #general    rename / delete
 /account                              Profile / password / delete
+/resource-packs                       Resource pack library (list / upload / download / delete)
 
 /admin                                Platform overview (workers summary, global stats)
 /admin/users                          User management
@@ -1015,7 +1016,8 @@ version catalog refresh, JAR pool stats/GC, global backup statistics.
 Navigation model: **community is the primary scope** (switcher in the top
 bar, like an org switcher). Admin pages appear only for platform admins. The
 community nav lists Create server only for a member with `server:create`
-(7.3, #5999).
+(7.3, #5999). A Shared resources group, between the community nav and the
+admin group, links the Resource packs page (6.15) for every signed-in user.
 
 Page titles: each page names itself in the browser tab as
 `<page>[ · <tab>][ · <community>] — MC Dashboard`, the most specific part
@@ -1309,9 +1311,10 @@ MC Dashboard`).
   once the log is shown keeps that log on screen, where the operator scrolled
   it, under a line giving the failure and saying the log is the copy loaded
   earlier.
-- Controls: Start / Stop (dropdown: graceful · force) / Restart / Export /
-  Delete — each disabled by state machine (e.g. Start hidden under a running
-  intent) and permission. A server crashed under a running intent offers Stop
+- Controls: Start / Stop (dropdown: graceful · force) / Restart / Export —
+  each disabled by state machine (e.g. Start hidden under a running
+  intent) and permission. Delete is not among them: it is in the Settings
+  tab's danger zone (6.9). A server crashed under a running intent offers Stop
   only: Start and Restart are hidden, since the API refuses both there. Under a
   stopped intent Stop is offered exactly while a Worker is still assigned and
   the server reads no transitional state (starting, stopping or restarting) — a
@@ -1569,7 +1572,8 @@ MC Dashboard`).
   bytes disables Send and shows the limit beside the input (Section 2.3,
   "Console lines"). A command that fails has its reason in the stream view under
   the echoed command, and in an error toast, which a screen reader announces
-  (#5890).
+  (#5890). A command refused with 403 gets only the permission toast (7.4): the
+  stream view shows neither the command nor a reason.
 - Disabled with hint when server not running.
 
 ### 6.6 Server detail — Files
@@ -1622,8 +1626,12 @@ MC Dashboard`).
   that still lists, without adding a history entry, so it never keeps showing
   the removed file. A link to a folder that does not exist lands there too
   (#4271).
-- Bulk download ("Download selected"): one selected file is a single capped
-  download, and one selected folder takes a download grant (Section 7.1).
+- Bulk download ("Download selected"): the row checkboxes and the bulk
+  toolbar render only with `file:edit`, though the download route needs only
+  `file:read`. A member without `file:edit` downloads one file or folder at a
+  time, from its context menu or the open file's Download. One selected file
+  is a single capped download, and one selected folder takes a download grant
+  (Section 7.1).
   Two or more items are fetched one by one and zipped in the tab as
   `files.zip`, so their total is capped at 512 MiB to bound memory. The
   listing's file sizes are summed before the first fetch, and a selection
@@ -2101,7 +2109,8 @@ MC Dashboard`).
   ([`AUTH_API.md`](../app/AUTH_API.md) Section 6), names an unknown user
   (#6044).
 - **General**: rename (a name over 100 characters shows an inline error and
-  holds Save, #4521); delete (typed confirm; admin/owner only). A delete
+  holds Save, #4521); delete (typed confirm; only with `community:delete`,
+  which the Owner role carries and a custom role can carry too). A delete
   refused with 409 `community_has_servers` shows "delete this community's
   servers first" rather than the generic error (the admin Communities page
   does the same).
@@ -2202,7 +2211,9 @@ MC Dashboard`).
 The `#schedules` tab (numbered out of tab order so that 6.8–6.12 keep their
 numbers): the UI for the general scheduler.
 
-- Table: name, action, human-readable cadence ("Every N min/h" or the cron
+- Table: name, action, human-readable cadence ("Every N min/h" for an
+  interval; for a cron of the form `M H * * D`, "Daily at HH:MM" or the days
+  and the time, such as "Mon and Fri at HH:MM"; otherwise "Cron: " and the
   expression), timezone, enabled toggle, last-run and next-run timestamps
   (`next_run_at` is null — shown as "—" — while disabled).
 - Times: every time on the tab is in the schedule's own zone, the one its
@@ -2216,7 +2227,10 @@ numbers): the UI for the general scheduler.
   run history and the preview each say "Times are in <zone>." above theirs.
 - Create/edit dialog: name; action select (create only — the action is
   immutable; the edit dialog disables it and points at delete + recreate);
-  cadence = interval (minutes/hours) XOR cron expression; IANA timezone select
+  cadence = interval (minutes/hours), Daily or Weekly (an hour and a minute,
+  and for Weekly the days checked), or a cron expression; Daily and Weekly
+  save the cron `M H * * D` they build, and a stored cron of that form opens
+  in them; IANA timezone select
   over a fixed list (UTC, Asia/Tokyo, America/New_York, America/Chicago,
   America/Los_Angeles, Europe/London, Europe/Berlin), UTC on create and the
   stored zone on edit, a stored zone not in the list put first; command-line field only
@@ -2415,6 +2429,41 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   **Download .mrpack** buttons are read-only actions and render independently of
   `plugin:manage` (any reader on a mod-loader server with an enabled
   client-relevant mod sees the first, and on a Fabric or Forge one the second).
+
+### 6.15 Resource packs
+
+The `/resource-packs` page: the global resource pack library (2.5), outside
+any community. A server's pack is assigned on its Settings tab (6.9).
+
+- Table (`GET /resource-packs`): name (the display name), filename, size,
+  SHA-1 (its first 8 characters, the whole hash as the tooltip), uploaded
+  time, and uploader (the user's shortened id, the whole id as the tooltip).
+  An empty library says "No resource packs yet." A failed first load says so
+  in the table's place; a failed refetch keeps the list already loaded.
+- Download, on every row: the authenticated download
+  (`GET /resource-packs/{id}/download`, Section 7.1), saved under the pack's
+  filename.
+- Upload pack, in the page head, renders only when the list's `can_upload` is
+  `true` (7.3), so not while the list loads or when its first load failed.
+  Its dialog takes a display name and a `.zip` file; Upload stays disabled
+  until the name, trimmed, is not empty and a file is picked, and the name is
+  sent trimmed. A file over 256 MiB is refused with a toast before anything is
+  sent. The upload shows a progress bar with Cancel, as the Files tab's do
+  (6.6). On success the dialog closes, a toast says so and the list is read
+  again.
+- Delete renders on the packs the caller uploaded, and on every pack for a
+  platform administrator: a typed confirm on the pack's display name. The
+  dialog says that a pack assigned to a server cannot be deleted, and a
+  `409 resource_pack_in_use` says so in a toast.
+- Refusals: a 403 gets the permission toast (7.4). `storage_unavailable`,
+  `invalid_filename`, `filename_not_zip`, `invalid_resource_pack`,
+  `invalid_display_name`, `upload_busy`, `insufficient_storage` and
+  `resource_pack_store_unavailable` each get a message that names the cause,
+  and a 413 with no reason says a proxy refused the upload as too large
+  (Section 2.3). An upload refused for a session the client's one refresh
+  could not renew says the session expired. A download or delete of a pack
+  deleted meanwhile (`404 not_found`) says the pack no longer exists and reads
+  the list again. Any other refusal says which action failed.
 
 ## 7. Cross-cutting concerns
 
@@ -3156,9 +3205,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 
 ### 7.6 Tech stack
 - SPA: **React + TypeScript + Vite**, TanStack Query (REST cache +
-  invalidation), plain WebSocket wrappers, CSS modules or vanilla-extract —
-  no heavy UI kit; the design system stays ours. Generated API client from
-  the OpenAPI schema.
+  invalidation), plain WebSocket wrappers, global CSS in
+  `webui/src/styles/` (design tokens as custom properties, shared class
+  names) — no heavy UI kit; the design system stays ours. Generated API
+  client from the OpenAPI schema.
 - Lives in `webui/` at the repo root, a self-contained npm package mirroring
   how `api/` and `worker/` are self-contained.
 
