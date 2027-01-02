@@ -3563,7 +3563,7 @@ export interface paths {
         };
         /**
          * List Resource Packs
-         * @description List all resource packs (authenticated).
+         * @description List all resource packs (authenticated), and whether the caller may upload.
          */
         get: operations["list_resource_packs_api_resource_packs_get"];
         put?: never;
@@ -5261,8 +5261,16 @@ export interface components {
             /** Resource Pack Prompt */
             resource_pack_prompt: string | null;
         };
-        /** ResourcePackListResponse */
+        /**
+         * ResourcePackListResponse
+         * @description Every resource pack, and whether the caller may upload one.
+         *
+         *     ``can_upload`` is the rule ``POST /resource-packs`` enforces, evaluated for the
+         *     caller.
+         */
         ResourcePackListResponse: {
+            /** Can Upload */
+            can_upload: boolean;
             /** Resource Packs */
             resource_packs: components["schemas"]["ResourcePackResponse"][];
         };

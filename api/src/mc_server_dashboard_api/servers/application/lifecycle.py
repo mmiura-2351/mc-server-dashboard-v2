@@ -293,8 +293,11 @@ _WORKING_SET_ABSENT_REASON = "working_set_absent"
 #
 # ``INVALID_STATE`` (a live instance) has its own arm. Every other answer gives
 # the Worker back: ``TRANSFER_FAILED`` comes after both checks passed, with the id
-# held through the transfer, and the rest are not reachable on a hydrate this API
-# sends (CONTROL_PLANE.md Section 5).
+# held through the transfer. ``WORKING_SET_TORN`` comes after ``reserve()``, and
+# over a recorded verdict before the leftover check, but the start also marks the
+# row torn (``_hold_torn_working_set``), so no start of the server is sent to any
+# Worker until the mark is cleared. The rest are not reachable on a hydrate this
+# API sends (CONTROL_PLANE.md Section 5).
 _HYDRATE_REFUSALS_KEEPING_THE_WORKER = frozenset(
     {CommandStatus.BUSY, CommandStatus.UNAVAILABLE, CommandStatus.EXPIRED}
 )
@@ -1643,10 +1646,12 @@ class StartServer:
             # is assigned. Every caller runs this outside the lifecycle lock and its
             # unit of work, and the wait holds nothing an upload needs. A skipped
             # hydrate does not wait: the Worker runs on the tree such an upload
-            # packed, or a newer one. An upload that registers only after the wait is
-            # refused by the ``awaiting_hydrate`` mark, which every caller has set
-            # before it: the placement's commit, ``redispatch_start`` and the replay
-            # below.
+            # packed, or a newer one, unless its host lost power since the pack. The
+            # Worker makes the packed tree durable only once the upload's answer
+            # reaches it, so the working set can then be older. An upload that
+            # registers only after the wait is refused by the ``awaiting_hydrate``
+            # mark, which every caller has set before it: the placement's commit,
+            # ``redispatch_start`` and the replay below.
             #
             # The wait and the hydrate share one deadline, the hydrate budget from
             # the moment the wait begins, measured on the monotonic clock. A wait that
@@ -3949,6 +3954,15 @@ class StopServer:
                     server_id.value,
                     worker_id.value,
                 )
+            # Close the Bedrock tunnel with the release. A row released from a Worker
+            # cut off while the server ran reads unknown: no report of the process
+            # gone closed the tunnel, so its token would outlive the release.
+            await self.bedrock_tunnel_sync.sync_observed(
+                server_id=server_id,
+                worker_id=worker_id,
+                bedrock_port=server.bedrock_port,
+                running=False,
+            )
         return server
 
     async def clear_assignment_after_late_snapshot(

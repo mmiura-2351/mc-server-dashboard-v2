@@ -105,6 +105,7 @@ let calls: { url: string; method: string }[] = [];
 interface MockOverrides {
   user?: typeof ADMIN | typeof NON_ADMIN;
   packs?: typeof PACKS | typeof EMPTY_PACKS;
+  canUpload?: boolean;
   listError?: boolean;
   uploadError?: boolean;
   uploadHeld?: boolean;
@@ -142,7 +143,12 @@ function signedIn(overrides: MockOverrides = {}) {
 
       if (url === "/api/resource-packs" && method === "GET") {
         return Promise.resolve(
-          overrides.listError ? errorResponse(503) : jsonResponse(packs),
+          overrides.listError
+            ? errorResponse(503)
+            : jsonResponse({
+                ...packs,
+                can_upload: overrides.canUpload ?? true,
+              }),
         );
       }
 
@@ -282,6 +288,30 @@ describe("resource packs library", () => {
       name: t("resourcePacks.delete"),
     });
     expect(deleteButtons).toHaveLength(expectedDeleteButtons);
+  });
+
+  it("shows no Upload to a user the API would refuse", async () => {
+    signedIn({ user: NON_ADMIN, canUpload: false });
+
+    renderApp({ path: "/resource-packs" });
+
+    await screen.findByText("Faithful");
+    expect(
+      screen.queryByRole("button", { name: t("resourcePacks.upload") }),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["a platform admin", ADMIN],
+    ["a member with server:update by a role", NON_ADMIN],
+  ] as const)("shows Upload to %s", async (_caseId, user) => {
+    signedIn({ user, canUpload: true });
+
+    renderApp({ path: "/resource-packs" });
+
+    expect(
+      await screen.findByRole("button", { name: t("resourcePacks.upload") }),
+    ).toBeInTheDocument();
   });
 
   it("uploads a resource pack through the dialog", async () => {

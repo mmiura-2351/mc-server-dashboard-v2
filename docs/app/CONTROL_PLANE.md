@@ -188,7 +188,8 @@ a WARN that names the command kind and server id (never the payload):
 | `Event{StatusChange}.detail` | a Worker-authored sentence or a daemon error (≤ a few KiB) | The transition is sent without its detail. |
 | `Register.held_servers`, `Register.unheld_scratch_server_ids`, `RegisterAck.unknown_held_server_ids` | 38–44 B per scratch directory on the Worker, at any generation below 2,097,152 | Not guarded — operator-scale, not tenant-sized: the lists reach the limit at about 97,000 to 112,000 scratch directories on one Worker. Past that, the over-limit `Register` ends the stream on every attempt, so that Worker cannot register: registration has no command to fail in its place (issue #3363). |
 | `Event{Metrics}` | at most 100 player names of at most 128 bytes each (capped at the source), about 13 KiB | — |
-| `Heartbeat`, `StartServer`, `StopServer`, triggers, tunnel commands | fixed, well under 1 KiB (a tunnel CA bundle is operator configuration) | — |
+| `StartServer`, `RestartServer` | the `server.properties` seed (Section 5) and any owed player-group files (`edits_before_launch`), which grow with the server's operator and whitelist groups: under 1 KiB with no player and no resource pack, about 45 KiB with 200 players in both files | Not sent; the dispatch returns `INTERNAL`. |
+| `Heartbeat`, `StopServer`, triggers, tunnel commands | fixed, well under 1 KiB (a tunnel CA bundle is operator configuration) | — |
 
 A command that arrives over the limit despite this — only a peer that does not
 hold this contract can send one — is still refused by the receiver's gRPC limit
@@ -875,7 +876,7 @@ directories named this way.
 | `ListFiles` | List a directory in a running server's live working set (read-only). | `file_listing` | REQUIREMENTS.md Section 6.9, ARCHITECTURE.md Section 7.2 |
 | `TunnelDial` | Dial back the relay's tunnel listener for one player session and splice it to the running server's game port: by container name over `driver.container.network`, else on loopback (RELAY.md Section 4, step 5). Carries `endpoint`, single-use `token`, and optional `tls_ca_pem` (everything in-band — no Worker-side config). | none | RELAY.md Section 5 |
 | `OpenBedrockTunnel` | Open a Bedrock relay tunnel for a Bedrock-joinable server ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.13) that reached running state. Carries `relay_endpoint`, `bedrock_port`, a `token` valid for the tunnel's whole lifetime or until the API process exits (relay-validated against the API at the dial's handshake, not matched locally), and optional `tls_ca_pem`. Dispatched once per running transition, not per player, and again for every running server when the relay's `Register` changes the stored registration (RELAY.md Section 6). The Worker dials the relay's Bedrock QUIC tunnel listener, handshakes, and forwards RakNet datagrams to the container's Geyser port, reconnecting with backoff while the tunnel drops. A repeated Open with the same spec is idempotent. One that changes only the token keeps a connected tunnel, whose next redial presents the new token, and dials at once for a tunnel that is not connected; any other change replaces the tunnel (BEDROCK_TUNNEL.md Section 3). | none | BEDROCK_TUNNEL.md |
-| `CloseBedrockTunnel` | Close a server's Bedrock relay tunnel; dispatched when its observed state leaves running, and, with the Bedrock gate off, in place of an open for a running server that still has a port. The Worker also closes the tunnel locally, without waiting for this command, when a stop (a StopServer, a restart's stop leg, or the failed-stop orphan converger's retry stop) confirms termination or fails, and when the instance crashes. | none | BEDROCK_TUNNEL.md |
+| `CloseBedrockTunnel` | Close a server's Bedrock relay tunnel; dispatched when its observed state leaves running, when a stop releases the server from its Worker, and, with the Bedrock gate off, in place of an open for a running server that still has a port. The Worker also closes the tunnel locally, without waiting for this command, when a stop (a StopServer, a restart's stop leg, or the failed-stop orphan converger's retry stop) confirms termination or fails, and when the instance crashes. | none | BEDROCK_TUNNEL.md |
 | `ReclaimDeletedServer` | Report that the server has been deleted. Sent once the delete has committed, to every connected Worker, fire-and-forget: the server is unassigned by then, and any Worker may still hold its scratch. A Worker that has no scratch dir for the id, and whose driver records no container a failed start of it left behind, does nothing for it. Otherwise it runs the reclaim it runs for an id in `unknown_held_server_ids` (Section 4.1): it ends a container a failed start left behind, then removes the `.hydrate-<id>-*` leftovers and the scratch dir. The reclaim runs in the background, one at a time per Worker: a report that arrives while it runs is taken by its next pass. It is best-effort, so the result says only that the id was queued for it, and a Worker that is shutting down answers `INTERNAL` instead. An id the reclaim skips (running, reserved, a failed-stop orphan, a leftover it cannot end) keeps its scratch dir, so the next registration lists it again; a recorded container with no dir is left to the Worker's next boot sweep. Server ids are never reused, so the report cannot reach a later server. | none | Section 4.1 |
 
 Notes:
@@ -1131,10 +1132,13 @@ Notes:
 - **A hydrate refused `INVALID_STATE` keeps the server on that Worker.** A
   Worker answers a `HydrateTrigger` `INVALID_STATE` only when it already runs an
   instance of the server (Section 7). Placement cannot know that: it ranks
-  Workers by load and does not see an instance the server's record does not
-  name. So the API does not give that Worker back, although it sent no
-  `StartServer`; giving it back would let the next placement start the same
-  world on a second host (issue #3865). The server stays `desired=running` on
+  Workers by load, except that a user's or a schedule's start first takes the
+  Worker `final_snapshot_failure` names when a start there would skip the
+  hydrate and that Worker can take the server (REQUIREMENTS.md FR-WRK-3), and
+  it does not see an instance the server's record does not name. So the API
+  does not give that Worker back, although it sent no `StartServer`; giving
+  it back would let the next placement start the same world on a second host
+  (issue #3865). The server stays `desired=running` on
   that Worker, the API records `observed=running`, and the Worker's reports
   about it are accepted again, so a stop of it stops that instance. A user start
   answers `409 invalid_transition`, as a start of a running server does: it
@@ -1223,7 +1227,14 @@ Notes:
   Every other answer to a hydrate gives the Worker back. `TRANSFER_FAILED`
   comes after both checks passed, with the reservation held through the
   transfer. The one site that answers it before them needs a Worker with no
-  data-plane client, which a deployed Worker always has. `FILE_ACCESS_DENIED`
+  data-plane client, which a deployed Worker always has. `WORKING_SET_TORN`
+  comes after the reservation check passed, and with a verdict already
+  recorded before the check for a container the Worker does not track. The
+  API also marks the server torn on that Worker (`working_set_torn_worker_id`,
+  Section 7). While the mark stands, no start of the server is sent to any
+  Worker, so the next placement cannot start the world on a second host; only
+  a platform administrator clears it. A user start goes back to `stopped`.
+  `FILE_ACCESS_DENIED`
   (a server id that is not a canonical UUID), and the session's `INTERNAL`
   (an unsupported kind, an oversized result) and `SERVER_NOT_FOUND` (an empty
   server id), cannot answer a hydrate the API sends. A hydrate that gets no
@@ -1252,9 +1263,9 @@ Notes:
   newer placement on the same Worker whose hydrate has landed. When its hydrate
   cannot have replaced the Worker's working set, the re-sent start puts the mark
   back as it found it: the Worker refused the hydrate before the pull (`BUSY`,
-  `UNAVAILABLE` or `EXPIRED`, or `INVALID_STATE`, which clears the mark anyway,
-  below), its transfer failed before the swap, as the Worker says in
-  `swap_began` (Section 7), or the hydrate was never sent: the wait ran out, the
+  `UNAVAILABLE`, `EXPIRED` or `WORKING_SET_TORN`, or `INVALID_STATE`, which
+  clears the mark anyway, below), its transfer failed before the swap, as the
+  Worker says in `swap_began` (Section 7), or the hydrate was never sent: the wait ran out, the
   start's intent was withdrawn, the Worker had no session to send it on, or the
   API has no data-plane URL or Worker credential to send it with. A transfer
   that failed after its swap began may have left the Worker's working dir
@@ -1341,8 +1352,11 @@ Notes:
   - Only that Worker's uploads are waited for. While this Worker is assigned,
     the commit-time assignment fence refuses another Worker's; if the start
     then gives the server back, such an upload lands as it would have anyway.
-  - A start that skips the hydrate does not wait: its Worker runs on the tree
-    such an upload packed, or a newer one.
+  - A start that skips the hydrate does not wait: its Worker runs on the
+    working set it holds. That is the tree such an upload packed, or a newer
+    one, unless the Worker's host lost power since the pack: the Worker makes
+    the packed tree durable only once the upload's answer reaches it
+    (Section 5.1), so the working set can then be older.
   - An upload from the Worker that arrives only after the wait has passed is
     refused: every start that hydrates has marked the server
     `awaiting_hydrate` (previous note) before it waits.
@@ -1496,7 +1510,11 @@ records the failure's code and the Worker on the server (`final_snapshot_failure
 DATABASE.md Section 7; issue #3977), so whoever opens the server later sees it; the
 Worker's message is in the API log only. A later cross-worker
 re-placement may lose progression since the last periodic snapshot (#845/#847), while
-a same-worker start can reuse the retained scratch (#767). A late `BUSY` or
+a same-worker start can reuse the retained scratch (#767). A user's or a schedule's
+start places the server back on the Worker that record names when a start there would
+skip the hydrate and that Worker can take the server (REQUIREMENTS.md FR-WRK-3, issue
+#6268). The reconciler's placement of an unassigned server does not: it always
+hydrates. A late `BUSY` or
 `UNAVAILABLE` is not such a failure: the Worker packed nothing, and the server
 stays held for the retry (Section 5, issue #3697).
 
@@ -1961,7 +1979,7 @@ classes a Worker can hit:
 | `BUSY` | The command was refused without being applied because the server's id is not free yet, and the refusal is **not** a statement about a settled state: either another mutating lifecycle command is already in flight (the reservation race) or the Worker holds a failed-stop orphan it is still converging. In both cases the outcome is not yet known and **this same command will be accepted once the Worker settles**, so the API keeps the assignment/intent and retries on a later tick rather than converging an observed state. For the same reason the reconciler does not count a `BUSY`-refused start or final snapshot toward that server's backoff, and it does not re-dispatch a start at all while the row still reports a restart's stop leg (`desired=running`, `observed=stopping`) inside the restart budget (CONFIGURATION.md Section 5.6). Note where `BUSY` is actually met: a command arriving on the **same session** as an in-flight command for that server is not refused but queued behind it (the Worker runs one server's commands serially per session; only a `ServerCommand` or `TunnelDial`, neither of which is refused `BUSY`, runs beside a snapshot, Section 4.2), so the reservation refusal is seen on a new session after a reconnect, and the orphan refusal on any session. The exception is a snapshot abandoned at its deadline (Section 5.2): it answers but keeps its claim until its blocked work exits, so that claim's refusal is met on the same session too. For a stopped id the claim is the reservation; for a running id it is the running-snapshot mark, which only a second `SnapshotTrigger` consults. Answering `INVALID_STATE` for the orphan would wedge the reconciler: the API reads `INVALID_STATE` on a start as "already running", so a refusal over an orphan whose process is already **dead** would manufacture a permanent false `observed=running` — a converged row is settled, so the reconciler would never re-select it and no `StatusChange` would ever come. The Worker converges the orphan itself — it probes the instance's real liveness on a backoff, retries the stop while it is alive, retires the record and reports the instance's terminal state (`stopped` when it has none) once it is confirmed gone, and reports `SERVER_STATE_UNKNOWN` while the backend cannot answer — which is what makes the `BUSY` promise true. The record also clears on its own if the process exits, via the instance's status pump. |
 | `DRIVER_UNAVAILABLE` | The requested execution driver is not offered by this Worker. |
 | `FILE_ACCESS_DENIED` | A file path was rejected: a file command's, or that of one of a `StartServer`'s or `RestartServer`'s `edits_before_launch` (Section 5). A refining `file_access_reason` (Section 7.2) splits the distinct conditions so the API maps each to an honest HTTP reason instead of one blanket `invalid_path`. |
-| `TRANSFER_FAILED` | A hydrate/snapshot data-plane transfer failed. On a `HydrateTrigger` the Worker sets `CommandError.swap_began` (issue #4041): `true` once the Worker's swap began, with the first rename that moves the working dir aside or the new tree in, after which the working dir may be changed or absent; `false` when the pull or the unpack failed before that rename, and the working dir is as it was. The field is optional and can arrive absent: an older Worker never sets it, and a failure too large for the message size limit (Section 3.1) is replaced by a stand-in that carries neither its payload nor this field. The API reads an absent field as `true`. No other code or kind carries it. A transfer failure the Worker can name also carries `CommandError.transfer_failure_reason` (issue #3976). It names two. `MEMBER_NAME_REFUSED`: a `HydrateTrigger` whose stored working set holds a directory deeper than 128 levels or a path longer than 847 bytes, which the Worker's snapshot walk would refuse to pack ([`member_name_limits.json`](../../proto/contract/member_name_limits.json)). Such a tree would start and then never snapshot, so the Worker refuses it before its swap (`swap_began` is `false`), and the API answers the start `409 member_name_refused`. A `SnapshotTrigger` carries it too (issue #3342) when the Worker refused the working set for such a member: a running server's settle scan refuses a directory deeper than 128 levels, and the pack refuses that depth, a path longer than 847 bytes or a name longer than 255 bytes, on a running server and a stopped id alike. Nothing was uploaded. A backup of the running server answers `409 member_name_refused`. `WORKING_SET_CORRUPT` (issue #900): a `SnapshotTrigger` whose pre-pack region check found corrupt region files, at rest or still after a running server's retries, so nothing was uploaded ([`STORAGE.md`](STORAGE.md) Section 8). The API records it on the server (`working_set_condition`, [`DATABASE.md`](DATABASE.md) Section 7) for a periodic snapshot and for a stop's final snapshot answered in time; a backup answers `409 command_failed` as before. Every other failure leaves it `UNSPECIFIED`. The value is additive: an older Worker never sends it, and an older API reads it as `UNSPECIFIED`, so the Worker's refusal records the condition only once both run this version. |
+| `TRANSFER_FAILED` | A hydrate/snapshot data-plane transfer failed. On a `HydrateTrigger` the Worker sets `CommandError.swap_began` (issue #4041): `true` once the Worker's swap began, with the first rename that moves the working dir aside or the new tree in, after which the working dir may be changed or absent; `false` when the pull or the unpack failed before that rename, and the working dir is as it was. The field is optional and can arrive absent: an older Worker never sets it, and a failure too large for the message size limit (Section 3.1) is replaced by a stand-in that carries neither its payload nor this field. The API reads an absent field as `true`. No other code or kind carries it. A transfer failure the Worker can name also carries `CommandError.transfer_failure_reason` (issue #3976). It names two. `MEMBER_NAME_REFUSED`: a `HydrateTrigger` whose stored working set holds a directory deeper than 128 levels or a path longer than 847 bytes, which the Worker's snapshot walk would refuse to pack ([`member_name_limits.json`](../../proto/contract/member_name_limits.json)). Such a tree would start and then never snapshot, so the Worker refuses it before its swap (`swap_began` is `false`), and the API answers the start `409 member_name_refused`. A `SnapshotTrigger` carries it too (issue #3342) when the Worker refused the working set for such a member: a running server's settle scan refuses a directory deeper than 128 levels, and the pack refuses that depth, a path longer than 847 bytes or a name longer than 255 bytes, on a running server and a stopped id alike. Nothing was uploaded. A backup of the running server answers `409 member_name_refused`. `WORKING_SET_CORRUPT` (issue #900): a `SnapshotTrigger` whose pre-pack region check found corrupt region files, at rest or still after a running server's retries, so nothing was uploaded ([`STORAGE.md`](STORAGE.md) Section 8). The API records it on the server (`working_set_condition`, [`DATABASE.md`](DATABASE.md) Section 7) for a periodic snapshot and for a stop's final snapshot answered in time; a backup answers `409 command_failed` as before. A stop's final snapshot refused this way, answered in time or late, also marks the server torn on that Worker in the release it leads to (`working_set_torn_worker_id`, as for `WORKING_SET_TORN` below), so no start of the server is sent until a platform administrator clears the mark. Every other failure leaves it `UNSPECIFIED`. The value is additive: an older Worker never sends it, and an older API reads it as `UNSPECIFIED`, so the Worker's refusal records the condition only once both run this version. |
 | `PORT_CONFLICT` | A `StartServer`, or a `RestartServer`'s relaunch, could not publish a host port already in use (the container driver classifies it from the Docker daemon's error message). |
 | `IMAGE_MISSING` | A `StartServer`, or a `RestartServer`'s relaunch, could not find or pull the server's container image (the container driver classifies it from the Docker daemon's error message). |
 | `COMMAND_DROPPED` | A `ServerCommand` was written to RCON and the game server closed the connection (EOF or reset) before a single response byte arrived. Vanilla does that, without running the command, to a packet that did not arrive in one read, which is what a command near the length limit meets on a path that splits it (Section 3.1). A server that ran the command and then crashed before answering looks the same on the wire, so **whether the command ran is uncertain**: the user checks the console output and the server's state before retrying. A reply cut short — some response bytes arrived, then the connection ended — is not this code but `INTERNAL`, since the server was answering. It is kept apart from `INTERNAL` — RCON could not be opened or authenticated, the round trip timed out, or the reply was cut short — so the user can tell a dropped command from a server that cannot be reached. The API answers it `409 command_dropped`. |
@@ -2053,7 +2071,7 @@ it — and a genuine path denial — both map to `invalid_path`.
 
 | `file_access_reason` | Worker condition (read / edit / list) | API result |
 |---|---|---|
-| `UNSPECIFIED` | A traversal-unsafe path (absolute, `..`), an unrefined resolution denial, or a read whose path is neither a regular file nor a directory (a FIFO, socket or device, which is refused unread). | 422 `invalid_path` |
+| `UNSPECIFIED` | A traversal-unsafe path (absolute, `..`), an unrefined resolution denial, an edit whose path is deeper than 128 directories or longer than 847 bytes, which the next snapshot could not pack (the files API refuses such a path before it dispatches), or a read whose path is neither a regular file nor a directory (a FIFO, socket or device, which is refused unread). | 422 `invalid_path` |
 | `IS_A_DIRECTORY` | A read or edit whose path is a directory. | 422 `is_a_directory` |
 | `NOT_A_DIRECTORY` | A list whose path is a regular file. | 422 `not_a_directory` |
 | `SYMLINK_REFUSED` | A refused final/intermediate-component symlink (the FR-FILE-4 escape-vector defence). | 422 `symlink_refused` |

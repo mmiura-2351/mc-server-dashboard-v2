@@ -24,10 +24,18 @@ into the pool BEFORE it commits the server row carrying that JAR's key
 ``config[resolved_jar_sha256]`` write + ``commit`` come after placement). So
 there is a window where a freshly-pooled JAR is present but not yet referenced by
 any committed row — exactly an orphan to this GC. Deleting it would race an
-in-flight start. We therefore never delete a JAR younger than
-:data:`GC_SAFETY_WINDOW` (its store/upload time vs now); the window only has to
-exceed the put-to-commit gap of a normal start, and one hour is comfortably
-beyond it while keeping reclaim timely.
+in-flight start. A pass therefore lists the pool once, at its start, and spares
+each JAR whose store/upload time in that listing is less than
+:data:`GC_SAFETY_WINDOW` old; the window only has to exceed the put-to-commit gap
+of a normal start, and one hour is comfortably beyond it while keeping reclaim
+timely. A JAR first pooled after the listing is not in the pass. One the listing
+shows older than the window is judged by that time even when a start pools it
+again during the pass: on fs and remote-fs the put replaces the file, restarting
+its time after the listing read it, and on the object backend the put skips the
+upload, so the time does not change. Such a JAR is kept only when its row has
+committed by the time the pass re-checks the live references, immediately before
+its delete. Otherwise it is deleted, even under a start that has not committed its
+row yet.
 
 **Ownership.** The reference model holds only if the pool's store belongs to this
 database: on a store another database also uses, that database's JARs are
@@ -73,7 +81,8 @@ from mc_server_dashboard_api.versions.domain.store_ownership import StoreOwnersh
 
 _LOG = logging.getLogger(__name__)
 
-# Never delete a JAR younger than this. It must exceed the window in which
+# A pass spares a JAR its listing shows stored less than this long ago (see the
+# module docstring for what that leaves out). It must exceed the window in which
 # StartServer has put a JAR into the pool but not yet committed the server row
 # that references it (ensure-then-commit ordering, lifecycle.py); an unreferenced
 # but still-young JAR may be that in-flight start, not a true orphan. One hour is

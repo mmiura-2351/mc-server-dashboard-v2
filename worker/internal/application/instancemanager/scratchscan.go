@@ -140,8 +140,9 @@ func ScanHeldServers(scratchDir string, key *GenerationKey, regions regioncheck.
 		}
 		// A .displaced-<id> sibling is a recovery copy a hydrate kept aside, a
 		// .hydrate-<id>-* one is a crashed hydrate's leftover and a .sweeping-<id>-*
-		// one an interrupted displaced sweep's, not held servers: skip them so they
-		// are never reported (and never
+		// one a tree that a displaced sweep or a scratch removal renamed there and
+		// did not finish deleting (sweepingPrefix), not held servers: skip them so
+		// they are never reported (and never
 		// header-fsck'd per boot under a server_id=.displaced-<id> warning).
 		if isReservedScratchName(entry.Name()) || !isServerIDName(entry.Name()) {
 			continue
