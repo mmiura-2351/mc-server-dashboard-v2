@@ -24,9 +24,10 @@ and otherwise it is deleted, even under an install that has not committed its ro
 yet.
 
 A write that lands between the pass's re-read of the store time and its delete
-is lost with the blob. A backup restore and a side change to ``client`` write a
-blob they reuse again, and once the row naming it has committed they check that
-the cache still holds it and store it again if it does not.
+is lost with the blob. A backup restore, a side change to ``client`` and a
+modpack creation write a blob they reuse again, and once the row naming it has
+committed they check that the cache still holds it and store it again if it
+does not.
 
 **Ownership.** The reference model holds only if the bucket belongs to this
 database: in a bucket another database also uses, that database's blobs are named
