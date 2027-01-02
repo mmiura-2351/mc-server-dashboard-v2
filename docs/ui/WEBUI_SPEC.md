@@ -902,9 +902,9 @@ cache, before the headers — nothing changes; a `plugins` member lists every
 plugin whose jar is missing, as `{id, display_name}`, #5836), and enable /
 disable / side when the working set has no file for the plugin and has to be
 rebuilt from the cache. A side change to `client` keeps a copy of the jar: it
-stores the jar in the cache before the row changes, and after the commit, before
-it removes the file, it checks that the cache still holds the jar and stores it
-again if not. A store that cannot take it is a `503` with nothing changed. Only
+stores the jar in the cache before the row changes, unless the cache already
+holds the blob the row names, and after the commit, before it removes the file,
+it checks that the cache still holds the jar and stores it again if not. A store that cannot take it is a `503` with nothing changed. Only
 a garbage-collection pass that judged the cached jar before the change stored
 it, and deletes it after the change's check, can still take the last copy. The
 import of an export stores the
