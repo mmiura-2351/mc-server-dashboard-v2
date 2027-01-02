@@ -903,8 +903,11 @@ plugin whose jar is missing, as `{id, display_name}`, #5836), and enable /
 disable / side when the working set has no file for the plugin and has to be
 rebuilt from the cache. A side change to `client` keeps a copy of the jar: it
 stores the jar in the cache before the row changes, unless the cache already
-holds the blob the row names, and after the commit, before it removes the file,
-it checks that the cache still holds the jar and stores it again if not. A store that cannot take it is a `503` with nothing changed. Only
+holds the blob the row names whole (read to its end, its bytes hash to the
+row's SHA-256), and after the commit, before it removes the file, it checks the
+same way that the cache still holds the jar and stores it again if not. A store that cannot take it is a `503` with nothing changed. So is a cached
+jar whose read fails part-way, as an outage is, until the jar is written to the
+cache again, as an upload of it does. Only
 a garbage-collection pass that judged the cached jar before the change stored
 it, and deletes it after the change's check, can still take the last copy. An
 upload, a catalog install, an update and the import of an export write each jar

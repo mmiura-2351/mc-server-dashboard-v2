@@ -115,6 +115,7 @@ from mc_server_dashboard_api.servers.application.platform_properties import (
 )
 from mc_server_dashboard_api.servers.application.plugin_cache import (
     holds_blob,
+    holds_intact_blob,
     ingest_into_cache,
 )
 from mc_server_dashboard_api.servers.application.plugin_facts import (
@@ -1261,10 +1262,11 @@ async def _reconcile_plugins(
     4. **Client-only** -- a row that was client-only before the restore, and that the
        steps above leave so, holds no working-set file, as :class:`SetPluginSide`
        leaves it: its jar is removed after the commit, so the server does not load it.
-       It is removed only when the plugin cache holds the row's blob, from which a
-       later side change to server puts the file back. With no cache store (the
-       ``fs`` backends), or a blob the cache does not hold or cannot serve, the jar is
-       the only copy and stays. Such a row matches its jar with or without the
+       It is removed only when the plugin cache holds the row's blob whole, read to
+       its end and hashed, from which a later side change to server puts the file
+       back. With no cache store (the ``fs`` backends), or a blob the cache does not
+       hold, holds with other bytes or cannot serve to its end, the jar is the only
+       copy and stays. Such a row matches its jar with or without the
        ``.disabled`` suffix, so a backup that holds the jar under its other name does
        not add a second row. A row whose jar step 3 finds is no longer client-only
        takes the jar's name, and its enabled state from that name, whichever name
@@ -1643,10 +1645,10 @@ async def _store_again_if_gone(
 
 
 async def _holds_blob(cache: PluginCacheStore, sha256: str) -> bool:
-    """Whether ``cache`` can serve the blob ``sha256``."""
+    """Whether ``cache`` can serve the blob ``sha256`` whole."""
 
     try:
-        return await holds_blob(cache, sha256)
+        return await holds_intact_blob(cache, sha256)
     except PluginCacheStorageUnavailableError:
         return False
 

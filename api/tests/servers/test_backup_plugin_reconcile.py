@@ -15,6 +15,7 @@ reconciled against the restored working set:
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import errno
 import hashlib
@@ -35,6 +36,9 @@ from mc_server_dashboard_api.servers.adapters.backup_store import (
 )
 from mc_server_dashboard_api.servers.adapters.file_store import (
     StorageFileStoreAdapter,
+)
+from mc_server_dashboard_api.servers.adapters.plugin_cache_store import (
+    ObjectPluginCacheStore,
 )
 from mc_server_dashboard_api.servers.application import backups as backups_module
 from mc_server_dashboard_api.servers.application.backups import RestoreBackup
@@ -73,6 +77,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSource,
     ServerPlugin,
 )
+from mc_server_dashboard_api.servers.domain.plugin_cache_store import PluginCacheStore
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -184,7 +189,7 @@ def _make_restore(
     uow: FakeUnitOfWork,
     archive: FakeBackupArchiveStore,
     file_store: FileStore | None = None,
-    cache: FakePluginCacheStore | None = None,
+    cache: PluginCacheStore | None = None,
     clock: FakeClock | None = None,
 ) -> RestoreBackup:
     return RestoreBackup(
@@ -412,6 +417,51 @@ async def test_restore_takes_a_client_only_rows_jar_out_of_the_working_set(
     )(community_id=_COMMUNITY, server_id=server.id, plugin_id=row.id, side="server")
 
     assert mods() == {server_path: jar_bytes}
+
+
+@pytest.mark.parametrize("damaged", [True, False], ids=["breaks-off", "intact"])
+async def test_restore_takes_a_client_only_jar_out_only_over_a_whole_cached_copy(
+    damaged: bool,
+) -> None:
+    # A cached blob whose reads break off after the first chunk is no copy of the
+    # jar, so the jar the restore put in the working set stays there.
+    server = _server()
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    jar_bytes = _fabric_jar("clientmod", environment="client")
+    sha256 = hashlib.sha256(jar_bytes).hexdigest()
+    seeded = _plugin(
+        server_id=server.id,
+        rel_path="mods/client.jar",
+        filename="client.jar",
+        checksum_sha512=hashlib.sha512(jar_bytes).hexdigest(),
+        sha256=sha256,
+    )
+    seeded.side = "client"
+    plugins.seed(seeded)
+    store = FakeS3Store()
+    store.objects[f"plugin-cache/{sha256}"] = jar_bytes
+    if damaged:
+        store.read_aborts[f"plugin-cache/{sha256}"] = [16] * 100
+    cache = ObjectPluginCacheStore(fake_s3_factory(store))
+    file_store = FakeFileStore()
+    # The fake archive store publishes nothing, so the jar is put here.
+    file_store.files["mods/client.jar"] = jar_bytes
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    await _make_restore(uow, archive, file_store=file_store, cache=cache)(
+        community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
+    )
+
+    async def cached() -> bytes | None:
+        with contextlib.suppress(PluginCacheStorageUnavailableError):
+            return b"".join([chunk async for chunk in cache.open(sha256)])
+        return None
+
+    if damaged:
+        assert jar_bytes in (file_store.files.get("mods/client.jar"), await cached())
+    else:
+        assert "mods/client.jar" not in file_store.files
 
 
 @pytest.mark.parametrize(
