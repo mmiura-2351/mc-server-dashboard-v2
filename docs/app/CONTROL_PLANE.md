@@ -1186,12 +1186,15 @@ Notes:
   next reports it (Section 6), which narrows the window in which a start finds
   one.
   The player files that operator and whitelist groups manage are the
-  exception: no launch of the store's working set started the instance, so its
+  exception: since the server does not record who set the mark (above), the
+  instance may be one that no launch of the store's working set started, whose
   working set may not hold the group lists as they are now. The write of
   `observed=running` that adopts it owes every group-managed file again: the
   start's, placement's or re-sent start's in that write's transaction, and the
   report's in the transaction right after it. The next start after a stop
-  regenerates them over what the instance published. A file no group manages
+  regenerates them over what the instance published. When the instance is the
+  server's own, marked again as above, that drops what the game changed in
+  those files. A file no group manages
   is left as the instance has it. So is one whose last group was detached or
   deleted, once the mark that change left is cleared: by its own write at
   rest, by a Files write of the file, or by the launch of another instance.

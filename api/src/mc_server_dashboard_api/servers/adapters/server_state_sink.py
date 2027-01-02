@@ -234,8 +234,9 @@ class ServersServerStateSink(ServerStateSink):
                     ServerId(parsed), WorkerId(parsed_worker)
                 )
                 if awaiting_hydrate:
-                    # No launch of the store's working set started the adopted
-                    # instance, and its snapshots publish its own player files.
+                    # The row does not record who set the mark, so the adopted
+                    # instance may be one no launch of the store's working set
+                    # started, whose snapshots publish its own player files.
                     await owe_group_files_of_adopted_instance(groups, ServerId(parsed))
                 await session.commit()
             if applied and awaiting_hydrate:

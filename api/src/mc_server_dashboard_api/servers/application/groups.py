@@ -53,9 +53,10 @@ What the launch paths do with the owed files:
 - an instance of the server that its Worker already runs, which a start,
   placement or re-sent start finds when the Worker refuses its hydrate, or which
   the Worker reports running, is adopted by the write of ``running`` that clears
-  the row's ``awaiting_hydrate``. No launch of the store's working set started it,
-  and its snapshots publish its own files, so that write owes them again: the
-  marks the start read, and every file a group manages
+  the row's ``awaiting_hydrate``. The row does not record who set that mark, so
+  the instance may be one that no launch of the store's working set started, whose
+  snapshots publish its own files. So that write owes them again: the marks the
+  start read, and every file a group manages
   (:func:`owe_group_files_of_adopted_instance`). A start kept on a Worker that may
   run such an instance owes nothing more: until the mark clears, nothing publishes
   from that Worker but an upload that passed the data plane's check before the
@@ -700,9 +701,12 @@ async def owe_group_files_of_adopted_instance(
     Run inside the caller's unit of work, for the write of ``running`` that clears
     the server's ``awaiting_hydrate``: in that write's transaction for a start,
     placement or re-sent start whose hydrate the Worker refused because it runs the
-    server, and in the transaction after it for the Worker's ``running`` report. No
-    launch of the store's working set started that instance. It keeps its own
-    working set, and its snapshots publish that set's player files over the store.
+    server, and in the transaction after it for the Worker's ``running`` report. The
+    server does not record who set the mark that write clears, so the instance may
+    be one that no launch of the store's working set started. Such an instance keeps
+    its own working set, and its snapshots publish that set's player files over the
+    store. The server's own instance, when a re-sent start that hydrates has marked
+    the server again, is owed them too, which costs what the game changed in them.
     So two sets of files are owed: those of the marks the caller read (``read``),
     and every file a group manages, since the launch of another instance may have
     cleared a mark this one never applied. A file no group manages is left as the
