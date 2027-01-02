@@ -34,6 +34,8 @@ from typing import Any
 
 import grpc
 import pytest
+from sqlalchemy import event as sa_event
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
@@ -113,6 +115,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 from mcsd.relay.v1 import relay_pb2 as relay_pb
 from tests.fleet.fakes import FakeClock as FleetFakeClock
+from tests.integration.test_held_report_frame import _first_commit_answer_lost
 from tests.servers.fakes import (
     FakeClock,
     FakeControlPlane,
@@ -458,7 +461,45 @@ async def test_stop_releasing_from_a_disconnected_worker_invalidates_token(
     )
 
 
-async def test_releasing_a_held_server_invalidates_token(engine: AsyncEngine) -> None:
+class _HeldServer:
+    """A Geyser server held by a refused stop, whose open tunnel has ``token``."""
+
+    def __init__(
+        self,
+        harness: _Harness,
+        row: Server,
+        token: str,
+        stop_convergence: StopConvergenceGuard,
+        unannounced_refusals: UnannouncedRefusals,
+    ) -> None:
+        self.harness = harness
+        self.row = row
+        self.token = token
+        self._stop_convergence = stop_convergence
+        self._unannounced_refusals = unannounced_refusals
+
+    async def release(self, engine: AsyncEngine) -> Server:
+        """Release it without its final snapshot, through ``engine``."""
+
+        return await ReleaseHeldServer(
+            uow=ServersUnitOfWork(
+                create_session_factory(engine), InProcessRealTimeEvents()
+            ),
+            stop_convergence=self._stop_convergence,
+            unannounced_refusals=self._unannounced_refusals,
+            store_generation=FakeStoreGenerationReader(),
+            bedrock_tunnel_sync=self.harness.syncer,
+        )(community_id=self.row.community_id, server_id=self.row.id)
+
+    def token_valid(self) -> bool:
+        return self.harness.bedrock_tunnel_table.validate(
+            server_id=str(self.row.id.value),
+            bedrock_port=_BEDROCK_PORT,
+            token=self.token,
+        )
+
+
+async def _held_server(engine: AsyncEngine) -> _HeldServer:
     # The Worker's session ends while the server runs. Once back, it refuses the
     # stop over a leftover container, so the server stays held until an operator
     # releases it without its final snapshot.
@@ -494,20 +535,66 @@ async def test_releasing_a_held_server_invalidates_token(engine: AsyncEngine) ->
     )
     with pytest.raises(CommandDispatchError):
         await stop(community_id=row.community_id, server_id=server_id)
-    release = ReleaseHeldServer(
-        uow=ServersUnitOfWork(factory, InProcessRealTimeEvents()),
-        stop_convergence=stop_convergence,
-        unannounced_refusals=unannounced_refusals,
-        store_generation=FakeStoreGenerationReader(),
-        bedrock_tunnel_sync=harness.syncer,
-    )
+    return _HeldServer(harness, row, token, stop_convergence, unannounced_refusals)
 
-    released = await release(community_id=row.community_id, server_id=server_id)
+
+async def test_releasing_a_held_server_invalidates_token(engine: AsyncEngine) -> None:
+    held = await _held_server(engine)
+
+    released = await held.release(engine)
 
     assert released.assigned_worker_id is None
-    assert not harness.bedrock_tunnel_table.validate(
-        server_id=str(server_id.value), bedrock_port=_BEDROCK_PORT, token=token
-    )
+    assert not held.token_valid()
+
+
+async def test_releasing_a_held_server_closes_its_tunnel_when_the_database_then_fails(
+    engine: AsyncEngine,
+) -> None:
+    # Every statement after the release's COMMIT fails, so nothing can read
+    # whether the server loads a Geyser once the release has landed.
+    held = await _held_server(engine)
+    down = False
+
+    def _fail_after_this_commit(_conn: object) -> None:
+        nonlocal down
+        down = True
+
+    def _refuse_when_down(*_args: object) -> None:
+        if down:
+            raise OSError("the database is down")
+
+    sa_event.listen(engine.sync_engine, "commit", _fail_after_this_commit)
+    sa_event.listen(engine.sync_engine, "before_cursor_execute", _refuse_when_down)
+    try:
+        released = await held.release(engine)
+    finally:
+        sa_event.remove(engine.sync_engine, "commit", _fail_after_this_commit)
+        sa_event.remove(engine.sync_engine, "before_cursor_execute", _refuse_when_down)
+
+    assert released.assigned_worker_id is None
+    assert not held.token_valid()
+    command = held.harness.queue.get_nowait().api_command
+    assert command.WhichOneof("command") == "close_bedrock_tunnel"
+
+
+async def test_releasing_a_held_server_closes_its_tunnel_when_the_commit_answer_is_lost(
+    engine: AsyncEngine,
+) -> None:
+    # The release's COMMIT lands, but its answer is lost with its connection: the
+    # release raises, and a retry finds the server released and refuses it.
+    held = await _held_server(engine)
+
+    async with _first_commit_answer_lost() as (_proxy, proxied):
+        with pytest.raises(DBAPIError):
+            await held.release(proxied)
+
+    async with ServersUnitOfWork(create_session_factory(engine)) as uow:
+        row = await uow.servers.get_by_id(held.row.id)
+    assert row is not None
+    assert row.assigned_worker_id is None
+    assert not held.token_valid()
+    command = held.harness.queue.get_nowait().api_command
+    assert command.WhichOneof("command") == "close_bedrock_tunnel"
 
 
 async def test_a_confirmed_stop_whose_stopped_write_lost_invalidates_token(
