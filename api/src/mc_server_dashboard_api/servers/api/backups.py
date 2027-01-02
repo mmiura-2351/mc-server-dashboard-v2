@@ -707,22 +707,22 @@ async def restore_backup(
 
     Steps follow the publish: they re-apply the platform-managed ``server.properties``
     keys, reconcile the plugin rows with the restored plugin directory, and take a
-    client-only mod's jar out of it. A failure in them is a 503 over a working set that
-    IS restored, and retrying the restore completes them: ``seed_failed`` when the keys
-    could not be re-applied, ``plugin_reconcile_incomplete`` when the restored plugin
-    directory could not be read, leaving the plugin rows unreconciled. A Geyser the
-    restored plugins hold that finds no free Bedrock port leaves them unreconciled too,
-    answering the install routes' 503 ``bedrock_port_range_exhausted``, or 409
-    ``bedrock_port_taken`` for a concurrent allocation. Any other store or database
-    failure in them, such as at the removal of a client-only jar or at the write that
-    records the steps done, answers ``restore_incomplete``, and so does a lifecycle lock
-    lost after the publish, which skips the steps; lost before it, nothing is restored
-    and the answer is ``lifecycle_lock_lost``. The store itself can also fail after it
-    published, answering ``publish_incomplete``, or fail to confirm whether it
-    published, answering ``publish_unknown``; the steps still run over that working
-    set. Any other failure after the publish is a 500. Any failure after the publish is
-    audited ``error``, under ``backup:force_restore`` when a forced corrupt backup was
-    the one published.
+    client-only mod's jar out of it. A failure below answers over a working set that IS
+    restored, and retrying the restore completes the steps: 503 ``seed_failed`` when
+    the keys could not be re-applied, ``plugin_reconcile_incomplete`` when the restored
+    plugin directory could not be read, leaving the plugin rows unreconciled. A Geyser
+    the restored plugins hold that finds no free Bedrock port leaves them unreconciled
+    too, answering the install routes' 503 ``bedrock_port_range_exhausted``, or 409
+    ``bedrock_port_taken`` for a concurrent allocation. Any other step that fails on a
+    store or database outage, such as the removal of a client-only jar or the write
+    that records the steps done, answers ``restore_incomplete``, and so does a
+    lifecycle lock lost after the publish, which skips the steps; lost before it,
+    nothing is restored and the answer is ``lifecycle_lock_lost``. The store itself can
+    also fail after it published, answering ``publish_incomplete``, or fail to confirm
+    whether it published, answering ``publish_unknown``; the steps still run over that
+    working set. Any other failure after the publish is a 500. Any failure after the
+    publish is audited ``error``, under ``backup:force_restore`` when a forced corrupt
+    backup was the one published.
     """
 
     try:
@@ -920,7 +920,7 @@ async def restore_backup(
         if isinstance(
             exc.cause, ServerFileStorageUnavailableError
         ) or is_database_outage(exc.cause):
-            # The store or the database failed in a step after the publish, such
+            # A step after the publish failed on a store or database outage, such
             # as the removal of a client-only jar or the clear of the restore's
             # mark. The restored working set is live, so the lost lock's answer:
             # a re-run of the restore completes what is left.

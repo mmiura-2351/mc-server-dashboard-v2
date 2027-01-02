@@ -1330,7 +1330,7 @@ def test_the_restore_docstring_names_the_steps_a_store_or_database_fails() -> No
     doc = " ".join((restore_backup.__doc__ or "").split())
 
     assert "a failure in either is a 503" not in doc
-    assert "Any other store or database failure in them" in doc
+    assert "Any other step that fails on a store or database outage" in doc
     assert "removal of a client-only jar" in doc
 
 
