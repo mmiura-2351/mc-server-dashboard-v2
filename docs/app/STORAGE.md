@@ -986,8 +986,8 @@ paths are not part of this Port.
 | `open_file_stream(community_id, server_id, rel_path) -> ReadStream` | Open a chunked read stream over one file in `current/` | The per-file analogue of `open_hydrate_source`: a large single-file download streams without buffering the whole file in RAM. Same lease contract — the live snapshot is resolved and the active-reader lease taken on the FIRST iteration, released on finish/early-close/error (Section 4.3). `NotFoundError` for a missing file or unpublished snapshot. |
 | `list_dir(community_id, server_id, rel_path) -> [entry]` | Browse a directory in `current/` | Same path validation. |
 | `open_search_view(community_id, server_id) -> view` | `list_dir` and `read_file` for a file search | Answers as those two do. The object backend holds one client, one lease and one listing of the snapshot for the whole search (issue #5790). |
-| `write_file(community_id, server_id, rel_path, bytes \| BinaryIO, origin=None, keep_version=True)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting, recording `origin` beside it when one is given. The capture replaces the version of the file's last edit when that edit failed before it changed anything (Section 5). `keep_version=False` captures nothing, for a managed plugin jar. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
-| `delete_file(community_id, server_id, rel_path, origin=None, keep_version=True)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit, recording `origin` beside it when one is given, and replacing a failed last edit's version as `write_file` does. `keep_version=False` captures nothing, for a managed plugin jar. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
+| `write_file(community_id, server_id, rel_path, bytes \| BinaryIO, origin=None, keep_version=True)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting, recording `origin` beside it when one is given; on object, not when the store answers that copy with a fault of its own (Section 5). The capture replaces the version of the file's last edit when that edit failed before it changed anything (Section 5). `keep_version=False` captures nothing, for a managed plugin jar. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
+| `delete_file(community_id, server_id, rel_path, origin=None, keep_version=True)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit, recording `origin` beside it when one is given, and replacing a failed last edit's version as `write_file` does. On object, a copy the store answers with a fault of its own captures nothing, as for `write_file`. `keep_version=False` captures nothing, for a managed plugin jar. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
 | `delete_dir(community_id, server_id, rel_path)` | Recursively delete a directory subtree from `current/` | **No** per-file version capture: file versioning (Section 5) is the fine-grained single-file mechanism, whereas whole-subtree recovery is what backups (Section 3.3) exist for; capturing a version per member of a large subtree would be a storage-amplification bomb. Missing dir → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). **Not crash-atomic across the subtree:** fs uses `rmtree` (per-member unlinks); object uses a per-object delete loop. A crash mid-op leaves a partially deleted subtree at the advanced generation (Section 4.4 accepted gap). |
 | `rename_file(community_id, server_id, from_path, to_path)` | Rename/move a single file within `current/` | **No** version capture on either side: a rename does not change the content, so retaining versions would waste storage; the caller's content-addressed cache (plugin JARs) or backups cover recovery. Missing source → `NotFoundError`. A file already at the destination is replaced; a directory there → `PathOccupiedError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a copy+delete pair — not crash-atomic (Section 4.4). |
 | `rename_dir(community_id, server_id, from_path, to_path)` | Rename/move a directory within `current/` | **No** per-file version capture (same reasoning as `delete_dir`). Missing source dir → `NotFoundError`. Never replaces: any entry already at the destination — a file, or a directory, empty or not — → `PathOccupiedError`, with nothing moved (issue #3030). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a per-object copy+delete loop — not crash-atomic (Section 4.4). |
@@ -2505,7 +2505,8 @@ has no authoritative copy, so its edits capture none.
 
 **What captures a version.** `write_file` over an existing file (and so
 `rollback_file`), `delete_file` of a file, and `retain_file_version` unless it
-skips. Nothing else: the first write of a new file has no prior content, a
+skips; on object, the first two not when the store answers the copy with a
+fault of its own (below). Nothing else: the first write of a new file has no prior content, a
 snapshot commit and a backup restore replace `current/` without touching
 `versions/`, `rename_file` replaces a file at its destination without a
 capture, and `delete_dir`, `rename_dir` and the delete of a link capture none
@@ -2586,7 +2587,8 @@ so it prunes right after its capture.
 `write_file` and `delete_file` mark the version they capture as pending, from
 before they copy it until the edit has succeeded, right before its prune, so
 the next capture of the file finds a mark only after an edit that failed, even
-one whose copy landed but reported a failure. When that version is still the
+one whose copy landed but got no answer. A copy the store answers with a fault
+leaves no mark (below). When that version is still the
 newest and the file still equals it, that edit changed nothing and the version
 records no change: the capture removes it (the origin first, as the prune does)
 before it keeps its own. The mark moves to the new version only after the
@@ -2614,6 +2616,31 @@ version beside a failed edit's, as on any edit. On the object backend, a
 capture that finds a mark costs a `LIST` of the ring, a `HEAD` of the file, a
 `GET` of both when their sizes match, and, when it removes the version, a
 `DELETE` of it and of its sidecar. A capture with no mark costs nothing more.
+
+**An edit replaces a file whose content the store cannot copy** (issue #6446).
+SeaweedFS 4.59 answers `CopyObject` with a 500 for an object that has lost a
+chunk, as 8 objects in production did (#5339), on every try, while it answers
+`HEAD` for it and serves every other object. So on the object backend, when
+`write_file` (and so `rollback_file`) or `delete_file` copies the prior content
+into the ring and the store answers that copy with a fault of its own (a 5xx),
+the edit keeps no version, drops the file's mark, and goes on. Once it has
+landed, it logs a WARNING that names the file and its server. A copy that got
+no answer at all (a refused connection, a timeout, a dropped connection) is an
+outage and fails the edit, as before. A store that is out can answer faults
+too, and the edit still fails with nothing changed, because it changes nothing
+before its generation bump, which reads and writes the generation marker.
+Measured on the 4.59 binary: a stopped, restarting or frozen store gave the
+copy no answer. With the volume server down, it answered the copy with a 500
+after 30 s and the bump's read with a 500; with the filer down, every call but
+a `DELETE`, which timed out, with a 5xx; with a full disk
+(`-volume.minFreeSpace`), the copy and the bump's write with a 500. The volume
+server and the filer were run as separate processes for this, which the compose
+service does not. Not covered: `rename_file`'s copy is the move itself, so such
+a file still cannot be renamed; `retain_file_version`, a running edit's
+capture, still fails on such a copy; and the file routes' delete and rename
+first read the file's first chunk to tell a file from a folder, which SeaweedFS
+answers with a 500 after 13 s once that chunk is gone, so there such a file
+still answers 503 (with a later chunk gone, the delete goes through).
 
 **Crash-safe capture.** The version capture keeps its temp inside
 `versions/`: the prior content is streamed into a dot-prefixed temp sibling

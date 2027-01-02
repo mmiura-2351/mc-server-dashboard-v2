@@ -63,6 +63,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
+from mc_server_dashboard_api.storage.domain.errors import ObjectStoreUnreachableError
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
 )
@@ -630,8 +631,8 @@ def _fail_the_bump(rig: _Rig, backend: str, monkeypatch: pytest.MonkeyPatch) -> 
 
 def _fail_the_copy(rig: _Rig, backend: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail every edit once its copy of the file's version has landed: a lost answer
-    on object, and on fs an error after the rename, as a failed sync of the ring's
-    directory raises."""
+    on object, which is no answer at all, and on fs an error after the rename, as a
+    failed sync of the ring's directory raises."""
 
     if isinstance(rig.storage, FsStorage):
         land = rig.storage._atomic_copy
@@ -642,6 +643,7 @@ def _fail_the_copy(rig: _Rig, backend: str, monkeypatch: pytest.MonkeyPatch) -> 
 
         monkeypatch.setattr(rig.storage, "_atomic_copy", _atomic_copy)
     else:
+        rig.faults.error = ObjectStoreUnreachableError
         rig.faults.lose_response = lambda op, key: op == "copy_object"
 
 

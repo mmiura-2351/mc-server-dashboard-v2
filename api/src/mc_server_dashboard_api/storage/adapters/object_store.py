@@ -2453,9 +2453,10 @@ class ObjectStorage(Storage):
                 # Capture the prior version BEFORE overwriting (Section 4.4/5).
                 versions = self._versions_prefix(community_id, server_id, rel_path)
                 replaces = await client.head_object(key) is not None
-                captured = replaces and keep_version
-                if captured:
-                    await self._keep_prior_version(
+                captures = replaces and keep_version
+                captured = False
+                if captures:
+                    captured = await self._keep_prior_version(
                         client, community_id, server_id, rel_path, key, origin
                     )
                 else:
@@ -2487,6 +2488,8 @@ class ObjectStorage(Storage):
                     await self._prune_after_edit(
                         client, community_id, server_id, rel_path
                     )
+                elif captures:
+                    _log_damaged_content_not_kept(server_id, rel_path)
 
     async def _publish_initial(
         self,
@@ -2562,8 +2565,9 @@ class ObjectStorage(Storage):
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
                 # Capture the content BEFORE removing it (Section 5), so a delete is
                 # reversible by rollback exactly like an overwrite is.
+                captured = False
                 if keep_version:
-                    await self._keep_prior_version(
+                    captured = await self._keep_prior_version(
                         client, community_id, server_id, rel_path, key, origin
                     )
                 else:
@@ -2585,6 +2589,8 @@ class ObjectStorage(Storage):
                 )
                 # Succeeded: the version it kept records a change that landed.
                 self._pending_versions.pop(versions, None)
+                if keep_version and not captured:
+                    _log_damaged_content_not_kept(server_id, rel_path)
                 await self._prune_after_edit(client, community_id, server_id, rel_path)
 
     async def delete_dir(
@@ -2752,27 +2758,6 @@ class ObjectStorage(Storage):
                 marker_key = _key(snapshot_prefix, sub) + "/" + _DIR_MARKER
                 await client.put_object(marker_key, b"")
 
-    async def _capture_version(
-        self,
-        client: S3Client,
-        community_id: CommunityId,
-        server_id: ServerId,
-        rel_path: RelPath,
-        source_key: str,
-        version_id: str,
-        origin: VersionOrigin | None,
-    ) -> None:
-        """Copy ``source_key`` into the file's ring as ``version_id``, then
-        record ``origin`` beside it when one is given (Section 5)."""
-
-        versions = self._versions_prefix(community_id, server_id, rel_path)
-        version_key = versions + version_id
-        await client.copy_object(source_key, version_key)
-        if origin is not None:
-            await client.put_object(
-                version_key + VERSION_ORIGIN_SUFFIX, encode_version_origin(origin)
-            )
-
     async def _keep_prior_version(
         self,
         client: S3Client,
@@ -2781,10 +2766,10 @@ class ObjectStorage(Storage):
         rel_path: RelPath,
         source_key: str,
         origin: VersionOrigin | None,
-    ) -> None:
+    ) -> bool:
         """Capture ``source_key`` as the file's newest version before an edit
-        changes it, marked pending from before the copy until that edit succeeds
-        (Section 5).
+        changes it, marked pending from before the copy until that edit succeeds,
+        then record ``origin`` beside it when one is given (Section 5).
 
         A pending version that is still the newest, with the file still equal to
         it, was kept by an edit that failed before it changed anything, and
@@ -2792,6 +2777,14 @@ class ObjectStorage(Storage):
         failed edit adds no version to the bounded ring, and the edit that lands
         has its own id, and so date, and origin. Every other version records a
         change that landed, and stays.
+
+        Returns False, having kept nothing, when the store answered the copy with
+        a fault of its own: SeaweedFS answers so for an object that lost a chunk,
+        and no repeat copies it. The edit then goes on without the version. It
+        changes nothing before its generation bump, which reads and writes the
+        store, so a store that answers faults because it is out fails the edit
+        there, with the file as it was. A copy that got no answer at all is an
+        outage, and fails here.
         """
 
         versions = self._versions_prefix(community_id, server_id, rel_path)
@@ -2807,12 +2800,24 @@ class ObjectStorage(Storage):
             await client.delete_object(versions + pending)
         # The mark moves on only after the compare and any removal, so a capture
         # that fails at either leaves it to the next one; and before the copy, so
-        # a copy that lands but reports a failure is marked.
+        # a copy that lands but gets no answer is marked.
         version_id = _new_version_id()
         self._pending_versions[versions] = version_id
-        await self._capture_version(
-            client, community_id, server_id, rel_path, source_key, version_id, origin
-        )
+        version_key = versions + version_id
+        try:
+            await client.copy_object(source_key, version_key)
+        except ObjectStoreUnreachableError:
+            raise
+        except ObjectStoreUnavailableError:
+            # Taken for a copy that did not land, as SeaweedFS's for a lost chunk
+            # does not, so nothing is marked.
+            self._pending_versions.pop(versions, None)
+            return False
+        if origin is not None:
+            await client.put_object(
+                version_key + VERSION_ORIGIN_SUFFIX, encode_version_origin(origin)
+            )
+        return True
 
     @staticmethod
     def _ring_members(objs: list[S3Object], versions_prefix: str) -> list[S3Object]:
@@ -2901,9 +2906,7 @@ class ObjectStorage(Storage):
                 ):
                     return None  # unchanged since the newest retained version
                 version_id = _new_version_id()
-                await self._capture_version(
-                    client, community_id, server_id, rel_path, key, version_id, None
-                )
+                await client.copy_object(key, versions + version_id)
                 await self._prune_versions(client, versions)
                 return VersionId(version_id)
 
@@ -3037,6 +3040,19 @@ def _new_version_id() -> str:
     """
 
     return f"{time.time_ns():020d}-{uuid.uuid4().hex[:8]}"
+
+
+def _log_damaged_content_not_kept(server_id: ServerId, rel_path: RelPath) -> None:
+    """Say that a landed edit kept no version of the content it replaced, because
+    the store answered its copy with a fault (``_keep_prior_version``)."""
+
+    _LOG.warning(
+        "the old content of %r on server %s is not in its file history: the store "
+        "answered its copy with a fault while it served the rest of the edit, as "
+        "it answers for an object that has lost data",
+        rel_path.value,
+        server_id.value,
+    )
 
 
 def _group_by_server(objs: list[S3Object]) -> dict[str, list[str]]:
