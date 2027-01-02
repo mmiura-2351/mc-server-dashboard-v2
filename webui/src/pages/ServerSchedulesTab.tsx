@@ -805,10 +805,12 @@ function ScheduleDialog({
         ? { "aria-describedby": previewErrorId }
         : {};
   // An edited schedule's zone may be missing from TIMEZONES, a curated short
-  // list: offer the stored value too.
-  const tzOptions = TIMEZONES.includes(timezone)
-    ? TIMEZONES
-    : [timezone, ...TIMEZONES];
+  // list: offer the stored value too, whatever is selected.
+  const storedZone = existing?.timezone;
+  const tzOptions =
+    storedZone === undefined || TIMEZONES.includes(storedZone)
+      ? TIMEZONES
+      : [storedZone, ...TIMEZONES];
 
   // The marks are kept with the steps, so an edit or a removal of one leaves
   // them on the fields the error is about.
@@ -1081,6 +1083,14 @@ function ScheduleDialog({
         );
         return;
       }
+    }
+    // A blank Hour or Minute is no time: built into the cron, it would read as 0.
+    if (
+      cadenceMode === "dailyWeekly" &&
+      (dwHour.trim() === "" || dwMinute.trim() === "")
+    ) {
+      setCadenceError(t("common.fieldError.required"));
+      return;
     }
     // Both become console lines when the schedule runs, so the API holds them
     // to the console line's byte limit (422); name the limit here instead.

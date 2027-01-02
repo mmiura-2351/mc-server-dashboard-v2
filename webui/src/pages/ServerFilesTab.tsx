@@ -1694,6 +1694,7 @@ export function ServerFilesTab({
       <SearchBox
         communityId={communityId}
         serverId={server.id}
+        running={notAtRest}
         deleted={deletedHits}
         onSearch={() => setDeletedHits([])}
         onOpen={openHit}
@@ -2109,6 +2110,7 @@ function ContentDirNotice({
 function SearchBox({
   communityId,
   serverId,
+  running,
   deleted,
   onSearch,
   onOpen,
@@ -2116,6 +2118,8 @@ function SearchBox({
 }: {
   communityId: string;
   serverId: string;
+  /** Not at rest: the API searches only the stored copy of a server at rest. */
+  running: boolean;
   /**
    * Paths a delete, rename or move took since the last search: the hits they
    * are, or hold, are left out.
@@ -2188,14 +2192,19 @@ function SearchBox({
         <ActionButton
           type="submit"
           className="btn sm"
-          disabled={query.trim().length === 0 || search.isPending}
+          disabled={running || query.trim().length === 0 || search.isPending}
+          title={running ? t("files.error.notStopped") : undefined}
         >
           {t("files.search.submit")}
         </ActionButton>
       </form>
-      {search.isError && (
-        <p className="field-error">{t("files.search.error")}</p>
-      )}
+      {/* A refusal for the server's state is toasted with the stop reason, which
+          a retry does not get past. */}
+      {search.isError &&
+        !(
+          search.error instanceof ApiError &&
+          search.error.reason === "server_unsettled"
+        ) && <p className="field-error">{t("files.search.error")}</p>}
       {results !== undefined &&
         (hits.length === 0 ? (
           <p className="sub">

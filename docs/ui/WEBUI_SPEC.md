@@ -1708,15 +1708,17 @@ MC Dashboard`).
   server is not at rest (running, transitional or under a running intent),
   so its live-edit clause is conditional: "While the server is running, file
   edits apply to it immediately." It also says that uploading, downloading,
-  creating folders, renaming, moving, deleting, extracting, pasting and
-  rolling back need the server stopped. The context menu then offers none of
-  them (rolling back is the history drawer's, above), and the drop zone and
-  the Delete / F2 / paste keys do nothing. The viewer's Download and Delete and
-  the bulk delete, download and move show disabled with one action-neutral
-  reason as their tooltip, "The server must be stopped for this operation." A
-  Files operation the API refuses with `409 server_unsettled` toasts the same
-  words, a Save in a transitional state included; opening a file shows its
-  own message in the viewer instead (#4183).
+  searching, creating folders, renaming, moving, deleting, extracting, pasting
+  and rolling back need the server stopped. The context menu then offers none
+  of them (rolling back is the history drawer's, above), and the drop zone and
+  the Delete / F2 / paste keys do nothing. The viewer's Download and Delete,
+  the search button (a search reads the stored copy, so the API serves it only
+  at rest) and the bulk delete, download and move show disabled with one
+  action-neutral reason as their tooltip, "The server must be stopped for this
+  operation." A Files operation the API refuses with `409 server_unsettled`
+  toasts the same words, a Save in a transitional state included, and a search
+  refused so shows no other error (#6429); opening a file shows its own message
+  in the viewer instead (#4183).
 - The API reads the stored copy of a server at rest and the Worker's live copy
   of a running one, and refuses a read in any other state (`409
   server_unsettled`). The tab reads the listing and the open file again when
@@ -2263,7 +2265,7 @@ numbers): the UI for the general scheduler.
   hours), is an inline error before anything is sent (#4521), and so is an
   empty name, or one the API trims to nothing (#4517), and a warning step
   with an empty message or an offset that is not a whole number from 1 to
-  120 (#4781, #4853).
+  120 (#4781, #4853), and a Daily or Weekly hour or minute left blank (#6427).
   An edit sends only the fields the user changed, so it does not write an old
   value back over a change made since the dialog opened, such as another
   member's disabling of the schedule (#5710). A schedule stored with a longer
