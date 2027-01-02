@@ -2444,10 +2444,10 @@ any community. A server's pack is assigned on its Settings tab (6.9).
   (`GET /resource-packs/{id}/download`, Section 7.1), saved under the pack's
   filename.
 - Upload pack, in the page head, renders only when the list's `can_upload` is
-  `true` (7.3), so not while the list loads or after it failed. Its dialog
-  takes a display name and a `.zip` file; Upload stays disabled until the
-  name, trimmed, is not empty and a file is picked, and the name is sent
-  trimmed. A file over 256 MiB is refused with a toast before anything is
+  `true` (7.3), so not while the list loads or when its first load failed.
+  Its dialog takes a display name and a `.zip` file; Upload stays disabled
+  until the name, trimmed, is not empty and a file is picked, and the name is
+  sent trimmed. A file over 256 MiB is refused with a toast before anything is
   sent. The upload shows a progress bar with Cancel, as the Files tab's do
   (6.6). On success the dialog closes, a toast says so and the list is read
   again.
@@ -2460,9 +2460,10 @@ any community. A server's pack is assigned on its Settings tab (6.9).
   `invalid_display_name`, `upload_busy`, `insufficient_storage` and
   `resource_pack_store_unavailable` each get a message that names the cause,
   and a 413 with no reason says a proxy refused the upload as too large
-  (Section 2.3). A download or delete of a pack deleted meanwhile
-  (`404 not_found`) says the pack no longer exists and reads the list again.
-  Any other refusal says which action failed.
+  (Section 2.3). An upload refused for a session the client's one refresh
+  could not renew says the session expired. A download or delete of a pack
+  deleted meanwhile (`404 not_found`) says the pack no longer exists and reads
+  the list again. Any other refusal says which action failed.
 
 ## 7. Cross-cutting concerns
 

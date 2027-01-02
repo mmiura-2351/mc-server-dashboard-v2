@@ -405,9 +405,9 @@ protection is enforced on the Worker side as well as in the `Storage` adapter
   reaches a Worker as part of the normal hydrate
   (data plane) — the Worker never fetches JARs from the internet. The exception
   is a Forge or NeoForge server's install: the installer container the Worker
-  runs to install such a server downloads the loader's libraries and
-  Minecraft's server jar itself ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md)
-  Section 6, "Forge servers install on first start").
+  runs to install such a server downloads the loader's libraries itself
+  ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 6, "Forge servers
+  install on first start").
 - **Java runtime selection is Worker-side.** The Worker (its `ExecutionDriver`)
   chooses the correct Java major for the server's MC version at launch (FR-EXE-5):
   the container driver's `ImageSelector` resolves the major to a configured base

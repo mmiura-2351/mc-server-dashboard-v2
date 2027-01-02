@@ -164,8 +164,8 @@ Planned, not implemented:
    members, and all resources. Seeded as a preset role on Community creation.
 3. **Community member (custom roles)** — any user in a Community whose
    capabilities are defined by the Community's roles plus any resource grants.
-4. **Unauthenticated client** — may only reach the authentication endpoints,
-   the web UI's static files, and the unauthenticated endpoints that
+4. **Unauthenticated client** — may only reach the registration and
+   authentication endpoints, the web UI's static files, and the endpoints that
    [docs/app/SECURITY.md](app/SECURITY.md) Section 5 lists: the two health
    probes, the resource-pack download, and the API docs when enabled.
 
