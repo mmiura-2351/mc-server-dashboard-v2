@@ -354,7 +354,7 @@ def _unhandled_exception_response(request: Request, exc: Exception) -> JSONRespo
     its traceback logged.
     """
 
-    if _is_database_outage(exc):
+    if is_database_outage(exc):
         _log_database_outage(request, exc)
         return problem_response(
             status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -372,7 +372,7 @@ def _unhandled_exception_response(request: Request, exc: Exception) -> JSONRespo
     )
 
 
-def _is_database_outage(exc: Exception) -> bool:
+def is_database_outage(exc: Exception) -> bool:
     """Whether ``exc`` means the database is unavailable for now.
 
     A bare ``OSError`` does not: a full disk or a permission fault escapes a

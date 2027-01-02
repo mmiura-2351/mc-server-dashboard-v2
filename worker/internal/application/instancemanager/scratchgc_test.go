@@ -407,9 +407,9 @@ func seedDisplaced(t *testing.T, m *Manager, serverID string) string {
 	return dir
 }
 
-// A successful STOPPED-id snapshot proves the store now supersedes this server's
-// world, so the .displaced-<id> recovery tree a prior hydrate kept aside
-// is reclaimed alongside the scratch.
+// A successful STOPPED-id snapshot reclaims the .displaced-<id> recovery tree a
+// prior hydrate kept aside, alongside the scratch. The success does not prove the
+// store holds that tree's world; the sweep compares nothing (STORAGE.md Section 4.6).
 func TestStoppedSnapshotGCsDisplacedTree(t *testing.T) {
 	tr := &fakeTransfer{}
 	m := newManager(t, &fakeDriver{}, nil).WithTransfer(tr)
@@ -424,9 +424,9 @@ func TestStoppedSnapshotGCsDisplacedTree(t *testing.T) {
 	}
 }
 
-// A successful RUNNING-id snapshot also supersedes any displaced recovery tree (the
-// store now holds the live world), so it GCs .displaced-<id> too. The
-// live scratch dir itself is retained — the server still owns it.
+// A successful RUNNING-id snapshot GCs .displaced-<id> too, without proving the
+// store holds that tree's world. The live scratch dir itself is retained — the
+// server still owns it.
 func TestRunningSnapshotGCsDisplacedTree(t *testing.T) {
 	tr := &fakeTransfer{}
 	ctrl := &fakeControl{reply: "ok"}
@@ -955,7 +955,7 @@ func TestDisplacedSweepLeavesATreeItCannotPutBack(t *testing.T) {
 
 	if removed {
 		t.Fatal("the sweep removed the tree it had taken from the slot although the working dir " +
-			"was replaced meanwhile: the success no longer proves the store supersedes it (issue #3118)")
+			"was replaced meanwhile: that tree may be a recovery copy the snapshot never published (issue #3118)")
 	}
 	if got := readGeneration(slot); got != 9 {
 		t.Fatalf(".displaced-s1 generation = %d, want 9: the put-back renamed over the copy that "+

@@ -2332,6 +2332,8 @@ export const ja: Record<TranslationKey, string> = {
     "バージョンカタログに接続できないため、サーバーのローダーのバージョンを確認できませんでした。しばらくしてからもう一度お試しください。",
   "plugins.error.downloadTooLarge":
     "クライアント用Modのサイズ ({size}) がブラウザでのダウンロード上限 (512 MiB) を超えています。",
+  "plugins.error.downloadStepsOwed":
+    "ダウンロードできませんでした: このサーバーのバックアップの復元、または{noun}の変更が完了していないため、{noun}の一覧が最新でない可能性があります。しばらくしてから再試行してください。サーバーを起動するか、復元をやり直すと完了します。",
   "plugins.error.generic": "エラーが発生しました。もう一度お試しください。",
   "plugins.validation.heading": "依存関係と互換性",
   "plugins.validation.ok": "問題は見つかりませんでした。",

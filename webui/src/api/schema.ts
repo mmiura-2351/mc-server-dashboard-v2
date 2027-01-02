@@ -1478,20 +1478,24 @@ export interface paths {
          *     each takes the value the file holds, and one the file does not set is dropped. The
          *     other ``config`` keys, such as the memory limit, stay.
          *
-         *     Two steps follow the publish, and a failure in either is a 503 over a working set
-         *     that IS restored — retrying the restore heals both: ``seed_failed`` when the
-         *     platform-managed ``server.properties`` keys could not be re-applied,
-         *     ``plugin_reconcile_incomplete`` when the restored plugin directory could not be
-         *     read, leaving the plugin rows unreconciled. A Geyser the restored plugins hold that
-         *     finds no free Bedrock port leaves them unreconciled too, answering the install
-         *     routes' 503 ``bedrock_port_range_exhausted``, or 409 ``bedrock_port_taken`` for a
-         *     concurrent allocation. The store itself can also fail after it published, answering
-         *     ``publish_incomplete``, or fail to confirm whether it published, answering
-         *     ``publish_unknown``; both steps still run over that working set. A lifecycle lock
-         *     lost after the publish skips the steps, answering ``restore_incomplete``; lost
-         *     before it, nothing is restored and the answer is ``lifecycle_lock_lost``. Any
-         *     failure after the publish is audited ``error``, under ``backup:force_restore`` when
-         *     a forced corrupt backup was the one published.
+         *     Steps follow the publish: they re-apply the platform-managed ``server.properties``
+         *     keys, reconcile the plugin rows with the restored plugin directory, and take a
+         *     client-only mod's jar out of it. A failure below answers over a working set that IS
+         *     restored, and retrying the restore completes the steps: 503 ``seed_failed`` when
+         *     the keys could not be re-applied, ``plugin_reconcile_incomplete`` when the restored
+         *     plugin directory could not be read, leaving the plugin rows unreconciled. A Geyser
+         *     the restored plugins hold that finds no free Bedrock port leaves them unreconciled
+         *     too, answering the install routes' 503 ``bedrock_port_range_exhausted``, or 409
+         *     ``bedrock_port_taken`` for a concurrent allocation. Any other step that fails on a
+         *     store or database outage, such as the removal of a client-only jar or the write
+         *     that records the steps done, answers ``restore_incomplete``, and so does a
+         *     lifecycle lock lost after the publish, which skips the steps; lost before it,
+         *     nothing is restored and the answer is ``lifecycle_lock_lost``. The store itself can
+         *     also fail after it published, answering ``publish_incomplete``, or fail to confirm
+         *     whether it published, answering ``publish_unknown``; the steps still run over that
+         *     working set. Any other failure after the publish is a 500. Any failure after the
+         *     publish is audited ``error``, under ``backup:force_restore`` when a forced corrupt
+         *     backup was the one published.
          */
         post: operations["restore_backup_api_communities__community_id__servers__server_id__backups__backup_id__restore_post"];
         delete?: never;
@@ -1617,6 +1621,10 @@ export interface paths {
          *     jar first. Nothing changes either way; removing the plugin and installing it again
          *     restores its jar. The probe looks for no jar, so it answers neither.
          *
+         *     While the server owes the steps of a restore or a plugin change, its plugin rows
+         *     can still name the mods from before it: the ``GET`` and the probe answer ``503``
+         *     ``seed_failed``. A start of the server, or a repeat of the restore, runs them.
+         *
          *     A jar that goes missing or unreachable later is met with the body flowing: the
          *     connection closes before the zip's final chunk, so the client sees an
          *     incomplete transfer rather than a complete ``mods.zip``.
@@ -1642,6 +1650,10 @@ export interface paths {
          *     ``storage_unavailable`` -- both before the headers: the ``GET`` looks for every
          *     jar first. Nothing changes either way; removing the plugin and installing it again
          *     restores its jar. The probe looks for no jar, so it answers neither.
+         *
+         *     While the server owes the steps of a restore or a plugin change, its plugin rows
+         *     can still name the mods from before it: the ``GET`` and the probe answer ``503``
+         *     ``seed_failed``. A start of the server, or a repeat of the restore, runs them.
          *
          *     A jar that goes missing or unreachable later is met with the body flowing: the
          *     connection closes before the zip's final chunk, so the client sees an
@@ -1676,6 +1688,9 @@ export interface paths {
          *     ``storage_unavailable`` when it is down. An embedded jar that goes missing or
          *     unreachable later closes the connection before the pack's final chunk.
          *
+         *     While the server owes the steps of a restore or a plugin change, the ``GET`` and
+         *     the probe answer ``503`` ``seed_failed``, as for ``mods.zip``.
+         *
          *     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
          *     resolves no loader, looks nothing up and opens no jar. Neither declares a
          *     ``Content-Length``, and neither is audited, as for ``mods.zip``.
@@ -1702,6 +1717,9 @@ export interface paths {
          *     ``plugins`` of the ``mods.zip`` download's, and ``503``
          *     ``storage_unavailable`` when it is down. An embedded jar that goes missing or
          *     unreachable later closes the connection before the pack's final chunk.
+         *
+         *     While the server owes the steps of a restore or a plugin change, the ``GET`` and
+         *     the probe answer ``503`` ``seed_failed``, as for ``mods.zip``.
          *
          *     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
          *     resolves no loader, looks nothing up and opens no jar. Neither declares a
