@@ -10,7 +10,7 @@ file.
 Existing rows keep NULL, which no stamp is above, so they stay until a snapshot's
 answer clears them, as before.
 
-Revision ID: 0070_group_sync_unpublished_generation
+Revision ID: 0070_unpublished_generation
 Revises: 0069_group_sync_unpublished
 Create Date: 2027-01-02
 """
@@ -22,7 +22,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0070_group_sync_unpublished_generation"
+revision: str = "0070_unpublished_generation"
 down_revision: str | None = "0069_group_sync_unpublished"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
