@@ -127,7 +127,8 @@ async def _reconcile_working_set(
     """Drive the working-set file from its current location to the desired one.
 
     * desired absent, currently present -> remove, once the cache holds the jar's
-      blob whole: a gone or damaged one is stored again from the file first.
+      blob whole: a gone one, or one with other bytes, is stored again from the
+      file first.
     * desired present, currently absent -> materialize the cached bytes.
     * desired present elsewhere         -> rename (no content buffering).
     * already at the desired path / both absent -> noop.
