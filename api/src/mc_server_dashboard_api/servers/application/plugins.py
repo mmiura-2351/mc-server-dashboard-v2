@@ -29,7 +29,7 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
 from mc_server_dashboard_api.servers.application.files import _refuse_unstorable
 from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.plugin_cache import (
-    holds_blob,
+    holds_intact_blob,
     ingest_into_cache,
 )
 from mc_server_dashboard_api.servers.application.plugin_java import (
@@ -127,7 +127,7 @@ async def _reconcile_working_set(
     """Drive the working-set file from its current location to the desired one.
 
     * desired absent, currently present -> remove, once the cache holds the jar's
-      blob: a gone one is stored again from the file first.
+      blob whole: a gone or damaged one is stored again from the file first.
     * desired present, currently absent -> materialize the cached bytes.
     * desired present elsewhere         -> rename (no content buffering).
     * already at the desired path / both absent -> noop.
@@ -143,11 +143,12 @@ async def _reconcile_working_set(
         return
 
     if desired_path is None:
-        # The file is the jar's only copy unless the cache holds its blob. The side
-        # change stored the blob before its commit, and a plugin-cache GC pass that
-        # read the rows and the blob's store time before that store can have
-        # deleted it since. From the commit on, the row keeps a blob stored again.
-        if sha256 is not None and not await holds_blob(cache, sha256):
+        # The file is the jar's only copy unless the cache holds its blob whole. The
+        # side change stored the blob before its commit, and a plugin-cache GC pass
+        # that read the rows and the blob's store time before that store can have
+        # deleted it since. From the commit on, the row keeps a blob stored again. A
+        # blob with other bytes is written again, as a plain put skips a held key.
+        if sha256 is not None and not await holds_intact_blob(cache, sha256):
             try:
                 content = await file_store.read_file(
                     community_id=community_id,
@@ -156,7 +157,7 @@ async def _reconcile_working_set(
                 )
             except ServerFileNotFoundError:
                 return
-            await ingest_into_cache(cache, content)
+            await ingest_into_cache(cache, content, rewrite=True)
         # Remove the working-set file (the cached blob stays).
         try:
             await file_store.delete_file(
@@ -1244,12 +1245,13 @@ class SetPluginSide:
     The side (``server`` / ``client`` / ``both``) governs working-set presence: the
     server holds exactly the enabled jars with side in {``server``, ``both``}, so
     changing the side may materialize the jar from the content-addressed cache or
-    remove its file. A jar to be removed that the cache does not hold for its row is
-    stored there first, before the row changes, and written again if the cache holds
-    the blob anyway, which restarts the blob's store time. After the commit, and
-    before the file is removed, the cache is checked again, and a blob the
-    plugin-cache GC took in between is stored again from the file. A store that
-    cannot take it undoes the change.
+    remove its file. A jar to be removed that the cache does not hold whole for its
+    row, read to its end and hashed, is stored there first, before the row changes,
+    and written again if the cache holds the blob anyway, which restarts the blob's
+    store time. A blob whose read fails part-way refuses the change, as a store
+    outage does. After the commit, and before the file is removed, the cache is
+    checked again the same way, and a blob the plugin-cache GC took in between is
+    stored again from the file. A store that cannot take it undoes the change.
 
     A side that makes the server load a Geyser allocates its Bedrock port, as an install
     does; the ``client`` side keeps the port.
@@ -1358,9 +1360,12 @@ class SetPluginSide:
     async def _keep_jar(
         self, community_id: CommunityId, plugin: ServerPlugin, path: str
     ) -> None:
-        """Store the jar at ``path`` in the cache, unless it holds the row's blob."""
+        """Store the jar at ``path`` in the cache, unless it holds the row's blob
+        whole."""
 
-        if plugin.sha256 is not None and await holds_blob(self.cache, plugin.sha256):
+        if plugin.sha256 is not None and await holds_intact_blob(
+            self.cache, plugin.sha256
+        ):
             return
         try:
             content = await self.file_store.read_file(

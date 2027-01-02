@@ -58,3 +58,24 @@ async def holds_blob(cache: PluginCacheStore, sha256: str) -> bool:
     except PluginCacheBlobNotFoundError:
         return False
     return True
+
+
+async def holds_intact_blob(cache: PluginCacheStore, sha256: str) -> bool:
+    """Whether ``cache`` holds the blob ``sha256`` whole: read to its end, its bytes
+    hash to ``sha256``.
+
+    A step that deletes the last other copy of a jar asks this. A blob whose read
+    fails part-way raises ``PluginCacheStorageUnavailableError``, as an outage does:
+    one failed read cannot tell the two apart. The hash runs a chunk at a time off
+    the event loop, since a jar can be near the 512 MiB cap.
+    """
+
+    hasher = hashlib.sha256()
+    blob = cast("AsyncGenerator[bytes, None]", cache.open(sha256))
+    try:
+        async with aclosing(blob):
+            async for chunk in blob:
+                await asyncio.to_thread(hasher.update, chunk)
+    except PluginCacheBlobNotFoundError:
+        return False
+    return hasher.hexdigest() == sha256
