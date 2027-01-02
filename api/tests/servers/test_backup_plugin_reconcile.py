@@ -852,6 +852,64 @@ async def test_a_shifted_jar_the_cache_cannot_store_leaves_no_stale_blob() -> No
     assert healthy.puts == [old_sha256]
 
 
+class _BlippingCache(FakePluginCacheStore):
+    """A plugin cache whose first ``open`` and second ``put`` fail as an outage does."""
+
+    async def put(
+        self, sha256: str, stream: AsyncIterator[bytes], *, rewrite: bool = False
+    ) -> None:
+        if len(self.puts) == 1:
+            self.puts.append(sha256)
+            raise PluginCacheStorageUnavailableError(sha256)
+        await super().put(sha256, stream, rewrite=rewrite)
+
+    def open(self, sha256: str) -> AsyncIterator[bytes]:
+        if self.opens:
+            return super().open(sha256)
+        self.opens.append(sha256)
+
+        async def _gen() -> AsyncIterator[bytes]:
+            raise PluginCacheStorageUnavailableError(sha256)
+            yield b""
+
+        return _gen()
+
+
+async def test_a_client_only_jar_the_cache_could_not_store_again_stays() -> None:
+    # The backup holds another jar for a client-only row. The cache stores it, then
+    # fails the check after the commit and the store again, so the row names no blob;
+    # the cache answers again before the client-only jar is judged.
+    server = _server()
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    old_jar = _fabric_jar("hud", environment="client")
+    new_jar = _fabric_jar("hud-2", environment="client")
+    seeded = _plugin(
+        server_id=server.id,
+        rel_path="mods/hud.jar",
+        filename="hud.jar",
+        checksum_sha512=hashlib.sha512(old_jar).hexdigest(),
+        sha256=hashlib.sha256(old_jar).hexdigest(),
+    )
+    seeded.side = "client"
+    plugins.seed(seeded)
+    file_store = FakeFileStore()
+    # The fake archive store publishes nothing, so the jar is put here.
+    file_store.files["mods/hud.jar"] = new_jar
+    cache = _BlippingCache()
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    await _make_restore(uow, archive, file_store=file_store, cache=cache)(
+        community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
+    )
+
+    [row] = await plugins.list_for_server(server.id)
+    assert row.side == "client"
+    assert file_store.files.get("mods/hud.jar") == new_jar or (
+        row.sha256 is not None and row.sha256 in cache.blobs
+    )
+
+
 @pytest.mark.parametrize("jar", ["ghost", "shifted"])
 async def test_a_restored_jar_is_hashed_and_parsed_off_the_event_loop(
     jar: str, monkeypatch: pytest.MonkeyPatch
