@@ -170,8 +170,9 @@ class GroupRepository(abc.ABC):
 
         One mark per ``(server, kind)``; marking again keeps the single mark and
         gives it a fresh token, so :meth:`clear_sync_pending` called with a token
-        read earlier leaves it standing. A server that no longer exists is skipped
-        rather than refused: its file went with it.
+        read earlier leaves it standing, and names no unanswered launch
+        (:meth:`record_unanswered_launch`). A server that no longer exists is
+        skipped rather than refused: its file went with it.
 
         Each server row is locked ``FOR KEY SHARE``, in id order, until this
         transaction ends. That holds off a delete of the server, and every write
@@ -207,9 +208,9 @@ class GroupRepository(abc.ABC):
         """Record that a launch on ``worker_id`` wrote each ``kind`` file into its set.
 
         One record per ``(server, kind)``, naming ``worker_id`` as the holder at the
-        store's ``generation``; recording it again gives it a fresh token, so
-        :meth:`clear_unpublished` and :meth:`hold_unpublished` called with a token read
-        earlier leave it as it is.
+        store's ``generation``, and no unanswered launch; recording it again gives it
+        a fresh token, so :meth:`clear_unpublished` and :meth:`hold_unpublished`
+        called with a token read earlier leave it as it is.
         A server that no longer exists is skipped. The server row is locked
         ``FOR KEY SHARE`` until this transaction ends, as :meth:`mark_sync_pending`
         locks it.
@@ -234,7 +235,7 @@ class GroupRepository(abc.ABC):
 
         Only of those that still carry the token ``held`` names: the working set of
         ``worker_id`` holds the files a launch there carried or kept, as of the
-        store's ``generation``.
+        store's ``generation``. They name no unanswered launch after.
         """
 
     @abc.abstractmethod
@@ -249,3 +250,30 @@ class GroupRepository(abc.ABC):
         self, server_id: ServerId, published: list[UnpublishedGroupFile]
     ) -> None:
         """Clear the records in ``published`` that still carry the token it names."""
+
+    @abc.abstractmethod
+    async def record_unanswered_launch(
+        self,
+        server_id: ServerId,
+        marks: list[PendingGroupSync],
+        unpublished: list[UnpublishedGroupFile],
+        worker_id: WorkerId,
+    ) -> None:
+        """Name ``worker_id`` as where a launch that hydrated it carried these rows.
+
+        For a launch whose answer never came. Only the marks and records that still
+        carry the token the launch read: one made again since may hold a change the
+        launch did not carry.
+        """
+
+    @abc.abstractmethod
+    async def resolve_unanswered_launch(
+        self, server_id: ServerId, worker_id: WorkerId
+    ) -> None:
+        """Name ``worker_id`` as the holder of what an unanswered launch carried there.
+
+        For a ``running`` report from ``worker_id``. Each mark
+        :meth:`record_unanswered_launch` named it for clears, and its file is
+        recorded as unpublished, held by ``worker_id``; each record it named it for
+        names ``worker_id`` as the holder. Neither names a generation.
+        """

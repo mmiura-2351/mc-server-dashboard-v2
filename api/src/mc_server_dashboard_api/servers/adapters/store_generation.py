@@ -47,7 +47,9 @@ class StorageGenerationReader(StoreGenerationReader):
             StorageCommunityId(community_id.value),
             StorageServerId(server_id.value),
         )
-        return StoreStamp(stamp.generation, stamp.publisher, stamp.base)
+        return StoreStamp(
+            stamp.generation, stamp.publisher, stamp.base, flipped=stamp.flipped
+        )
 
     async def uploads_settled(
         self,

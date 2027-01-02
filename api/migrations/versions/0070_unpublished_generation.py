@@ -1,4 +1,4 @@
-"""servers: the store generation a group-file record's holder was named at
+"""servers: a group-file record's generation, and where an unanswered launch went
 
 A row of ``server_group_sync_unpublished`` names the Worker whose working set holds
 the file. ``generation`` is the store's working-set generation read once the launch
@@ -7,8 +7,11 @@ launch, whose answer was lost, still shows in the store's stamp, as that Worker'
 publish above ``generation``, and a start then drops the row: the store holds the
 file.
 
-Existing rows keep NULL, which no stamp is above, so they stay until a snapshot's
-answer clears them, as before.
+``sent_to_worker_id``, on that table and on ``server_group_sync_pending``, names the
+Worker a launch that hydrated it carried the row to, when the launch's answer never
+came. A ``running`` report from that Worker then names it as the file's holder.
+
+Existing rows keep NULL in both, so they stay as before.
 
 Revision ID: 0070_unpublished_generation
 Revises: 0069_group_sync_unpublished
@@ -21,6 +24,7 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects import postgresql
 
 revision: str = "0070_unpublished_generation"
 down_revision: str | None = "0069_group_sync_unpublished"
@@ -33,7 +37,16 @@ def upgrade() -> None:
         "server_group_sync_unpublished",
         sa.Column("generation", sa.BigInteger(), nullable=True),
     )
+    for table in ("server_group_sync_pending", "server_group_sync_unpublished"):
+        op.add_column(
+            table,
+            sa.Column(
+                "sent_to_worker_id", postgresql.UUID(as_uuid=True), nullable=True
+            ),
+        )
 
 
 def downgrade() -> None:
+    for table in ("server_group_sync_pending", "server_group_sync_unpublished"):
+        op.drop_column(table, "sent_to_worker_id")
     op.drop_column("server_group_sync_unpublished", "generation")

@@ -60,10 +60,12 @@ def _rig(backend: str, tmp_path: Path) -> _Rig:
     return _Rig(storage, faults, tmp_path, *new_scope())
 
 
-async def _commit(rig: _Rig, files: dict[str, bytes]) -> int:
+async def _commit(
+    rig: _Rig, files: dict[str, bytes], publisher: str | None = None
+) -> int:
     handle = await rig.storage.begin_snapshot(rig.community, rig.server)
     await rig.storage.write_snapshot(handle, tar_stream(files))
-    return await rig.storage.commit_snapshot(handle)
+    return await rig.storage.commit_snapshot(handle, publisher=publisher)
 
 
 _Arm = Callable[[_Rig, pytest.MonkeyPatch], None]
@@ -175,3 +177,36 @@ async def test_a_commit_failing_late_never_leaves_its_world_at_the_old_generatio
     source = rig.storage.open_hydrate_source(rig.community, rig.server)
     files = read_tar(await drain(source))
     assert (files, source.generation) == (live, before + advanced)
+
+
+@pytest.mark.timeout(13 * 10 + 30)
+@pytest.mark.parametrize(
+    ("backend", "arm"),
+    [
+        pytest.param("object", _object_fails(_pointer_put), id="object"),
+        pytest.param("fs", _fs_flip_fails, id="fs"),
+    ],
+)
+async def test_a_stamp_tells_whether_its_commit_flipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str, arm: _Arm
+) -> None:
+    """A commit whose flip failed leaves the stamp naming its Worker over the
+    world from before, and the stamp says its commit did not flip; the same
+    Worker's next commit that lands says it did."""
+
+    rig = _rig(backend, tmp_path)
+    await _commit(rig, OLD, publisher="worker-a")
+    arm(rig, monkeypatch)
+
+    with pytest.raises(StorageUnavailableError):
+        await _commit(rig, NEW, publisher="worker-b")
+    monkeypatch.undo()
+    rig.faults.clear()
+    failed = await rig.storage.settled_stamp(rig.community, rig.server)
+    await _commit(rig, NEW, publisher="worker-b")
+    landed = await rig.storage.settled_stamp(rig.community, rig.server)
+
+    assert [(s.publisher, s.flipped) for s in (failed, landed)] == [
+        ("worker-b", False),
+        ("worker-b", True),
+    ]

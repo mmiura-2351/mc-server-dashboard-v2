@@ -955,7 +955,9 @@ file from the then-current union before it decides whether to hydrate:
   clears it: the user deletes the directory (#4608).
 - The rows are cleared once the Worker answers that the launch succeeded, each
   only if its `token` is still the one the start read, so a change committed
-  meanwhile stays owed for the start after.
+  meanwhile stays owed for the start after. When the answer of a launch that
+  hydrated never comes, the Worker's `running` report records the files as held
+  by that Worker instead (below).
 
 The write at the time of the change follows its commit and is best-effort, for
 one server (attach, detach) as for several: a failure there is logged and the
@@ -1010,9 +1012,10 @@ a start that skips the hydrate) does not carry a recorded file that has no row i
 `server_group_sync_pending`. That set holds it as the last launch there wrote or
 kept it, with what the game changed since, such as an operator added with `/op`,
 and a relaunch keeps those changes. This rests on two facts. A group change made
-while a Worker holds the server records a row, which only the success of a launch
-carrying it clears: the clears at rest below run only while the server is at rest
-and released, under its lifecycle lock. And a change at rest that leaves no row
+while a Worker holds the server records a row, which only a launch carrying it
+clears, once its success is answered or, for one that hydrated, once its Worker
+reports the server running (below): the clears at rest below run only while the
+server is at rest and released, under its lifecycle lock. And a change at rest that leaves no row
 writes the store, so every start hydrates.
 
 A snapshot clears the records of the files its working set holds, the ones that
@@ -1022,9 +1025,24 @@ read before it was dispatched, since a restart can write the files while a
 running snapshot still packs the working set from before it. A record that names
 no Worker stays: the last launch that carried its file may have been refused
 before it wrote it, and a snapshot of that set then publishes the older copy
-(#6365). Only the success of a launch carrying the file names a Worker again. So
-after a launch whose answer was lost, the next launch writes the file again, even
-over the set that holds it, and drops what the game changed in it since.
+(#6365). Only the success of a launch carrying the file names a Worker again, or
+the `running` report of one that hydrated and whose answer never came.
+
+A launch that hydrated its Worker and whose answer never came, lost or later
+than the API waited, may be running there. Each row it carried, here and in
+`server_group_sync_unpublished`, records that Worker in `sent_to_worker_id`, only
+while the row still holds the token the launch read. When that Worker's
+`running` report lands, each such row here clears and its file is recorded in
+`server_group_sync_unpublished` as held by that Worker, and each such record
+there names it, both with no `generation` (#6390). The Worker refuses a hydrate
+while it holds an instance of the server, and a start while it holds one
+without writing anything, so each instance it reports running after the hydrate
+landed was launched by that launch or a later one, and a later one carries every
+row still owed. A launch that skipped the hydrate, or a restart, records
+nothing: the instance the Worker reports may be one from before it, which the
+report does not tell apart. After one of those whose answer never came, the next
+launch writes the file again, even over the set that holds it, and drops what
+the game changed in it since.
 
 A snapshot that published while the API never recorded its answer leaves its
 records: the answer was lost, or a retry of the final snapshot found the working
@@ -1035,8 +1053,13 @@ read once the launch that named its Worker succeeded. A start, before it reads
 the files it owes and before it writes the store, drops each record whose Worker
 published the store's current generation above the record's: that snapshot took
 a set packed after the launch, which holds the file, so the store holds it
-(#6368). A write at rest since names the API as the publisher, so the record
-stays, and the next launch writes the file again.
+(#6368). Only a publish whose commit flipped the store to it counts: a commit
+writes the stamp before it flips the store's current working set, and one whose
+flip failed leaves the stamp naming its Worker over the working set from before.
+The stamp records the snapshot it was written for, and the store compares it
+with the one it serves ([`STORAGE.md`](STORAGE.md) Section 2). A write at rest
+since names the API as the publisher, so the record stays, and the next launch
+writes the file again.
 
 The generation is read only once no upload of the server from that Worker is
 in flight, and is null while one is: the count a start's hydrate waits on
@@ -1107,6 +1130,7 @@ One row per server and kind whose file is owed a regeneration.
 | `server_id` | uuid FK → `server.id` | `ON DELETE CASCADE` |
 | `kind` | text | `op` / `whitelist` (CHECK enum) |
 | `token` | uuid | replaced every time the row is recorded again; a launch, or an at-rest write of the file while no group of its kind is attached, clears the row only while it still holds the token it read |
+| `sent_to_worker_id` | uuid, nullable | the Worker a launch that hydrated it carried the row to, when the launch's answer never came, set only while the row still holds the token the launch read; that Worker's `running` report clears the row and records the file in `server_group_sync_unpublished` as held by it. Null when the row is recorded again. No FK, as `server.assigned_worker_id` |
 
 Primary key: composite `(server_id, kind)`.
 
@@ -1123,7 +1147,8 @@ row names.
 | `kind` | text | `op` / `whitelist` (CHECK enum) |
 | `token` | uuid | replaced every time a launch records the row again; a snapshot of the running server clears the row only while it still holds the token read before the snapshot was dispatched, and only if the row named the snapshot's Worker then. The stop's final snapshot, when it publishes, clears every row of the server that names its Worker. An at-rest write of the file while no group of its kind is attached clears the row, and so does a start that finds the store's current generation published by the row's Worker above its `generation`, only while the row still holds the token read |
 | `worker_id` | uuid, nullable | the Worker whose working set holds the file; a successful launch names its Worker for each row it read, only while the row still holds the token it read, and a hydrate sets it null for every row of the server. A hydrate that failed before it replaced the set puts back what it set null, with `generation`. No FK, as `server.assigned_worker_id` |
-| `generation` | bigint, nullable | the store's working-set generation read once the launch that named `worker_id` succeeded; null with no `worker_id`, when the store could not be read, or when an upload of the server from that Worker was in flight then, and then no start drops the row |
+| `generation` | bigint, nullable | the store's working-set generation read once the launch that named `worker_id` succeeded; null with no `worker_id`, when the store could not be read, when an upload of the server from that Worker was in flight then, or when a `running` report named `worker_id`, and then no start drops the row |
+| `sent_to_worker_id` | uuid, nullable | as in `server_group_sync_pending`; that Worker's `running` report names it in `worker_id`. Null when a launch records the row again or names a Worker for it. No FK |
 
 Primary key: composite `(server_id, kind)`.
 

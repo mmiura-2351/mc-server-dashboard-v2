@@ -735,6 +735,39 @@ async def _hold_again(
         await uow.commit()
 
 
+async def _record_unanswered_launch(
+    uow: UnitOfWork, server_id: ServerId, worker_id: WorkerId, owed: OwedGroupFiles
+) -> None:
+    """Name ``worker_id`` as where a launch that hydrated it carried the owed rows.
+
+    Called when the launch's answer never came: it may be running there. A
+    ``running`` report from ``worker_id`` then names that Worker as the holder of
+    the files (:meth:`GroupRepository.resolve_unanswered_launch`). Only after a
+    hydrate that landed: the Worker refuses a hydrate while it holds an instance of
+    the server, and a start while it holds one without writing anything, so each
+    instance it reports running since was launched by this launch or a later one,
+    and a later one carries every row still owed. Token-guarded, so a row made
+    again since stays as it is. A failed write is logged, and the rows stay owed.
+    """
+
+    if not owed.marks and not owed.unpublished:
+        return
+    try:
+        async with uow:
+            await uow.groups.record_unanswered_launch(
+                server_id, owed.marks, owed.unpublished, worker_id
+            )
+            await uow.commit()
+    except Exception:
+        _LOG.warning(
+            "could not record the unanswered launch of server %s on worker %s; the "
+            "player files it carried stay owed",
+            server_id.value,
+            worker_id.value,
+            exc_info=True,
+        )
+
+
 async def _generation_after_launch(
     store_generation: StoreGenerationReader,
     community_id: CommunityId,
@@ -2063,17 +2096,22 @@ class StartServer:
         # The Worker may hold a working set again once it runs this start, even one
         # whose launch fails without a report.
         self.nothing_held.forget(server_id)
-        outcome = await self.control_plane.start(
-            worker_id=worker_id,
-            server_id=server_id,
-            server_type=server.server_type,
-            jar_relpath=_DEFAULT_JAR_RELPATH,
-            minecraft_version=server.mc_version,
-            memory_limit_bytes=memory_limit_bytes,
-            cpu_millis=cpu_millis,
-            edits=owed.carried(worker_id, hydrates=not skip_hydrate),
-            server_properties_seed=seed,
-        )
+        try:
+            outcome = await self.control_plane.start(
+                worker_id=worker_id,
+                server_id=server_id,
+                server_type=server.server_type,
+                jar_relpath=_DEFAULT_JAR_RELPATH,
+                minecraft_version=server.mc_version,
+                memory_limit_bytes=memory_limit_bytes,
+                cpu_millis=cpu_millis,
+                edits=owed.carried(worker_id, hydrates=not skip_hydrate),
+                server_properties_seed=seed,
+            )
+        except WorkerUnavailableError:
+            if not skip_hydrate:
+                await _record_unanswered_launch(self.uow, server_id, worker_id, owed)
+            raise
         if skip_hydrate and is_working_set_absent_refusal(outcome):
             # The Worker refused the start because the working set this launch was told
             # to reuse is not on its disk. That refusal is the only launch-time evidence

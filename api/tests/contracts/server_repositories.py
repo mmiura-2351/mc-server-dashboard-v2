@@ -2400,6 +2400,72 @@ class GroupRepositoryContract:
             remaining = await tx.repository.list_unpublished(contract_server_id)
         assert [(r.kind, r.worker_id) for r in remaining] == [(GroupKind.OP, other)]
 
+    async def test_an_unanswered_launch_resolves_only_for_its_worker_as_read(
+        self,
+        group_repository_harness: RepositoryHarness[GroupRepository],
+        contract_server_id: ServerId,
+    ) -> None:
+        worker = WorkerId(uuid.uuid4())
+        other = WorkerId(uuid.uuid4())
+
+        async def owed() -> tuple[list[object], list[object]]:
+            async with group_repository_harness.open() as tx:
+                marks = await tx.repository.list_sync_pending(contract_server_id)
+                records = await tx.repository.list_unpublished(contract_server_id)
+            return [m.kind for m in marks], [
+                (r.kind, r.worker_id, r.generation) for r in records
+            ]
+
+        async with group_repository_harness.open() as tx:
+            await tx.repository.mark_sync_pending([contract_server_id], GroupKind.OP)
+            await tx.repository.mark_unpublished(
+                contract_server_id, [GroupKind.WHITELIST], other, 5
+            )
+            await tx.repository.release_unpublished(contract_server_id)
+            await tx.commit()
+        async with group_repository_harness.open() as tx:
+            marks = await tx.repository.list_sync_pending(contract_server_id)
+            records = await tx.repository.list_unpublished(contract_server_id)
+            await tx.repository.record_unanswered_launch(
+                contract_server_id, marks, records, worker
+            )
+            await tx.repository.resolve_unanswered_launch(contract_server_id, other)
+            await tx.commit()
+        assert await owed() == (
+            [GroupKind.OP],
+            [(GroupKind.WHITELIST, None, None)],
+        )
+        async with group_repository_harness.open() as tx:
+            await tx.repository.resolve_unanswered_launch(contract_server_id, worker)
+            await tx.commit()
+        assert await owed() == (
+            [],
+            [(GroupKind.OP, worker, None), (GroupKind.WHITELIST, worker, None)],
+        )
+
+        # A mark made again before the launch's record, and a record made again
+        # after it, are not resolved.
+        async with group_repository_harness.open() as tx:
+            await tx.repository.release_unpublished(contract_server_id)
+            await tx.repository.mark_sync_pending([contract_server_id], GroupKind.OP)
+            await tx.commit()
+        async with group_repository_harness.open() as tx:
+            marks = await tx.repository.list_sync_pending(contract_server_id)
+            records = await tx.repository.list_unpublished(contract_server_id)
+            await tx.repository.mark_sync_pending([contract_server_id], GroupKind.OP)
+            await tx.repository.record_unanswered_launch(
+                contract_server_id, marks, records, worker
+            )
+            await tx.repository.mark_unpublished(
+                contract_server_id, [GroupKind.WHITELIST], other, 7
+            )
+            await tx.repository.resolve_unanswered_launch(contract_server_id, worker)
+            await tx.commit()
+        assert await owed() == (
+            [GroupKind.OP],
+            [(GroupKind.OP, worker, None), (GroupKind.WHITELIST, other, 7)],
+        )
+
 
 class ScheduleRepositoryContract:
     async def test_add_update_and_readers_detach_rows(

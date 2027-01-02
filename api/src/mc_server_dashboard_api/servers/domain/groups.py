@@ -217,16 +217,18 @@ class UnpublishedGroupFile:
 
     ``worker_id`` names the Worker whose working set holds the file as the last
     launch there wrote or kept it, or is ``None`` when no Worker's set is known to:
-    a hydrate replaces a set with the store's, which hold the older copy. Only a
-    snapshot of that Worker's set publishes the file, so only its snapshot clears
-    the record.
+    a hydrate replaces a set with the store's, which hold the older copy. A launch
+    names its Worker once it is answered, or, when it hydrated and its answer never
+    came, once that Worker reports the server running. Only a snapshot of that
+    Worker's set publishes the file, so only its snapshot clears the record.
 
     ``generation`` is the store's generation read once the launch that named
     ``worker_id`` succeeded, or ``None`` with no holder, when the store could not
-    be read, or when an upload of the server from ``worker_id`` was still in flight
-    then. A publish from ``worker_id`` above it took a set packed after that launch,
-    which holds the file, so a start drops the record when the store's stamp shows
-    one, as after a snapshot whose answer was lost.
+    be read, when an upload of the server from ``worker_id`` was still in flight
+    then, or when a ``running`` report named ``worker_id``. A publish from
+    ``worker_id`` above it took a set packed after that launch, which holds the
+    file, so a start drops the record when the store's stamp shows one whose commit
+    flipped the store to it, as after a snapshot whose answer was lost.
 
     ``token`` changes every time the record is made again, so a snapshot of a
     running server clears only the record it read before it was taken: a launch
@@ -240,11 +242,16 @@ class UnpublishedGroupFile:
     generation: int | None
 
     def published_in(self, store: StoreStamp) -> bool:
-        """Whether ``store`` is a publish from the holder above ``generation``."""
+        """Whether ``store`` is a publish from the holder above ``generation``.
+
+        Only one whose commit flipped the store to it: a commit whose flip failed
+        stamps the holder over the working set from before.
+        """
 
         return (
             self.worker_id is not None
             and self.generation is not None
+            and store.flipped
             and store.publisher == str(self.worker_id.value)
             and store.generation > self.generation
         )

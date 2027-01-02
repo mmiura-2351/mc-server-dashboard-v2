@@ -267,7 +267,7 @@ class SqlAlchemyGroupRepository(GroupRepository):
         await self._session.execute(
             stmt.on_conflict_do_update(
                 constraint="pk_server_group_sync_pending",
-                set_={"token": stmt.excluded.token},
+                set_={"token": stmt.excluded.token, "sent_to_worker_id": None},
             )
         )
 
@@ -323,6 +323,7 @@ class SqlAlchemyGroupRepository(GroupRepository):
                         "token": stmt.excluded.token,
                         "worker_id": stmt.excluded.worker_id,
                         "generation": stmt.excluded.generation,
+                        "sent_to_worker_id": None,
                     },
                 )
             )
@@ -364,7 +365,11 @@ class SqlAlchemyGroupRepository(GroupRepository):
                     ServerGroupSyncUnpublishedModel.kind == record.kind.value,
                     ServerGroupSyncUnpublishedModel.token == record.token,
                 )
-                .values(worker_id=worker_id.value, generation=generation)
+                .values(
+                    worker_id=worker_id.value,
+                    generation=generation,
+                    sent_to_worker_id=None,
+                )
             )
 
     async def release_unpublished(self, server_id: ServerId) -> None:
@@ -385,6 +390,57 @@ class SqlAlchemyGroupRepository(GroupRepository):
                     ServerGroupSyncUnpublishedModel.token == record.token,
                 )
             )
+
+    async def record_unanswered_launch(
+        self,
+        server_id: ServerId,
+        marks: list[PendingGroupSync],
+        unpublished: list[UnpublishedGroupFile],
+        worker_id: WorkerId,
+    ) -> None:
+        for pending in marks:
+            await self._session.execute(
+                update(ServerGroupSyncPendingModel)
+                .where(
+                    ServerGroupSyncPendingModel.server_id == server_id.value,
+                    ServerGroupSyncPendingModel.kind == pending.kind.value,
+                    ServerGroupSyncPendingModel.token == pending.token,
+                )
+                .values(sent_to_worker_id=worker_id.value)
+            )
+        for record in unpublished:
+            await self._session.execute(
+                update(ServerGroupSyncUnpublishedModel)
+                .where(
+                    ServerGroupSyncUnpublishedModel.server_id == server_id.value,
+                    ServerGroupSyncUnpublishedModel.kind == record.kind.value,
+                    ServerGroupSyncUnpublishedModel.token == record.token,
+                )
+                .values(sent_to_worker_id=worker_id.value)
+            )
+
+    async def resolve_unanswered_launch(
+        self, server_id: ServerId, worker_id: WorkerId
+    ) -> None:
+        sent = await self._session.execute(
+            delete(ServerGroupSyncPendingModel)
+            .where(
+                ServerGroupSyncPendingModel.server_id == server_id.value,
+                ServerGroupSyncPendingModel.sent_to_worker_id == worker_id.value,
+            )
+            .returning(ServerGroupSyncPendingModel.kind)
+        )
+        kinds = [GroupKind(kind) for kind in sent.scalars()]
+        await self._session.execute(
+            update(ServerGroupSyncUnpublishedModel)
+            .where(
+                ServerGroupSyncUnpublishedModel.server_id == server_id.value,
+                ServerGroupSyncUnpublishedModel.sent_to_worker_id == worker_id.value,
+            )
+            .values(worker_id=worker_id.value, generation=None, sent_to_worker_id=None)
+        )
+        if kinds:
+            await self.mark_unpublished(server_id, kinds, worker_id, None)
 
     async def _attached_group_rows(
         self, server_id: ServerId, *, kind: GroupKind | None = None

@@ -104,13 +104,15 @@ class _VersionedFileStore(FakeFileStore, StoreGenerationReader):
     """A file store whose writes advance the generation, as Storage's do.
 
     The stamp names the publisher of the generation, as Storage's does: the API's
-    edit sentinel for a write, and the Worker for a snapshot's publish.
+    edit sentinel for a write, and the Worker for a snapshot's publish. A commit
+    whose flip failed stamps its Worker and leaves the files as they were.
     """
 
     def __init__(self, *, fail_write: bool = False) -> None:
         super().__init__(fail_write=fail_write, seed_eula=True)
         self.generation = _GENERATION
         self.publisher: str | None = None
+        self.flipped = False
         self.files["ops.json"] = _STALE_OPS.encode()
 
     async def write_file(
@@ -133,6 +135,7 @@ class _VersionedFileStore(FakeFileStore, StoreGenerationReader):
         )
         self.generation += 1
         self.publisher = API_EDIT_PUBLISHER
+        self.flipped = False
 
     def publish(self, worker_id: WorkerId, files: dict[str, bytes]) -> None:
         """A snapshot of ``worker_id``'s working set publishes one generation."""
@@ -140,11 +143,19 @@ class _VersionedFileStore(FakeFileStore, StoreGenerationReader):
         self.files.update(files)
         self.generation += 1
         self.publisher = str(worker_id.value)
+        self.flipped = True
+
+    def stamp_without_flip(self, worker_id: WorkerId) -> None:
+        """A commit of ``worker_id``'s snapshot stamps the store; its flip fails."""
+
+        self.generation += 1
+        self.publisher = str(worker_id.value)
+        self.flipped = False
 
     async def current_stamp(
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> StoreStamp:
-        return StoreStamp(self.generation, self.publisher)
+        return StoreStamp(self.generation, self.publisher, flipped=self.flipped)
 
     async def uploads_settled(
         self,
@@ -1222,9 +1233,11 @@ class _WorkerSets(FakeControlPlane):
     A hydrate copies the store's files onto the Worker, a start or restart writes
     the files it carries over that Worker's set, and ``launched`` keeps the files
     each start launched. A start answered ``start_refusal`` is refused before the
-    Worker writes anything. A snapshot publishes the player files of the Worker's
-    set to the store, which advances the store's generation as a publish does,
-    unless ``save_fails``.
+    Worker writes anything, and one with ``start_answer_lost`` launches and its
+    answer never comes. A hydrate answered ``hydrate_refusal`` leaves the set as it
+    was. A snapshot publishes the player files of the Worker's set to the store,
+    which advances the store's generation as a publish does, unless ``save_fails``,
+    or ``flip_fails``: the commit stamps the store, and its flip fails.
     """
 
     def __init__(self, store: _VersionedFileStore) -> None:
@@ -1233,7 +1246,10 @@ class _WorkerSets(FakeControlPlane):
         self.sets: dict[WorkerId, dict[str, bytes]] = {}
         self.launched: list[dict[str, bytes]] = []
         self.save_fails = False
+        self.flip_fails = False
         self.start_refusal: CommandStatus | None = None
+        self.start_answer_lost = False
+        self.hydrate_refusal: CommandOutcome | None = None
 
     def place_on(self, worker_id: WorkerId) -> None:
         self._place_to = worker_id
@@ -1246,6 +1262,9 @@ class _WorkerSets(FakeControlPlane):
         server_id: ServerId,
         timeout_seconds: float | None = None,
     ) -> CommandOutcome:
+        if self.hydrate_refusal is not None:
+            self.dispatched.append(("hydrate", worker_id, server_id))
+            return self.hydrate_refusal
         outcome = await super().hydrate(
             worker_id=worker_id, community_id=community_id, server_id=server_id
         )
@@ -1281,6 +1300,11 @@ class _WorkerSets(FakeControlPlane):
         )
         self.sets[worker_id].update({edit.rel_path: edit.content for edit in edits})
         self.launched.append(dict(self.sets[worker_id]))
+        if self.start_answer_lost:
+            self.start_answer_lost = False
+            raise WorkerUnavailableError(
+                str(worker_id.value), worker_state=UnavailableWorkerState.NO_ANSWER
+            )
         return outcome
 
     async def restart(
@@ -1319,6 +1343,11 @@ class _WorkerSets(FakeControlPlane):
         if self.save_fails:
             return CommandOutcome(
                 status=CommandStatus.TRANSFER_FAILED, message="upload refused"
+            )
+        if self.flip_fails:
+            self._store.stamp_without_flip(worker_id)
+            return CommandOutcome(
+                status=CommandStatus.TRANSFER_FAILED, message="storage unavailable"
             )
         self._store.publish(
             worker_id,
@@ -1774,3 +1803,149 @@ async def test_a_publish_nobody_heard_of_keeps_an_operator_added_in_game(
     await published_then_started(uow, store, cp, server)
 
     assert json.loads(cp.launched[-1]["ops.json"]) == render_ops_json(in_game)
+
+
+async def _flip_failed_then_started_elsewhere(
+    uow: FakeUnitOfWork, store: _VersionedFileStore, cp: _WorkerSets, server: Server
+) -> None:
+    await _stop(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    await _released(uow, server)
+    cp.place_on(_OTHER_WORKER)
+    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+
+
+async def _flip_failed_then_the_set_lost(
+    uow: FakeUnitOfWork, store: _VersionedFileStore, cp: _WorkerSets, server: Server
+) -> None:
+    await _stop(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    await _released(uow, server)
+    del cp.sets[_WORKER]
+    cp.forget_held_generation(worker_id=_WORKER, server_id=server.id)
+    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+
+
+async def _flip_failed_then_the_host_rebooted(
+    uow: FakeUnitOfWork, store: _VersionedFileStore, cp: _WorkerSets, server: Server
+) -> None:
+    # A running snapshot's flip fails, and the host reboots: the Worker comes back
+    # with its set, but the API recorded no generation of it in this registration,
+    # so the reconciler's start hydrates it.
+    with pytest.raises(CommandDispatchError):
+        await SnapshotServer(uow=uow, control_plane=cp)(
+            community_id=_COMMUNITY, server_id=server.id
+        )
+    cp.forget_held_generation(worker_id=_WORKER, server_id=server.id)
+    stored = await uow.servers.get_by_id(server.id)
+    assert stored is not None
+    stored.observed_state = ObservedState.STOPPED
+    uow.servers.seed(stored)
+    await _start(uow, store, cp).redispatch_start(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+
+
+@pytest.mark.parametrize(
+    "then_started",
+    [
+        _flip_failed_then_started_elsewhere,
+        _flip_failed_then_the_set_lost,
+        _flip_failed_then_the_host_rebooted,
+    ],
+    ids=["other_worker", "same_worker_set_lost", "host_rebooted"],
+)
+async def test_a_removed_operator_stays_out_after_a_publish_whose_flip_failed(
+    then_started: Callable[
+        [FakeUnitOfWork, _VersionedFileStore, _WorkerSets, Server], Awaitable[None]
+    ],
+) -> None:
+    # A restart writes the new ops.json into Worker A's set only. A snapshot of
+    # A's set then stamps the store as A's publish, and its flip fails, so the
+    # store keeps the copy naming the removed operator. The next launch hydrates
+    # that copy, and carries the new file again.
+    uow = FakeUnitOfWork()
+    store = _VersionedFileStore()
+    cp = _WorkerSets(store)
+    server = await _removed_then_restarted(uow, store, cp, by="remove_player")
+    cp.flip_fails = True
+
+    await then_started(uow, store, cp, server)
+
+    assert json.loads(cp.launched[-1]["ops.json"]) == render_ops_json([_KEPT])
+
+
+@pytest.mark.parametrize("then", ["restart", "stop_then_start"])
+async def test_an_answered_snapshot_after_a_launch_nobody_heard_keeps_an_in_game_op(
+    then: str,
+) -> None:
+    # A restart writes the new ops.json into Worker A's set only, and A is lost.
+    # The server starts on Worker B, which hydrates the store's copy, and the
+    # launch carrying the new file runs, but its answer never comes. B reports the
+    # server running, an operator is added in game, and a snapshot of B's set is
+    # answered. The next launch keeps the operator.
+    uow = FakeUnitOfWork()
+    store = _VersionedFileStore()
+    cp = _WorkerSets(store)
+    server = await _removed_then_restarted(uow, store, cp, by="remove_player")
+    await _released(uow, server)
+    cp.place_on(_OTHER_WORKER)
+    cp.start_answer_lost = True
+    with pytest.raises(WorkerUnavailableError):
+        await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    stored = await uow.servers.get_by_id(server.id)
+    assert stored is not None
+    stored.observed_state = ObservedState.RUNNING
+    uow.servers.seed(stored)
+    # What the state sink does with B's running report.
+    await uow.groups.resolve_unanswered_launch(server.id, _OTHER_WORKER)
+    in_game = render_ops_json([_KEPT, _OPPED_IN_GAME])
+    cp.sets[_OTHER_WORKER]["ops.json"] = json.dumps(in_game).encode()
+    await SnapshotServer(uow=uow, control_plane=cp)(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+
+    if then == "restart":
+        await RestartServer(
+            uow=uow, control_plane=cp, clock=FakeClock(_NOW), store_generation=store
+        )(community_id=_COMMUNITY, server_id=server.id)
+        relaunched = cp.sets[_OTHER_WORKER]
+    else:
+        await _stop(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+        await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+        relaunched = cp.launched[-1]
+
+    assert json.loads(relaunched["ops.json"]) == in_game
+
+
+async def test_a_hydrate_refused_by_a_running_instance_keeps_the_holder() -> None:
+    # A restart writes the new ops.json into Worker A's set, and an operator is
+    # added in game. The reconciler's start finds no held generation and hydrates
+    # A, which refuses: the server's instance runs there. A's set is as it was,
+    # so a restart keeps the operator.
+    uow = FakeUnitOfWork()
+    store = _VersionedFileStore()
+    cp = _WorkerSets(store)
+    server = await _removed_then_restarted(uow, store, cp, by="remove_player")
+    in_game = render_ops_json([_KEPT, _OPPED_IN_GAME])
+    cp.sets[_WORKER]["ops.json"] = json.dumps(in_game).encode()
+    stored = await uow.servers.get_by_id(server.id)
+    assert stored is not None
+    stored.observed_state = ObservedState.UNKNOWN
+    uow.servers.seed(stored)
+    cp.forget_held_generation(worker_id=_WORKER, server_id=server.id)
+    cp.hydrate_refusal = CommandOutcome(
+        status=worker_status("HydrateTrigger", "instance_running")
+    )
+    await _start(uow, store, cp).redispatch_start(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+    cp.hydrate_refusal = None
+    stored = await uow.servers.get_by_id(server.id)
+    assert stored is not None
+    stored.observed_state = ObservedState.RUNNING
+    uow.servers.seed(stored)
+
+    await RestartServer(
+        uow=uow, control_plane=cp, clock=FakeClock(_NOW), store_generation=store
+    )(community_id=_COMMUNITY, server_id=server.id)
+
+    assert json.loads(cp.sets[_WORKER]["ops.json"]) == in_game

@@ -67,10 +67,11 @@ keeps what the game changed in the file since (:meth:`OwedGroupFiles.carried`). 
 snapshot that publishes clears the records that name its Worker: the stop's final
 snapshot each of them, a snapshot of a running server the ones it read before it was
 taken. A record that names no Worker stays, since the last launch that carried the
-file may have been refused before it wrote it. A start drops the records of a
-snapshot whose answer the API never recorded, as the store's stamp shows
-(:func:`drop_published_group_files`). So does an at-rest write of the file while no
-group of its kind is attached.
+file may have been refused before it wrote it, until the ``running`` report of a
+launch that hydrated, whose answer never came, names the Worker it went to. A start
+drops the records of a snapshot whose answer the API never recorded, as the store's
+stamp shows (:func:`drop_published_group_files`). So does an at-rest write of the
+file while no group of its kind is attached.
 
 The mark is what tells a file a group change made stale from one no group ever
 managed. A server with no mark and no unpublished file keeps its ``ops.json`` /
@@ -650,9 +651,11 @@ async def drop_published_group_files(
     answer was lost, or it reached a release that found the row released already,
     or a retry that found the working set gone. The store's stamp still says it. A
     publish from the holder above the record's generation took a set packed after
-    the launch that named it, which holds the file, so the store holds it, and
-    carrying the file would write the group list over what the game changed since
-    (:meth:`UnpublishedGroupFile.published_in`).
+    the launch that named it, which holds the file, so the store holds it once that
+    publish's commit flipped the store to it, and carrying the file would write the
+    group list over what the game changed since
+    (:meth:`UnpublishedGroupFile.published_in`). A commit whose flip failed stamps
+    the holder over the working set from before, and drops nothing.
     The stamp is read only for a record that names a holder and a generation. The
     clear is token-guarded, as every clear is.
     """
