@@ -1967,16 +1967,45 @@ such rule.
 
 #### Reverse proxy + Let's Encrypt (alternative)
 
-For deployments that do not use Cloudflare, any TLS-terminating reverse proxy
-(Caddy, nginx, Traefik, etc.) in front of the API's HTTP port achieves the same
-result. The proxy terminates TLS with a certificate from Let's Encrypt (or
-another CA) and forwards to `http://localhost:${API_HTTP_PORT}`. The default
-loopback bind (`API_HTTP_BIND_IP=127.0.0.1`) works when the proxy runs on the
-same host; set `API_HTTP_BIND_IP=0.0.0.0` in `.env` if the proxy is on a
-different host — which also exposes `api:8000` to every Minecraft container on
-this host, so firewall the port to the proxy's address
-([`../app/SECURITY.md`](../app/SECURITY.md) Section 6). This is a standard
-reverse-proxy setup and is not detailed here.
+For deployments that do not use Cloudflare, a TLS-terminating reverse proxy
+(Caddy, nginx, Traefik, etc.) in front of the API's HTTP port also serves the
+UI over HTTPS, so the `Secure` cookie is stored. It does not count clients the
+way the tunnel does (below). The proxy terminates TLS with a certificate from
+Let's Encrypt (or another CA) and forwards to
+`http://localhost:${API_HTTP_PORT}`. The default loopback bind
+(`API_HTTP_BIND_IP=127.0.0.1`) works when the proxy runs on the same host; set
+`API_HTTP_BIND_IP=0.0.0.0` in `.env` if the proxy is on a different host —
+which also exposes `api:8000` to every Minecraft container on this host, so
+firewall the port to the proxy's address
+([`../app/SECURITY.md`](../app/SECURITY.md) Section 6).
+
+**Client addresses: behind such a proxy every user counts as one client.** The
+API trusts `X-Forwarded-For` from `cloudflared`'s address alone (the tunnel's
+"Client addresses" above). A request through another proxy reaches the API from
+the proxy, so the per-IP counters charge every user to the proxy's address
+(issue #4533). With the default thresholds
+([`../app/CONFIGURATION.md`](../app/CONFIGURATION.md) Sections 7.2 and 7.4),
+once anyone fails 20 logins within 300 s, every login is refused with `401` and
+`Retry-After: 300`, a correct password included, and the sixth registration
+attempt within an hour, from anyone, gets `429`. The `login_attempt` query in
+Section 9 ("Upgrading past issue #4533") shows the address the API counted.
+
+The setting that trusts another proxy is `MCD_API_AUTH__PROXY__TRUSTED_PROXIES`
+in `.env`, a JSON array of peer addresses (CONFIGURATION.md Section 7.3).
+`MCD_API_AUTH__PROXY__TRUST_FORWARDED_HEADERS` is already `true` under Compose.
+A value replaces the default list whole, so it must keep the tunnel's address
+while the tunnel runs.
+
+The risk is in the address trusted. A proxy on this host reaches the API
+through the published port, so it arrives from a Docker bridge gateway. A
+bridge's gateway is the peer of every connection through a published port, from
+the host or from another container, so a list that covers it honours the header
+from all of them (CONFIGURATION.md Section 7.3): any of them can then name the
+client address the counters charge, to evade the per-IP throttle or to throttle
+someone else's address. `compose.yaml` pins no address for that gateway either;
+Docker chooses it. No configuration for a reverse proxy other than the tunnel
+is supported as shipped: behind one, the per-IP counters count the proxy, as
+above.
 
 #### HTTP-only fallback (LAN / development)
 
