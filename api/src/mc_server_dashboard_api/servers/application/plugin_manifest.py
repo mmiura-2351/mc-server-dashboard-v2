@@ -1073,8 +1073,9 @@ def _block_end(lines: list[str], i: int, indent: int) -> int:
 
 def _opens_mapping(text: str) -> bool:
     """Whether a line's text, past its indent, is a block mapping's ``key: value``
-    or ``key:``."""
+    or ``key:``. A trailing comment plays no part."""
 
+    text = _strip_inline_comment(text)
     return not text.startswith(("{", "[")) and (": " in text or text.endswith(":"))
 
 

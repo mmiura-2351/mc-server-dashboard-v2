@@ -1587,6 +1587,7 @@ def _paper_plugin(paper_plugin_yml: str) -> ServerPlugin:
     )
     return _plugin(
         mod_identifier=meta.mod_identifier,
+        provides=meta.provides,
         mc_versions=meta.mc_versions,
         dependencies=meta.dependencies,
     )
@@ -1711,6 +1712,36 @@ dependencies:
         )
         result = validate_plugin_set(
             server_type="paper", mc_version="1.21.4", plugins=[plugin]
+        )
+
+        assert result.missing_deps == []
+
+    def test_a_list_item_with_a_comment_is_read(self) -> None:
+        # The comment holds ``: ``, which does not make the item a mapping.
+        eco = _paper_plugin(
+            """\
+name: Eco
+version: 2.0.0
+main: example.eco.Eco
+api-version: '1.21'
+provides:
+  - OldEco # alias: pre-2.0 name
+"""
+        )
+        shop = _paper_plugin(
+            """\
+name: Shop
+version: 1.0.0
+main: example.shop.Shop
+api-version: '1.21'
+dependencies:
+  server:
+    OldEco:
+      required: true
+"""
+        )
+        result = validate_plugin_set(
+            server_type="paper", mc_version="1.21.4", plugins=[eco, shop]
         )
 
         assert result.missing_deps == []
