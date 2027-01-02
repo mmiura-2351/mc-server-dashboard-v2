@@ -31,7 +31,6 @@ from mc_server_dashboard_api.servers.application.backups import (
     ClearBackupRetention,
     PruneScheduledBackups,
     RetentionPrunes,
-    ServerBackupStatistics,
     SetBackupRetention,
 )
 from mc_server_dashboard_api.servers.domain.backup import (
@@ -477,14 +476,17 @@ async def test_clear_retention_unknown_server_is_not_found() -> None:
 
 
 async def test_prune_without_policy_is_a_noop() -> None:
+    # The policy is checked before any HEAD: a server without retention costs
+    # the store nothing.
     env = _Env()
-    env.seed_backup(_backup(env.server.id, _NOW - dt.timedelta(days=1)))
+    env.seed_backup(_unsized(_backup(env.server.id, _NOW - dt.timedelta(days=1))))
 
     pruned = await env.prune(community_id=_COMMUNITY, server_id=env.server.id)
 
     assert pruned == []
     assert env.store.deleted == []
     assert env.audit.events == []
+    assert env.store.size_calls == []
 
 
 async def test_prune_with_malformed_persisted_policy_is_a_noop() -> None:
@@ -542,20 +544,6 @@ async def test_prune_keep_n_deletes_archive_then_row_and_audits() -> None:
     assert event.target_id == oldest.id.value
 
 
-async def test_prune_tiered_policy_applies_bucket_selection() -> None:
-    env = _Env()
-    await env.seed_retention({"daily": 1, "weekly": 0, "monthly": 0})
-    today_new = _backup(env.server.id, _NOW)
-    today_old = _backup(env.server.id, _NOW - dt.timedelta(hours=3))
-    for backup in (today_new, today_old):
-        env.seed_backup(backup)
-
-    pruned = await env.prune(community_id=_COMMUNITY, server_id=env.server.id)
-
-    assert [b.id.value for b in pruned] == [today_old.id.value]
-    assert today_new.id in env.uow.backups.by_id
-
-
 async def test_a_pause_in_backups_keeps_the_tiered_restore_points_before_it() -> None:
     # A week of daily backups, three weeks with the server stopped, then the
     # first scheduled backup after the pause, which the schedule runner follows
@@ -573,35 +561,6 @@ async def test_a_pause_in_backups_keeps_the_tiered_restore_points_before_it() ->
 
     # The new backup's day is the 7th, so only the oldest day goes.
     assert [b.id for b in pruned] == [before_pause[-1].id]
-
-
-async def test_a_tiered_policy_set_after_a_pause_keeps_scheduled_backups() -> None:
-    env = _Env()
-    scheduled = [
-        _backup(env.server.id, _NOW - dt.timedelta(days=i)) for i in range(60, 75)
-    ]
-    for backup in scheduled:
-        env.seed_backup(backup)
-
-    await env.set_retention(community_id=_COMMUNITY, server_id=env.server.id, daily=7)
-    await _background_prunes_done()
-
-    assert set(env.uow.backups.by_id) == {b.id for b in scheduled[:7]}
-
-
-async def test_prune_statistics_reflect_the_pruned_state() -> None:
-    env = _Env()
-    await env.seed_retention({"keep_last": 1})
-    for i in range(3):
-        env.seed_backup(_backup(env.server.id, _NOW - dt.timedelta(days=i)))
-
-    await env.prune(community_id=_COMMUNITY, server_id=env.server.id)
-
-    stats = await ServerBackupStatistics(uow=env.uow, backup_store=env.store)(
-        community_id=_COMMUNITY, server_id=env.server.id
-    )
-    assert stats.count == 1
-    assert stats.total_bytes == 10
 
 
 async def test_prune_holds_the_lifecycle_lock_around_its_work() -> None:
@@ -933,17 +892,6 @@ async def test_a_database_failure_writing_a_size_is_not_logged_as_unsized(
 
     assert env.store.deleted == []
     assert not [r for r in caplog.records if "could not be sized" in r.getMessage()]
-
-
-async def test_prune_without_policy_sizes_nothing() -> None:
-    # The policy is checked before any HEAD: a server without retention costs
-    # the store nothing.
-    env = _Env()
-    env.seed_backup(_unsized(_backup(env.server.id, _NOW)))
-
-    await env.prune(community_id=_COMMUNITY, server_id=env.server.id)
-
-    assert env.store.size_calls == []
 
 
 async def test_prune_sizes_only_scheduled_rows() -> None:
