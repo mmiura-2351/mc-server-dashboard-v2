@@ -51,6 +51,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
     NoEligibleWorkerError,
+    SnapshotUploadInFlightError,
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import VersionOrigin
@@ -973,13 +974,14 @@ async def test_a_start_kept_on_a_busy_worker_leaves_the_owed_player_files_owed(
 @pytest.mark.parametrize(
     ("attached", "owed"), [(True, [GroupKind.OP]), (False, [])], ids=["op", "none"]
 )
-async def test_a_start_kept_on_a_busy_worker_owes_every_group_managed_file(
+async def test_a_kept_start_whose_retry_adopts_an_instance_owes_every_group_file(
     entry: str, attached: bool, owed: list[GroupKind]
 ) -> None:
-    # Nothing is owed when this start runs, yet the instance a BUSY Worker may turn out
-    # to run may lack a change whose mark the launch of another instance cleared. The
-    # keep owes every group-managed file, as an adoption does. A file no group manages
-    # stays as the game left it.
+    # Nothing is owed when this start runs, and Worker A refuses its hydrate BUSY: an
+    # earlier launch holds the id there. The start keeps A. The reconciler's re-sent
+    # start then finds that launch's instance live and adopts it. Its working set may
+    # lack a change whose mark the launch of another instance cleared, so the adoption
+    # owes every group-managed file. A file no group manages stays as the game left it.
     uow = FakeUnitOfWork()
     server = _server()
     if entry == "place_and_start":
@@ -988,22 +990,16 @@ async def test_a_start_kept_on_a_busy_worker_owes_every_group_managed_file(
     if attached:
         await _with_op_group_attached(uow, server)
     store = _VersionedFileStore()
-    cp = FakeControlPlane(
-        place_to=_WORKER,
-        outcomes={
-            "hydrate": CommandOutcome(
-                status=worker_status("HydrateTrigger", "command_in_flight"),
-                message="instancemanager: a lifecycle command is already in flight",
-            )
-        },
-    )
-    use_case = _start(uow, store, cp)
-
+    clock = FakeClock(_NOW + dt.timedelta(minutes=1))
+    use_case = _start(uow, store, _LaunchInFlightThenLive(store), clock=clock)
     with pytest.raises(CommandDispatchError):
         if entry == "start":
             await use_case(community_id=_COMMUNITY, server_id=server.id)
         else:
             await use_case.place_and_start(community_id=_COMMUNITY, server_id=server.id)
+    clock.set(_NOW + dt.timedelta(minutes=20))
+
+    await use_case.redispatch_start(community_id=_COMMUNITY, server_id=server.id)
 
     assert [p.kind for p in await uow.groups.list_sync_pending(server.id)] == owed
 
@@ -2041,3 +2037,123 @@ async def test_a_hydrate_refused_by_a_running_instance_keeps_the_holder() -> Non
     )(community_id=_COMMUNITY, server_id=server.id)
 
     assert json.loads(cp.sets[_WORKER]["ops.json"]) == in_game
+
+
+class _UnsettledUploads(_VersionedFileStore):
+    """A store whose wait for a Worker's uploads runs out while ``in_flight``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.in_flight = False
+
+    async def uploads_settled(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        worker_id: WorkerId,
+        timeout: float,
+    ) -> bool:
+        return not self.in_flight
+
+
+class _UnansweredHydrateSets(_AtRestSets):
+    """At-rest Worker sets whose next hydrate gets no answer once ``unanswered`` is set.
+
+    The hydrate reaches the Worker, and it times out (``"timed_out"``) or the
+    Worker's session ends while it waits (``"session_ended"``).
+    """
+
+    def __init__(self, store: _VersionedFileStore) -> None:
+        super().__init__(store)
+        self.unanswered: str | None = None
+
+    async def hydrate(
+        self,
+        *,
+        worker_id: WorkerId,
+        community_id: CommunityId,
+        server_id: ServerId,
+        timeout_seconds: float | None = None,
+    ) -> CommandOutcome:
+        if self.unanswered is None:
+            return await super().hydrate(
+                worker_id=worker_id,
+                community_id=community_id,
+                server_id=server_id,
+                timeout_seconds=timeout_seconds,
+            )
+        unanswered, self.unanswered = self.unanswered, None
+        self.dispatched.append(("hydrate", worker_id, server_id))
+        raise WorkerUnavailableError(
+            str(worker_id.value),
+            worker_state=UnavailableWorkerState.NO_ANSWER,
+            upload_may_be_live=unanswered == "timed_out",
+            session_ended_in_flight=unanswered == "session_ended",
+        )
+
+
+async def _start_kept_on_its_worker(
+    kept: str,
+    use_case: StartServer,
+    store: _UnsettledUploads,
+    cp: _UnansweredHydrateSets,
+    server_id: ServerId,
+) -> None:
+    """Run a start that keeps its Worker without learning what its hydrate did.
+
+    ``kept`` says why: the hydrate timed out, the Worker's session ended while it
+    waited, the Worker refused it BUSY, or the wait for the Worker's uploads ran
+    out before it was sent.
+    """
+
+    raised: type[Exception]
+    if kept in ("timed_out", "session_ended"):
+        cp.unanswered = kept
+        raised = WorkerUnavailableError
+    elif kept == "busy":
+        cp.hydrate_refusal = CommandOutcome(
+            status=worker_status("HydrateTrigger", "command_in_flight"),
+            message="instancemanager: a lifecycle command is already in flight",
+        )
+        raised = CommandDispatchError
+    else:
+        store.in_flight = True
+        raised = SnapshotUploadInFlightError
+    with pytest.raises(raised):
+        await use_case(community_id=_COMMUNITY, server_id=server_id)
+    cp.hydrate_refusal = None
+    store.in_flight = False
+
+
+@pytest.mark.parametrize(
+    "kept", ["timed_out", "session_ended", "busy", "upload_wait_ran_out"]
+)
+async def test_a_kept_start_retried_on_no_instance_keeps_an_operator_added_in_game(
+    kept: str,
+) -> None:
+    # A clean stop publishes an operator added in game, and nothing is owed. The
+    # next start does not learn what its hydrate did, so it keeps Worker A, where an
+    # older instance might run. None does: the reconciler's re-sent start hydrates
+    # the store's working set and launches it, operator included.
+    uow = _RollsBackRecords()
+    store = _UnsettledUploads()
+    cp = _UnansweredHydrateSets(store)
+    server = _server()
+    uow.servers.seed(server)
+    await _attach_at_rest(uow, store, server, GroupKind.OP, [_KEPT])
+    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    in_game = render_ops_json([_KEPT, _OPPED_IN_GAME])
+    cp.sets[_WORKER]["ops.json"] = json.dumps(in_game).encode()
+    await _stop(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    assert await uow.groups.list_sync_pending(server.id) == []
+    use_case = _start(uow, store, cp, clock=FakeClock(_NOW + dt.timedelta(minutes=1)))
+
+    await _start_kept_on_its_worker(kept, use_case, store, cp, server.id)
+    await use_case.redispatch_start(community_id=_COMMUNITY, server_id=server.id)
+
+    assert cp.dispatched[-2:] == [
+        ("hydrate", _WORKER, server.id),
+        ("start", _WORKER, server.id),
+    ]
+    assert json.loads(cp.launched[-1]["ops.json"]) == in_game
