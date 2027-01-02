@@ -1633,12 +1633,14 @@ Cases the marker does not cover:
   stand-in, or one holding only uploads of its own communities, and every check
   then passes against the stand-in.
 
-To hand a store to another database, or to settle a refusal: stop every API that
-uses the store, delete `mcsd-owner.json`, run the claim command above with the
-configuration of the API whose database should own it, and start that API. A
-start alone claims the store only for a database that has never had a marked
-store, and only if the sample shows the store to be its own. Its next passes
-reclaim everything in the store that its database does not name. A downgrade of
+To hand a store to another database, or to settle a refusal: stop every other
+API that uses the store, but keep the API whose database should own it running,
+since `docker compose exec` runs the claim command in its container. Start it if
+it is stopped: it serves while it refuses the store. Delete `mcsd-owner.json`,
+run the claim command above, and restart that API. Its next passes reclaim
+everything in the store that its database does not name. A start alone, without
+the claim command, claims the store only for a database that has never had a
+marked store, and only if the sample shows the store to be its own. A downgrade of
 migration `0045_installation` followed by an upgrade mints a new installation
 id, which the marker no longer names, and so does upgrading a dump taken before
 it; the passes then refuse until this reset.
