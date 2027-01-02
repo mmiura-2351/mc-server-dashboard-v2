@@ -1641,9 +1641,10 @@ MC Dashboard`).
   who no longer exists) and the operation by its audit label, or "Not
   recorded" when no origin was recorded. The hint is a list of three: each row
   is one change, with its time, who made it and the content from just before
-  it; rolling back to a row undoes that change and every later one; only the
-  most recent versions are kept, 10 by default, and who created the file, or
-  wrote the oldest kept content, is not shown (#4989). Each row's "Show
+  it, and while the server runs the history keeps only the content as of the
+  last snapshot; rolling back to a row undoes that change and every later one;
+  only the most recent versions are kept, 10 by default, and who created the
+  file, or wrote the oldest kept content, is not shown (#4989). Each row's "Show
   changes" opens a line diff from that version to the next newer one, or, on
   the newest row, to the current file the viewer holds. Its title states the
   range, "Changes from <this row's time> to <the next row's time>" or "… to
