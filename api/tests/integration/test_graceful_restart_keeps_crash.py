@@ -25,7 +25,6 @@ from contextlib import contextmanager
 import pytest
 from fastapi.testclient import TestClient
 from grpc import aio
-from grpc.aio._server import Server as ConcreteAioServer
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -59,14 +58,21 @@ def grpc_ports(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """The port each API process's control-plane listener bound, in order."""
 
     ports: list[int] = []
-    real_add = ConcreteAioServer.add_insecure_port
+    real_server = aio.server
 
-    def _spy(self: aio.Server, address: str) -> int:
-        port = int(real_add(self, address))
-        ports.append(port)
-        return port
+    def _spy_server(*args: object, **kwargs: object) -> aio.Server:
+        server = real_server(*args, **kwargs)
+        real_add = server.add_insecure_port
 
-    monkeypatch.setattr(ConcreteAioServer, "add_insecure_port", _spy)
+        def _spy(address: str) -> int:
+            port = int(real_add(address))
+            ports.append(port)
+            return port
+
+        monkeypatch.setattr(server, "add_insecure_port", _spy)
+        return server
+
+    monkeypatch.setattr(aio, "server", _spy_server)
     return ports
 
 

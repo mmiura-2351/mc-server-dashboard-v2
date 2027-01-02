@@ -278,8 +278,10 @@ The relay matches the token against its table of waiting player connections
 (consuming it — tokens are single-use), responds with `"OK\n"`, and starts the
 splice. Unknown, expired, or replayed tokens: the relay closes the connection
 without a response. Tunnel connections that send nothing within 5 s are
-dropped, as are ones that do not read the `"OK\n"` within 5 s or the replayed
-client bytes after it within another 5 s.
+dropped. The relay writes the `"OK\n"`, then the replayed client bytes, each
+under a 5 s write deadline, which drops a connection whose write blocks that
+long. A Worker that merely does not read is not dropped by them: on a fresh
+connection, writes this small complete into the socket's buffers at once.
 
 Idle policy: the splice enforces progress deadlines per direction — a 5-minute
 idle read timeout and a 1-minute write-stall timeout. If no bytes arrive
@@ -330,9 +332,11 @@ service RelayService {
   relay instance simply replaces the stored endpoint (last-writer-wins).
   A `Register` that changes the stored registration (the API process's first,
   or a new endpoint or CA) also makes the API send `OpenBedrockTunnel` for
-  every server observed running with a Bedrock port, those sent an open before
-  the change included, so a tunnel whose open a restarted API could not send
-  without an endpoint gets one (BEDROCK_TUNNEL.md Section 3). A failure there
+  every server observed running with a Bedrock port and a Geyser it loads,
+  those sent an open before the change included, so a tunnel whose open a
+  restarted API could not send without an endpoint gets one (BEDROCK_TUNNEL.md
+  Section 3). With the Bedrock gate off, it sends each of them
+  `CloseBedrockTunnel` instead. A failure there
   does not fail the `Register`. Later `Register` calls send the opens still
   missing since that change until all are sent, so a `Register` that fails or
   runs past its deadline, or an open that fails, delays them only to the

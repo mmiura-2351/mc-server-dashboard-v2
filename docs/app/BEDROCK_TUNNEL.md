@@ -154,8 +154,9 @@ the two that follow the restart:
 - **The resync comes first.** The API cannot open a tunnel then, as it has no
   relay endpoint yet. Each time the relay's `Register` changes the stored
   registration, the API sends the open of every server observed running with
-  a Bedrock port, those sent an open before the change included (RELAY.md
-  Section 6).
+  a Bedrock port and a Geyser it loads, those sent an open before the change
+  included (RELAY.md Section 6). With the Bedrock gate off, it sends each of
+  them a `CloseBedrockTunnel` instead.
 
 An `OpenBedrockTunnel` that differs from the Worker's tunnel only in its token
 replaces the token. A connected tunnel keeps its connection and its flows, so
@@ -243,8 +244,10 @@ see `proto/README.md`.
   message data. `TunnelHello` travels Worker -> relay; `TunnelHelloAck`
   travels relay -> Worker; this is the only exchange on the stream, and both
   sides close their side of the stream immediately after (see the proto file's
-  package doc comment for the full framing note, including the size cap and
-  read deadline the relay enforces pre-authentication).
+  package doc comment for the full framing note). Before authentication the
+  relay drops a connection whose frame declares more than 256 bytes, and gives
+  the Worker 5 s to send its `TunnelHello`
+  (`relay/internal/bedrock/handshake.go`).
 - **Rejection**: the relay writes a rejecting ack and then closes the QUIC
   connection. Implementation note: closing the connection immediately after
   writing races the ack's delivery (an in-flight CONNECTION_CLOSE can outrun
@@ -303,12 +306,16 @@ fragmented at all, so "conservative" is the only lever available.
   candidates, so this converges cleanly rather than forcing an arbitrary,
   off-menu size.
 - 1200 bytes (plus the 4-byte flow id, 1204 total) fits within `quic-go`'s
-  pre-path-MTU-discovery per-datagram limit (~1225 bytes measured on an IPv4
-  loopback connection), so `SendDatagram` does not return
-  `DatagramTooLargeError` even before Path MTU Discovery (RFC 8899, enabled
-  by default) has run its course on a fresh connection. On an IPv6
-  minimum-MTU (1280) path the margin is only a few bytes -- not comfortable
-  -- but a datagram that does not fit is refused at the sender and RakNet's
+  pre-path-MTU-discovery per-datagram limit (1243 bytes measured on an IPv4
+  loopback connection: its 1280-byte initial packet size less the 37 bytes
+  it reserves for the packet header and tag), so `SendDatagram` does not
+  return `DatagramTooLargeError` even before Path MTU Discovery (RFC 8899,
+  enabled by default) has run its course on a fresh connection. That holds
+  only while the local link carries a 1280-byte UDP payload. When it does
+  not, as on a link MTU of 1280, the first write at that size fails, `quic-go`
+  falls back to 1200-byte packets, and the limit before Path MTU Discovery is
+  1163 bytes, so a 1204-byte datagram does not fit. A datagram that does not
+  fit is refused at the sender and RakNet's
   probe-based discovery simply steps down to the next candidate, so the
   budget degrades gracefully rather than breaking. It is also under the
   ~1400-1480 byte usable MTU commonly left by VPNs, PPPoE, and mobile

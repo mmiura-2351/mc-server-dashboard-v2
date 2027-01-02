@@ -421,10 +421,13 @@ class ControlPlane(abc.ABC):
         degrade to "always hydrate, always wait the full grace".
 
         ``generation`` MUST NOT be newer than the working set the Worker actually
-        holds. Understating it only costs an unnecessary hydrate; overstating it makes
-        a later start skip a hydrate it needs and boot a stale/absent working set, a
-        world rollback. The bar for a caller is therefore not "the Worker probably holds
-        this" but "the API can PROVE the Worker holds at least this".
+        holds. Understating it makes a start hydrate when it need not, and the
+        hydrate replaces the scratch with the store's copy, so a scratch ahead of the
+        store (after a crash, or a stop whose final snapshot failed) loses the play
+        since that copy. Overstating it makes a later start skip a hydrate it needs
+        and boot a stale/absent working set, a world rollback. The bar for a caller
+        is therefore not "the Worker probably holds this" but "the API can PROVE
+        the Worker holds at least this".
 
         Two events clear that bar, and each proves retention differently:
 
