@@ -860,6 +860,37 @@ def test_forced_corrupt_restore_failing_after_publication_records_force_restore(
     assert recorder.events[0].target_type == ops.TARGET_BACKUP
 
 
+@pytest.mark.parametrize(
+    "cause",
+    [
+        WorkingSetSeedFailedError("x"),
+        PluginReconcileIncompleteError("x"),
+        PortRangeExhaustedError("x"),
+        PortAlreadyTakenError("uq_server_bedrock_port"),
+        RuntimeError("unmapped"),
+    ],
+    ids=["seed", "plugins", "port range", "port taken", "unmapped"],
+)
+def test_a_failure_after_an_unconfirmed_publish_answers_publish_unknown(
+    cause: Exception,
+) -> None:
+    # The store could not confirm its flip, so the backup may not be live: no step
+    # that fails after it may answer with a reason that says it was restored.
+    use_case = _FakeUseCase(
+        error=BackupRestoreIncompleteError(
+            "x", cause=cause, forced_corrupt_count=0, publication_unknown=True
+        )
+    )
+    recorder = RecordingAuditRecorder()
+    app = _app(member=True, allow=True, restore=use_case, recorder=recorder)
+    client = enter_client(TestClient(app, raise_server_exceptions=False))  # type: ignore[arg-type]
+    resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), f"/{uuid.uuid4()}/restore"))
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "publish_unknown"
+    assert [e.operation for e in recorder.events] == [ops.BACKUP_RESTORE]
+    assert recorder.events[0].outcome is Outcome.ERROR
+
+
 # The same identity through the real use case behind the route: a
 # failure injected at each step after a forced corrupt publish.
 
