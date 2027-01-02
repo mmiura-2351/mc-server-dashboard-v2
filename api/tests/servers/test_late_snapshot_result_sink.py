@@ -41,6 +41,7 @@ from mc_server_dashboard_api.servers.application.unannounced_refusals import (
 from mc_server_dashboard_api.servers.application.unrecorded_stops import (
     UnrecordedStops,
 )
+from mc_server_dashboard_api.servers.domain.bedrock_tunnel import NullBedrockTunnelSync
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -82,6 +83,7 @@ def _sink(
         stop_convergence=StopConvergenceGuard(),
         unrecorded_stops=unrecorded_stops or UnrecordedStops(),
         unannounced_refusals=unannounced_refusals or UnannouncedRefusals(),
+        bedrock_tunnel_sync=NullBedrockTunnelSync(),
     )
 
 
