@@ -849,7 +849,7 @@ def _plugin_manifest(
 # false before it. It takes an integer zero for false too, and SnakeYAML reads the
 # YAML 1.1 forms of one, such as ``00``, ``0x0`` or ``0b0``, as zero (``_YAML_ZERO``).
 _PAPER_FALSE = frozenset({"false", "f", "no", "n", "0", "off"})
-_YAML_ZERO = re.compile(r"[-+]?(?:0b_*0+[0_]*|0x_*0+[0_]*|0(?:_*0+[0_]*)?)")
+_YAML_ZERO = re.compile(r"[-+]?(?:0b_*0[0_]*|0x_*0[0_]*|0(?:_*0[0_]*)?)")
 
 
 def _paper_server_dependencies(
@@ -949,7 +949,7 @@ def _parse_plugin_yaml(
     descriptors use for the fields we read. Unquoted trailing ``# ...`` comments
     are stripped from scalar and list values. Within ``levels``, a value may also be
     a flow mapping such as ``{a: b}``, read one level deep, or be written on the
-    deeper lines below its key, and a block list's item may be a block mapping.
+    deeper lines below its key, and a block list's item may be a mapping too.
     Given ``anchors``, as a paper-plugin.yml is, a quoted key is read without its
     quotes, the anchor (``&name``) and tag (``!tag``) before a value are dropped,
     and each mapping with an anchor is kept in ``anchors`` under its name. Any other
@@ -1005,7 +1005,10 @@ def _yaml_mapping(
                     i += 1
                     item = nxt_stripped[2:].strip()
                     if not (levels and _opens_mapping(item)):
-                        items.append(_unquote(_strip_inline_comment(item)))
+                        item = _strip_inline_comment(item)
+                        items.append(
+                            _yaml_value(item, levels) if levels else _unquote(item)
+                        )
                         continue
                     # A block mapping: the item's own line and the deeper ones below.
                     start = i
