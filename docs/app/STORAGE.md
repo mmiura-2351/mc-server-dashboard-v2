@@ -448,9 +448,9 @@ pooled after the listing is not in the pass. One the listing shows older than th
 window is judged by that time even when a start pools it again during the pass:
 on fs and remote-fs the put replaces the file, restarting its time after the
 listing read it, and on the object backend the put skips the upload, so the time
-does not change. Such a JAR is kept only by the re-check of the live references
-immediately before its delete, which sees a row committed by then and none
-committed later.
+does not change. Such a JAR is kept only when its row has committed by the time
+the pass re-checks the live references, immediately before its delete. Otherwise
+it is deleted, even under a start that has not committed its row yet.
 
 *Record and failures* (issue #3871). The JAR-pool GC, the plugin-cache GC and the
 resource-pack GC (Section 4.3) run a pass the same way:

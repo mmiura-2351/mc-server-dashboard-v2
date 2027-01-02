@@ -15,8 +15,9 @@ is less than :data:`GC_SAFETY_WINDOW` old; one hour is far more than a normal
 install needs. A blob first stored after the listing is not in the pass. One the
 listing shows older than the window is judged by that time even when an install
 reuses it, or writes it again (``rewrite``), during the pass. Such a blob is kept
-only by the re-read of the references immediately before its delete, which sees a
-row committed by then and none committed later.
+only when its row has committed by the time the pass re-reads the references,
+immediately before its delete. Otherwise it is deleted, even under an install that
+has not committed its row yet.
 
 **Ownership.** The reference model holds only if the bucket belongs to this
 database: in a bucket another database also uses, that database's blobs are named
