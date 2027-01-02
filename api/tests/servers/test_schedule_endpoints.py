@@ -3,10 +3,10 @@
 The HTTP boundary is exercised in-process via FastAPI's TestClient. Most tests
 fake the use cases (NFR-TEST-1, no database) to verify the two-layer gate wiring
 (non-member -> 404, read-without-permission -> 403) and the domain-error -> HTTP
-mappings. A second group wires the *real* create
-use case against an in-memory unit of work and a keyed permission checker to prove
-the two-layer write gate end-to-end: ``schedule:manage`` without the action's own
-permission is a 403 (anti-escalation).
+mappings. A second group wires the *real* create,
+update and delete use cases against an in-memory unit of work and a keyed permission
+checker to prove the two-layer write gate end-to-end: ``schedule:manage`` without the
+action's own permission is a 403 (anti-escalation).
 """
 
 from __future__ import annotations
@@ -49,7 +49,9 @@ from mc_server_dashboard_api.servers.adapters.cronsim_next_run_calculator import
 )
 from mc_server_dashboard_api.servers.application.schedules import (
     CreateSchedule,
+    DeleteSchedule,
     PreviewSchedule,
+    UpdateSchedule,
 )
 from mc_server_dashboard_api.servers.domain.control_plane import (
     MAX_CONSOLE_LINE_BYTES,
@@ -492,14 +494,21 @@ def _server(community: uuid.UUID, server: uuid.UUID) -> Server:
     )
 
 
-def _real_create_app(*, allowed: set[str]) -> tuple[FastAPI, uuid.UUID, uuid.UUID]:
+def _real_write_app(
+    *, allowed: set[str]
+) -> tuple[FastAPI, uuid.UUID, uuid.UUID, uuid.UUID]:
+    """The real write use cases, over a server that has a command schedule."""
+
     community = uuid.uuid4()
     server = uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community, server))
-    real = CreateSchedule(
-        uow=uow, clock=FakeClock(_NOW), calculator=CronsimNextRunCalculator()
-    )
+    schedule = replace(_schedule(server), action=ScheduleAction.COMMAND, command="say")
+    uow.schedules.seed(schedule)
+    clock, calculator = FakeClock(_NOW), CronsimNextRunCalculator()
+    create = CreateSchedule(uow=uow, clock=clock, calculator=calculator)
+    update = UpdateSchedule(uow=uow, clock=clock, calculator=calculator)
+    delete = DeleteSchedule(uow=uow)
     app = _shared_app
     app.dependency_overrides.clear()
     app.dependency_overrides[get_current_user] = lambda: make_user()
@@ -507,28 +516,40 @@ def _real_create_app(*, allowed: set[str]) -> tuple[FastAPI, uuid.UUID, uuid.UUI
         member=True
     )
     app.dependency_overrides[get_permission_checker] = lambda: _KeyedChecker(allowed)
-    app.dependency_overrides[get_create_schedule] = lambda: real
-    return app, community, server
+    app.dependency_overrides[get_create_schedule] = lambda: create
+    app.dependency_overrides[get_update_schedule] = lambda: update
+    app.dependency_overrides[get_delete_schedule] = lambda: delete
+    return app, community, server, schedule.id.value
 
 
-def test_manage_without_server_command_cannot_create_command_schedule() -> None:
-    app, community, server = _real_create_app(allowed={"schedule:manage"})
+@pytest.mark.parametrize("method", ["POST", "PATCH", "DELETE"])
+def test_manage_without_server_command_cannot_write_a_command_schedule(
+    method: str,
+) -> None:
+    app, community, server, schedule = _real_write_app(allowed={"schedule:manage"})
     client = _client(app)
-    resp = client.post(
-        _url(community, server),
-        json={
-            "name": "broadcast",
-            "action": "command",
-            "command": "say hi",
-            "interval_seconds": 3600,
-        },
-    )
+    if method == "POST":
+        resp = client.post(
+            _url(community, server),
+            json={
+                "name": "broadcast",
+                "action": "command",
+                "command": "say hi",
+                "interval_seconds": 3600,
+            },
+        )
+    else:
+        resp = client.request(
+            method,
+            _url(community, server, schedule=schedule),
+            json={"name": "renamed"} if method == "PATCH" else None,
+        )
     assert resp.status_code == 403
     assert resp.json()["permission"] == "server:command"
 
 
 def test_full_authorization_creates_command_schedule() -> None:
-    app, community, server = _real_create_app(
+    app, community, server, _ = _real_write_app(
         allowed={"schedule:manage", "server:command"}
     )
     client = _client(app)

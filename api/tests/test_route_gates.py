@@ -6,11 +6,12 @@ route the callers its gate must refuse, with fakes for the token check, the
 membership and the permissions:
 
 - no token: 401;
-- for a route that asks a permission: a member without it gets 403, and the checker
-  is asked for that code and no other; a non-member gets 404, platform admin or not,
-  except where a platform admin passes by design (community delete);
-- for a route whose use case asks the permission: a non-member gets 404, platform
-  admin or not;
+- for a route that asks a permission: a non-member gets 404 from the membership
+  check, platform admin or not, except where a platform admin passes by design
+  (community delete); a member gets 403 once the checker refuses that code, and the
+  checker is asked for no other;
+- for a route whose use case asks the permission: a non-member gets 404 from the
+  membership check, platform admin or not;
 - for a platform-admin route, or one that needs ``server:update`` in some community:
   an ordinary user gets 403.
 
@@ -70,6 +71,8 @@ class _Gate(enum.Enum):
     MEMBER = "a member; the use case asks for the permission"
     WORKER = "the Worker credential"
 
+
+_MEMBERSHIP = "membership"
 
 _C = "/communities/{community_id}"
 _S = _C + "/servers/{server_id}"
@@ -256,8 +259,9 @@ _GATES: dict[tuple[str, str], _Asks | _Gate] = {
 class _Caller:
     """Fakes for the token check, the membership and the permissions.
 
-    A test sets who the caller is between requests. The checker refuses every
-    permission and records the codes it was asked for.
+    Each request says who the caller is. The checker refuses every permission.
+    ``asked`` holds what the last request asked: ``_MEMBERSHIP`` for the membership,
+    and each permission code the checker was asked for.
     """
 
     def __init__(self, app: FastAPI) -> None:
@@ -273,6 +277,7 @@ class _Caller:
             async def is_member(
                 self, *, user_id: UserId, community_id: CommunityId
             ) -> bool:
+                caller.asked.append(_MEMBERSHIP)
                 return caller.member
 
         class Checker(PermissionChecker):
@@ -296,7 +301,7 @@ class _Caller:
         member: bool = False,
         admin: bool = False,
     ) -> Response:
-        self.member, self.admin = member, admin
+        self.member, self.admin, self.asked = member, admin, []
         method, path = route
         url = "/api" + re.sub(r"{[^}]+}", lambda _: str(uuid.uuid4()), path)
         headers = {"Authorization": "Bearer token"} if token else {}
@@ -327,9 +332,10 @@ def test_the_route_refuses_whom_its_gate_refuses(
     if gate in (_Gate.ADMIN, _Gate.SERVER_UPDATER):
         assert caller.request(route).status_code == 403
     if isinstance(gate, _Asks) or gate is _Gate.MEMBER:
-        assert caller.request(route).status_code == 404
-        if not (isinstance(gate, _Asks) and gate.admin_passes):
-            assert caller.request(route, admin=True).status_code == 404
+        admin_passes = isinstance(gate, _Asks) and gate.admin_passes
+        for admin in [False] if admin_passes else [False, True]:
+            assert caller.request(route, admin=admin).status_code == 404
+            assert caller.asked == [_MEMBERSHIP]
     if isinstance(gate, _Asks):
         assert caller.request(route, member=True).status_code == 403
-        assert caller.asked == [gate.code]
+        assert caller.asked == [_MEMBERSHIP, gate.code]
