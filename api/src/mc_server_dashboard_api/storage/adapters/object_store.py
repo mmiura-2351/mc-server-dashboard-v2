@@ -2805,9 +2805,9 @@ class ObjectStorage(Storage):
             # without its version (Section 5).
             await client.delete_object(versions + pending + VERSION_ORIGIN_SUFFIX)
             await client.delete_object(versions + pending)
-        # The mark moves on only once the pending version is gone, so a capture
-        # that fails at the compare or the removal leaves it to the next one; and
-        # before the copy, so a copy that lands but reports a failure is marked.
+        # The mark moves on only after the compare and any removal, so a capture
+        # that fails at either leaves it to the next one; and before the copy, so
+        # a copy that lands but reports a failure is marked.
         version_id = _new_version_id()
         self._pending_versions[versions] = version_id
         await self._capture_version(

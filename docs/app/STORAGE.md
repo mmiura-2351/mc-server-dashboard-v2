@@ -2524,21 +2524,21 @@ the next capture of the file finds a mark only after an edit that failed, even
 one whose copy landed but reported a failure. When that version is still the
 newest and the file still equals it, that edit changed nothing and the version
 records no change: the capture removes it (the origin first, as the prune does)
-before it keeps its own. The mark moves to the new version only once the old
-one is gone, so a capture that fails at the compare or the removal leaves the
-mark to the next one; a mark whose copy never landed names no version, and the
-next capture removes none. However often an edit fails that way, the edit that
-lands leaves the ring that a single edit leaves, with its own id, and so its
-date, and its origin. Until then the failed edit's version lists like any
-other, with that edit's origin. A rollback to it changes nothing in the file;
-if that rollback fails, its repeat finds the version replaced and answers a
-miss. Every other version records a change that landed and stays, even when the
-file equals it, as after a delete undone by a rollback or a write of the same
-bytes. An edit that failed after its change landed, as at a failed pointer
-rewrite or a lost answer, keeps its mark, and its version still stays: after a
-write the file no longer equals it, and after a delete the file is missing, so
-the next edit of it captures nothing, and an edit that captures nothing (the
-file is missing, a link, or `keep_version=False`) drops the file's mark. Only a
+before it keeps its own. The mark moves to the new version only after the
+compare and any removal, so a capture that fails at either leaves the mark to
+the next one; a mark whose copy never landed names no version, and the next
+capture removes none. However often an edit fails that way, the edit that lands
+leaves the ring that a single edit leaves, with its own id, and so its date,
+and its origin. Until then the failed edit's version lists like any other, with
+that edit's origin. A rollback to it changes nothing in the file; if that
+rollback fails, its repeat finds the version replaced and answers a miss. Every
+other version records a change that landed and stays, even when the file equals
+it, as after a delete undone by a rollback or a write of the same bytes. An
+edit that failed after its change landed, as at a failed pointer rewrite or a
+lost answer, keeps its mark, and its version still stays: after a write the
+file no longer equals it, and after a delete the file is missing, so the next
+edit of it captures nothing, and an edit that captures nothing (the file is
+missing, a link, or `keep_version=False`) drops the file's mark. Only a
 restore, a snapshot commit or a rename that brings that content back before the
 next capture lets the capture remove it. The repeat of such a write keeps the
 new content as a version too, which evicts one more of the oldest versions than
