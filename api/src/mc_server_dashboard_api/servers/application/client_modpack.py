@@ -5,6 +5,12 @@ Players only need the *client* mods of a server's set. These read-only use cases
 enabled plugins whose side is ``client`` or ``both``,
 :class:`DownloadClientModpack` streams their cached jars as a single zip, and
 :class:`DownloadClientMrpack` as a Modrinth modpack.
+
+The two downloads refuse a server that owes the steps of a restore or a plugin change
+(:func:`~.unfinished.unfinished`): until those run, its rows can still name the mods
+from before the change. A start and an export run such steps first; the downloads do
+not, and raise :class:`WorkingSetSeedFailedError`, as a start that could not run them
+does.
 """
 
 from __future__ import annotations
@@ -24,11 +30,16 @@ from mc_server_dashboard_api.servers.application.mrpack import (
     LOADER_IDS,
     write_client_pack,
 )
+from mc_server_dashboard_api.servers.application.unfinished import (
+    Unfinished,
+    unfinished,
+)
 from mc_server_dashboard_api.servers.domain.catalog_provider import CatalogProvider
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     UnsupportedPluginServerTypeError,
+    WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.loader_versions import LoaderVersions
 from mc_server_dashboard_api.servers.domain.plugin import (
@@ -56,6 +67,15 @@ async def _client_mods(
     return server, [p for p in plugins if _is_client_mod(p)]
 
 
+async def _downloadable_client_mods(
+    uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
+) -> tuple[Server, list[ServerPlugin]]:
+    server, mods = await _client_mods(uow, community_id, server_id)
+    if await unfinished(uow, server) is Unfinished.STEPS:
+        raise WorkingSetSeedFailedError(str(server_id.value), committed=False)
+    return server, mods
+
+
 @dataclass(frozen=True)
 class ListClientMods:
     """List a server's enabled client-relevant plugins (``plugin:read``)."""
@@ -81,7 +101,7 @@ class DownloadClientModpack:
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> AsyncIterator[bytes]:
         async with self.uow:
-            _, mods = await _client_mods(self.uow, community_id, server_id)
+            _, mods = await _downloadable_client_mods(self.uow, community_id, server_id)
         return stream_client_modpack(self.cache, mods)
 
 
@@ -122,7 +142,9 @@ class DownloadClientMrpack:
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> ClientMrpack:
         async with self.uow:
-            server, mods = await _client_mods(self.uow, community_id, server_id)
+            server, mods = await _downloadable_client_mods(
+                self.uow, community_id, server_id
+            )
         if server.server_type not in LOADER_IDS:
             raise UnsupportedPluginServerTypeError(server.server_type.value)
         return ClientMrpack(

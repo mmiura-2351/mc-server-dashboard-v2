@@ -509,6 +509,25 @@ def test_a_409_names_every_mod_whose_jar_is_missing(download: str) -> None:
     ]
 
 
+@pytest.mark.parametrize("download", ["mrpack", "download"])
+def test_a_download_is_refused_while_a_restore_owes_its_steps(download: str) -> None:
+    # Until the restore's steps run, the rows can still be the mods from before it.
+    env = _env()
+    _mod(env, 1, "mod.jar", b"mod-bytes", side="both")
+    env.uow.servers.by_id[env.server.id].restore_incomplete = True
+    modpack = DownloadClientModpack(uow=env.uow, cache=env.cache)
+    _shared_app.dependency_overrides[get_download_client_modpack] = lambda: modpack
+    client = _client(env)
+    url = env.url.replace("mrpack", download)
+
+    resp = client.get(url)
+    probed = client.head(url)
+
+    assert resp.status_code == probed.status_code == 503
+    assert resp.json()["reason"] == "seed_failed"
+    assert env.cache.opens == []
+
+
 def test_head_answers_the_gets_headers_and_calls_nothing() -> None:
     served_env = _env()
     _mod(served_env, 1, "own.jar", b"own-bytes", side="client")
