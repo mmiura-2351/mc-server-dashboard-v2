@@ -1636,10 +1636,14 @@ class FsStorage(Storage):
     ) -> SnapshotHandle:
         transfer_id = uuid.uuid4().hex
         staging = self._staging_dir(community_id, server_id, transfer_id)
-        await asyncio.to_thread(staging.mkdir, parents=True, exist_ok=False)
-        # Pin the staging dir so a concurrent sweep skips it until commit/abort
-        # releases it.
+        # Pin the staging dir before it exists, since the sweep removes every
+        # unpinned ``incoming/`` entry; commit/abort releases it.
         self._register_staging(staging)
+        try:
+            await asyncio.to_thread(staging.mkdir, parents=True, exist_ok=False)
+        except BaseException:
+            self._release_staging(staging)
+            raise
         return _FsSnapshotHandle(community_id, server_id, transfer_id)
 
     def _staging_dir(
@@ -2413,11 +2417,12 @@ class FsStorage(Storage):
             / "incoming"
             / f"restore-{key.value}-{uuid.uuid4().hex}"
         )
-        await asyncio.to_thread(staging.mkdir, parents=True, exist_ok=False)
         # A restore stages under incoming/ exactly like a snapshot, so pin it with
-        # the same active-staging lease for the life of the operation.
+        # the same active-staging lease, before it exists, for the life of the
+        # operation.
         self._register_staging(staging)
         try:
+            await asyncio.to_thread(staging.mkdir, parents=True, exist_ok=False)
             dropped = await self._run_on_staging(
                 staging, _extract_tar_gz_into, archive, staging, self._max_restore_bytes
             )
@@ -3126,9 +3131,9 @@ class FsStorage(Storage):
         """
 
         staging = self._staging_dir(community_id, server_id, uuid.uuid4().hex)
-        staging.mkdir(parents=True, exist_ok=False)
         self._register_staging(staging)
         try:
+            staging.mkdir(parents=True, exist_ok=False)
             target = staging.joinpath(*rel_path.parts)
             target.parent.mkdir(parents=True, exist_ok=True)
             self._atomic_write(community_id, server_id, target, data)
