@@ -2933,7 +2933,7 @@ export interface paths {
          *     Not a ``/stop`` parameter: ``force`` only cuts the shutdown short (it skips the
          *     flush and the RCON stop), while this gives up the progression since the last
          *     snapshot, so it has its own route, audit operation and confirmation. It sends the
-         *     Worker nothing.
+         *     Worker nothing but the close of the server's Bedrock tunnel, as every release does.
          */
         post: operations["release_server_without_snapshot_api_communities__community_id__servers__server_id__release_without_snapshot_post"];
         delete?: never;

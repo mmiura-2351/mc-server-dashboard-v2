@@ -3108,6 +3108,15 @@ class StopServer:
         if cleared:
             _reflect_release(server, snapshot)
             self.unannounced_refusals.forget(server_id)
+            # Close the Bedrock tunnel with the release. The stop closed it already
+            # when its own write landed, but a later-stamped report, such as the
+            # unknown written when the Worker's session ended, may have won over it.
+            await self.bedrock_tunnel_sync.sync_observed(
+                server_id=server_id,
+                worker_id=worker_id,
+                bedrock_port=server.bedrock_port,
+                running=False,
+            )
 
     async def _final_snapshot(
         self, *, server: Server, worker_id: WorkerId
@@ -4281,6 +4290,13 @@ class StopServer:
         if not cleared:
             return
         self.unannounced_refusals.forget(server_id)
+        # Close the Bedrock tunnel with the release, as every release does.
+        await self.bedrock_tunnel_sync.sync_observed(
+            server_id=server_id,
+            worker_id=worker_id,
+            bedrock_port=server.bedrock_port,
+            running=False,
+        )
         if outcome.success:
             # The publish removed the Worker's scratch, so the held entry from before
             # it names a tree that is gone. Not on a row found released: the server

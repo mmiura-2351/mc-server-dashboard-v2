@@ -79,9 +79,23 @@ from mc_server_dashboard_api.servers.adapters.unit_of_work import (
 )
 from mc_server_dashboard_api.servers.application.lifecycle import StopServer
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
+from mc_server_dashboard_api.servers.application.release_held_server import (
+    ReleaseHeldServer,
+)
+from mc_server_dashboard_api.servers.application.stop_convergence import (
+    StopConvergenceGuard,
+)
+from mc_server_dashboard_api.servers.application.unannounced_refusals import (
+    UnannouncedRefusals,
+)
 from mc_server_dashboard_api.servers.domain.clock import Clock
-from mc_server_dashboard_api.servers.domain.control_plane import WorkerUnavailableError
+from mc_server_dashboard_api.servers.domain.control_plane import (
+    CommandOutcome,
+    CommandStatus,
+    WorkerUnavailableError,
+)
 from mc_server_dashboard_api.servers.domain.entities import Server
+from mc_server_dashboard_api.servers.domain.errors import CommandDispatchError
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
@@ -93,6 +107,7 @@ from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
+    ObservedState,
     ServerId,
     WorkerId,
 )
@@ -438,6 +453,108 @@ async def test_stop_releasing_from_a_disconnected_worker_invalidates_token(
     released = await stop(community_id=row.community_id, server_id=server_id)
 
     assert released.assigned_worker_id is None
+    assert not harness.bedrock_tunnel_table.validate(
+        server_id=str(server_id.value), bedrock_port=_BEDROCK_PORT, token=token
+    )
+
+
+async def test_releasing_a_held_server_invalidates_token(engine: AsyncEngine) -> None:
+    # The Worker's session ends while the server runs. Once back, it refuses the
+    # stop over a leftover container, so the server stays held until an operator
+    # releases it without its final snapshot.
+    worker_id = uuid.uuid4()
+    server_id = await _create_running_server(
+        engine, bedrock_port=_BEDROCK_PORT, worker_id=worker_id
+    )
+    await _add_plugin(engine, _geyser_plugin(server_id, enabled=True))
+    harness = _Harness(engine, worker_id=worker_id)
+    await harness.record(server_id=server_id, state="running")
+    token = (await harness.queue.get()).api_command.open_bedrock_tunnel.token
+    await harness.sink.mark_worker_servers_unknown(worker_id=str(worker_id))
+    factory = create_session_factory(engine)
+    async with ServersUnitOfWork(factory) as uow:
+        row = await uow.servers.get_by_id(server_id)
+    assert row is not None
+    stop_convergence = StopConvergenceGuard()
+    unannounced_refusals = UnannouncedRefusals()
+    stop = StopServer(
+        uow=ServersUnitOfWork(factory, InProcessRealTimeEvents()),
+        control_plane=FakeControlPlane(
+            outcomes={
+                "stop": CommandOutcome(
+                    status=CommandStatus.UNAVAILABLE, message="leftover"
+                )
+            }
+        ),
+        clock=harness.clock,
+        store_generation=FakeStoreGenerationReader(),
+        bedrock_tunnel_sync=harness.syncer,
+        stop_convergence=stop_convergence,
+        unannounced_refusals=unannounced_refusals,
+    )
+    with pytest.raises(CommandDispatchError):
+        await stop(community_id=row.community_id, server_id=server_id)
+    release = ReleaseHeldServer(
+        uow=ServersUnitOfWork(factory, InProcessRealTimeEvents()),
+        stop_convergence=stop_convergence,
+        unannounced_refusals=unannounced_refusals,
+        store_generation=FakeStoreGenerationReader(),
+        bedrock_tunnel_sync=harness.syncer,
+    )
+
+    released = await release(community_id=row.community_id, server_id=server_id)
+
+    assert released.assigned_worker_id is None
+    assert not harness.bedrock_tunnel_table.validate(
+        server_id=str(server_id.value), bedrock_port=_BEDROCK_PORT, token=token
+    )
+
+
+async def test_a_confirmed_stop_whose_stopped_write_lost_invalidates_token(
+    engine: AsyncEngine,
+) -> None:
+    # The Worker's session ends and comes back between its answer to the stop and
+    # the final snapshot, and its stopped report is lost. The unknown written at the
+    # session's end is stamped later than the stop's own stopped, which then does not
+    # land, so only the release after the final snapshot can close the tunnel.
+    worker_id = uuid.uuid4()
+    server_id = await _create_running_server(
+        engine, bedrock_port=_BEDROCK_PORT, worker_id=worker_id
+    )
+    await _add_plugin(engine, _geyser_plugin(server_id, enabled=True))
+    harness = _Harness(engine, worker_id=worker_id)
+    await harness.record(server_id=server_id, state="running")
+    token = (await harness.queue.get()).api_command.open_bedrock_tunnel.token
+    factory = create_session_factory(engine)
+    async with ServersUnitOfWork(factory) as uow:
+        row = await uow.servers.get_by_id(server_id)
+    assert row is not None
+
+    class _SessionEndsAfterTheStop(FakeControlPlane):
+        async def stop(self, **kwargs: Any) -> CommandOutcome:
+            await super().stop(**kwargs)
+            answered_at = harness.clock.now()
+            await harness.sink.mark_worker_servers_unknown(
+                worker_id=str(worker_id),
+                observed_at=answered_at + dt.timedelta(seconds=1),
+            )
+            return CommandOutcome(status=CommandStatus.OK, answered_at=answered_at)
+
+    stop = StopServer(
+        uow=ServersUnitOfWork(factory, InProcessRealTimeEvents()),
+        control_plane=_SessionEndsAfterTheStop(),
+        clock=harness.clock,
+        store_generation=FakeStoreGenerationReader(),
+        bedrock_tunnel_sync=harness.syncer,
+    )
+
+    await stop(community_id=row.community_id, server_id=server_id)
+
+    async with ServersUnitOfWork(factory) as uow:
+        released = await uow.servers.get_by_id(server_id)
+    assert released is not None
+    assert released.assigned_worker_id is None
+    assert released.observed_state is ObservedState.UNKNOWN
     assert not harness.bedrock_tunnel_table.validate(
         server_id=str(server_id.value), bedrock_port=_BEDROCK_PORT, token=token
     )

@@ -63,6 +63,7 @@ from mc_server_dashboard_api.servers.application.unannounced_refusals import (
 from mc_server_dashboard_api.servers.application.unrecorded_stops import (
     UnrecordedStops,
 )
+from mc_server_dashboard_api.servers.domain.bedrock_tunnel import NullBedrockTunnelSync
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
@@ -425,6 +426,7 @@ async def test_a_late_snapshot_release_whose_commit_answer_was_lost_is_announced
                 unrecorded_stops=UnrecordedStops(),
                 unannounced_refusals=UnannouncedRefusals(),
                 real_time_events=world.bus,
+                bedrock_tunnel_sync=NullBedrockTunnelSync(),
             )
         )
         h = _Harness(
@@ -509,6 +511,7 @@ async def test_a_retry_that_makes_the_release_publishes_one_frame(
         unrecorded_stops=UnrecordedStops(),
         unannounced_refusals=UnannouncedRefusals(),
         real_time_events=world.bus,
+        bedrock_tunnel_sync=NullBedrockTunnelSync(),
     )
     watching = world.watch(server)
 
@@ -549,6 +552,7 @@ async def test_a_retry_leaves_a_row_another_worker_holds(
         unrecorded_stops=UnrecordedStops(),
         unannounced_refusals=UnannouncedRefusals(),
         real_time_events=world.bus,
+        bedrock_tunnel_sync=NullBedrockTunnelSync(),
     )
     watching = world.watch(server)
 
@@ -582,6 +586,7 @@ def _late_sink(world: _World) -> ServersLateSnapshotResultSink:  # noqa: F811
         unrecorded_stops=UnrecordedStops(),
         unannounced_refusals=UnannouncedRefusals(),
         real_time_events=world.bus,
+        bedrock_tunnel_sync=NullBedrockTunnelSync(),
     )
 
 
@@ -628,6 +633,7 @@ async def test_a_late_refusal_whose_commit_answer_was_lost_is_announced(
                 unrecorded_stops=UnrecordedStops(),
                 unannounced_refusals=UnannouncedRefusals(),
                 real_time_events=world.bus,
+                bedrock_tunnel_sync=NullBedrockTunnelSync(),
             )
         )
         h = _Harness(
