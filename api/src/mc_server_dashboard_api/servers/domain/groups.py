@@ -205,6 +205,25 @@ class PendingGroupSync:
     token: uuid.UUID
 
 
+@dataclass(frozen=True)
+class UnpublishedGroupFile:
+    """A launch wrote the server's ``kind`` file into a Worker's working set only.
+
+    Recorded once the Worker answers that a launch carrying the file succeeded:
+    a restart, or the reconciler's re-dispatch. The store gets the file only with
+    a snapshot of that working set, so until one publishes, every launch carries
+    the file again, over whatever working set it runs.
+
+    ``token`` changes every time the record is made again, so a snapshot of a
+    running server clears only the record it read before it was taken: a launch
+    since may have written the file into a working set that snapshot did not
+    capture.
+    """
+
+    kind: GroupKind
+    token: uuid.UUID
+
+
 def merge_players(groups: list[PlayerGroup]) -> list[Player]:
     """Union-merge the players of ``groups``, deterministically ordered by uuid.
 

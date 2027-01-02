@@ -2356,6 +2356,32 @@ class GroupRepositoryContract:
         assert [p.kind for p in remaining] == [GroupKind.OP]
         assert remaining != read
 
+    async def test_unpublished_files_clear_only_as_read(
+        self,
+        group_repository_harness: RepositoryHarness[GroupRepository],
+        contract_server_id: ServerId,
+    ) -> None:
+        async with group_repository_harness.open() as tx:
+            await tx.repository.mark_unpublished(
+                contract_server_id, [GroupKind.WHITELIST, GroupKind.OP]
+            )
+            await tx.commit()
+        async with group_repository_harness.open() as tx:
+            read = await tx.repository.list_unpublished(contract_server_id)
+            other = await tx.repository.list_unpublished(ServerId(uuid.uuid4()))
+        assert [r.kind for r in read] == [GroupKind.OP, GroupKind.WHITELIST]
+        assert other == []
+        async with group_repository_harness.open() as tx:
+            await tx.repository.mark_unpublished(contract_server_id, [GroupKind.OP])
+            await tx.commit()
+        async with group_repository_harness.open() as tx:
+            await tx.repository.clear_unpublished(contract_server_id, read)
+            await tx.commit()
+        async with group_repository_harness.open() as tx:
+            remaining = await tx.repository.list_unpublished(contract_server_id)
+        assert [r.kind for r in remaining] == [GroupKind.OP]
+        assert remaining != read[:1]
+
 
 class ScheduleRepositoryContract:
     async def test_add_update_and_readers_detach_rows(

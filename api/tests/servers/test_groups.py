@@ -364,7 +364,7 @@ async def test_regenerate_writes_the_current_union_of_each_owed_kind() -> None:
         community_id=_COMMUNITY, group_id=group.id, player_uuid=pid
     )
 
-    applied, _ = await regenerate_pending_group_files(
+    owed = await regenerate_pending_group_files(
         uow, fs, community_id=_COMMUNITY, server_id=server.id
     )
 
@@ -372,7 +372,7 @@ async def test_regenerate_writes_the_current_union_of_each_owed_kind() -> None:
     # Nothing is owed for the whitelist, so the file nobody manages through a
     # group is left exactly as it is.
     assert fs.files["whitelist.json"] == b'[{"uuid": "hand-managed"}]'
-    assert applied == await uow.groups.list_sync_pending(server.id)
+    assert owed.marks == await uow.groups.list_sync_pending(server.id)
 
 
 async def test_regenerate_covers_a_group_deleted_while_running() -> None:
@@ -417,11 +417,11 @@ async def test_regenerate_with_nothing_owed_touches_no_file() -> None:
     uow.servers.seed(server)
     fs = FakeFileStore()
 
-    applied, _ = await regenerate_pending_group_files(
+    owed = await regenerate_pending_group_files(
         uow, fs, community_id=_COMMUNITY, server_id=server.id
     )
 
-    assert applied == []
+    assert owed.marks == []
     assert fs.files == {}
 
 

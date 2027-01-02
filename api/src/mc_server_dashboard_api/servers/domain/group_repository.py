@@ -10,6 +10,7 @@ attachments are the many-to-many join between groups and servers. Lookups return
 from __future__ import annotations
 
 import abc
+from collections.abc import Iterable
 
 from mc_server_dashboard_api.servers.domain.groups import (
     GroupId,
@@ -17,6 +18,7 @@ from mc_server_dashboard_api.servers.domain.groups import (
     GroupName,
     PendingGroupSync,
     PlayerGroup,
+    UnpublishedGroupFile,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 
@@ -189,3 +191,29 @@ class GroupRepository(abc.ABC):
         A mark recorded again since ``applied`` was read is left in place: the
         change behind it may not be in the file the caller regenerated.
         """
+
+    @abc.abstractmethod
+    async def mark_unpublished(
+        self, server_id: ServerId, kinds: Iterable[GroupKind]
+    ) -> None:
+        """Record that a launch wrote each ``kind`` file into a Worker's set only.
+
+        One record per ``(server, kind)``; recording it again gives it a fresh
+        token, so :meth:`clear_unpublished` called with a token read earlier leaves
+        it standing. A server that no longer exists is skipped. The server row is
+        locked ``FOR KEY SHARE`` until this transaction ends, as
+        :meth:`mark_sync_pending` locks it.
+        """
+
+    @abc.abstractmethod
+    async def list_unpublished(self, server_id: ServerId) -> list[UnpublishedGroupFile]:
+        """Return the files ``server_id``'s launches wrote that no snapshot published.
+
+        Ordered by kind.
+        """
+
+    @abc.abstractmethod
+    async def clear_unpublished(
+        self, server_id: ServerId, published: list[UnpublishedGroupFile]
+    ) -> None:
+        """Clear the records in ``published`` that still carry the token it names."""

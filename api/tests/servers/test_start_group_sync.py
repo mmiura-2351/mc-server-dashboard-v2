@@ -259,9 +259,10 @@ async def test_start_removes_an_operator_removed_while_the_server_ran() -> None:
         ("hydrate", _WORKER, server.id),
         ("start", _WORKER, server.id),
     ]
-    # The store write applied it, and the hydrate delivers it: the start carries
-    # nothing for the Worker to write.
-    assert cp.start_edits == [()]
+    # The store write applied it, and the hydrate delivers it. The start carries
+    # it too, as it carries every owed file.
+    [edits] = cp.start_edits
+    assert _owed_ops(edits) == []
     assert await uow.groups.list_sync_pending(server.id) == []
 
 
@@ -494,7 +495,8 @@ async def test_place_and_start_applies_owed_files_before_it_hydrates() -> None:
         ("hydrate", _WORKER, server.id),
         ("start", _WORKER, server.id),
     ]
-    assert cp.start_edits == [()]
+    [edits] = cp.start_edits
+    assert _owed_ops(edits) == []
     assert await uow.groups.list_sync_pending(server.id) == []
 
 
