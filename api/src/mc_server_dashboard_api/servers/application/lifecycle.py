@@ -1765,9 +1765,12 @@ class StartServer:
             # holds an older copy of each unpublished player file: until a launch
             # carrying them succeeds, no Worker's set is known to hold them. Named
             # before the hydrate is sent, so one whose answer is lost still counts.
-            async with self.uow:
-                await self.uow.groups.release_unpublished(server_id)
-                await self.uow.commit()
+            # Only a launch's success records one, and no other launch of the server
+            # runs meanwhile, so a launch that read none has none to name.
+            if owed.unpublished:
+                async with self.uow:
+                    await self.uow.groups.release_unpublished(server_id)
+                    await self.uow.commit()
             if dispatch is not None:
                 dispatch.hydrate_sent = True
             hydrate = await self.control_plane.hydrate(
