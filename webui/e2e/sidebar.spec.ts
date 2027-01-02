@@ -17,7 +17,8 @@ test("the sidebar's last link is reachable in a short window", async ({
   page,
   request,
 }) => {
-  // The sidebar has all its links once the admin is in a community.
+  // The admin joins a community with no role, so the sidebar has the
+  // community's links except Create server, which needs a permission.
   const owner = uniqueUser("owner");
   const { id: ownerId } = await registerUser(request, owner);
   const community = await provisionCommunity(
@@ -32,6 +33,7 @@ test("the sidebar's last link is reachable in a short window", async ({
     adminCredentials.username,
   );
   await signIn(page, adminCredentials.username, adminCredentials.password);
+  const sidebar = page.locator(".sidebar");
   const last = page.getByRole("link", { name: "Global audit" });
 
   for (const size of [
@@ -39,10 +41,17 @@ test("the sidebar's last link is reachable in a short window", async ({
     { width: 640, height: 360 },
   ]) {
     await page.setViewportSize(size);
-    await page.goto("/account");
+    // A page of this community makes it the admin's active one, whichever
+    // community the admin joined first. The community's links and the admin
+    // links come from separate reads, so the wheel waits for both.
+    await page.goto(`/communities/${community.id}`);
+    await expect(
+      sidebar.getByRole("link", { name: "Dashboard", exact: true }),
+    ).toBeAttached();
+    await expect(last).toBeAttached();
     await expect(last).not.toBeInViewport({ ratio: 1 });
 
-    await page.locator(".sidebar").hover();
+    await sidebar.hover();
     await page.mouse.wheel(0, 1000);
     await expect(last).toBeInViewport({ ratio: 1 });
 
