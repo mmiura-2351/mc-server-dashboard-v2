@@ -50,6 +50,7 @@ from mc_server_dashboard_api.servers.application.unannounced_refusals import (
 from mc_server_dashboard_api.servers.application.unrecorded_stops import (
     UnrecordedStops,
 )
+from mc_server_dashboard_api.servers.domain.bedrock_tunnel import BedrockTunnelSync
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
@@ -97,13 +98,14 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
         stop_convergence: StopConvergenceGuard,
         unrecorded_stops: UnrecordedStops,
         unannounced_refusals: UnannouncedRefusals,
+        bedrock_tunnel_sync: BedrockTunnelSync,
         real_time_events: RealTimeEvents | None = None,
     ) -> None:
         # A fresh UnitOfWork is built per call so the servicer (no request UoW) never
         # shares a session across concurrent results. The control plane and clock are
         # stateless seams reused across calls; the clear path dispatches no command
-        # (the server is already stopped), so the control plane is only the
-        # StopServer constructor's required dependency.
+        # through the control plane (the server is already stopped), so it is only
+        # the StopServer constructor's required dependency.
         self._session_factory = session_factory
         self._control_plane = control_plane
         self._clock = clock
@@ -122,6 +124,8 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
         # The stops' process-wide record of a refusal written unannounced: a late
         # refusal announces it, and a late release forgets it.
         self._unannounced_refusals = unannounced_refusals
+        # Closes the server's Bedrock tunnel once a late release lands.
+        self._bedrock_tunnel_sync = bedrock_tunnel_sync
 
     async def clear_held_assignment_on_late_snapshot(
         self,
@@ -147,6 +151,7 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
             stop_convergence=self._stop_convergence,
             unrecorded_stops=self._unrecorded_stops,
             unannounced_refusals=self._unannounced_refusals,
+            bedrock_tunnel_sync=self._bedrock_tunnel_sync,
         )
         await stop_server.clear_assignment_after_late_snapshot(
             server_id=ServerId(parsed),

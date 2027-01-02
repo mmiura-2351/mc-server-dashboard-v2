@@ -51,6 +51,7 @@ from mc_server_dashboard_api.servers.application.stop_convergence import (
 from mc_server_dashboard_api.servers.application.unannounced_refusals import (
     UnannouncedRefusals,
 )
+from mc_server_dashboard_api.servers.domain.bedrock_tunnel import NullBedrockTunnelSync
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     InvalidLifecycleTransitionError,
@@ -118,6 +119,7 @@ def _release(
         stop_convergence=guard or StopConvergenceGuard(),
         unannounced_refusals=UnannouncedRefusals(),
         store_generation=store_generation or FakeStoreGenerationReader(),
+        bedrock_tunnel_sync=NullBedrockTunnelSync(),
     )
 
 

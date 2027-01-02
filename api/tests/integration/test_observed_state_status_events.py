@@ -91,6 +91,7 @@ from mc_server_dashboard_api.servers.application.unannounced_refusals import (
 from mc_server_dashboard_api.servers.application.unrecorded_stops import (
     UnrecordedStops,
 )
+from mc_server_dashboard_api.servers.domain.bedrock_tunnel import NullBedrockTunnelSync
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
@@ -1170,6 +1171,7 @@ async def test_late_final_snapshot_release_publishes_the_release(
         unrecorded_stops=UnrecordedStops(),
         unannounced_refusals=UnannouncedRefusals(),
         real_time_events=world.bus,
+        bedrock_tunnel_sync=NullBedrockTunnelSync(),
     )
     watching = world.watch(server)
 

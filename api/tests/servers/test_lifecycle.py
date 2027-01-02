@@ -77,6 +77,7 @@ from mc_server_dashboard_api.servers.application.unannounced_refusals import (
 from mc_server_dashboard_api.servers.application.unrecorded_stops import (
     UnrecordedStops,
 )
+from mc_server_dashboard_api.servers.domain.bedrock_tunnel import NullBedrockTunnelSync
 from mc_server_dashboard_api.servers.domain.committed_resources import (
     CommittedResources,
 )
@@ -2376,6 +2377,7 @@ async def test_the_operator_releases_a_kept_server_held_by_a_failed_refusal_writ
         stop_convergence=stop.stop_convergence,
         unannounced_refusals=stop.unannounced_refusals,
         store_generation=FakeStoreGenerationReader(),
+        bedrock_tunnel_sync=NullBedrockTunnelSync(),
     )(community_id=community_id, server_id=server_id)
 
     assert [kind for kind, _, _ in cp.dispatched] == ["hydrate", "stop", "stop"]
@@ -9519,6 +9521,7 @@ async def test_a_stop_whose_final_snapshot_finds_the_set_torn_marks_it(
                 stop_convergence=StopConvergenceGuard(),
                 unrecorded_stops=UnrecordedStops(),
                 unannounced_refusals=UnannouncedRefusals(),
+                bedrock_tunnel_sync=NullBedrockTunnelSync(),
             )
         )
         owner = FleetWorkerId(str(worker))
@@ -9842,6 +9845,7 @@ async def test_a_stop_refused_over_a_leftover_records_the_refusal(entry: str) ->
         stop_convergence=StopConvergenceGuard(),
         unannounced_refusals=UnannouncedRefusals(),
         store_generation=FakeStoreGenerationReader(),
+        bedrock_tunnel_sync=NullBedrockTunnelSync(),
     )(community_id=c, server_id=s)
     assert released.assigned_worker_id is None
 
@@ -10326,6 +10330,7 @@ async def test_a_release_forgets_the_refusal_owed_its_frame(release: str) -> Non
             stop_convergence=StopConvergenceGuard(),
             unannounced_refusals=refusals,
             store_generation=FakeStoreGenerationReader(),
+            bedrock_tunnel_sync=NullBedrockTunnelSync(),
         )(community_id=c, server_id=s)
     elif release == "stale-stop":
         await stop.clear_stale_assignment(
@@ -10753,6 +10758,7 @@ async def test_the_session_end_notice_ends_with_the_hold(end: str) -> None:
             stop_convergence=StopConvergenceGuard(),
             unannounced_refusals=UnannouncedRefusals(),
             store_generation=FakeStoreGenerationReader(),
+            bedrock_tunnel_sync=NullBedrockTunnelSync(),
         )(community_id=CommunityId(hold.community), server_id=hold.server_id)
 
     assert released is not None
@@ -10976,12 +10982,11 @@ async def test_stop_server_not_found_syncs_bedrock_tunnel_close() -> None:
 
     await use_case(community_id=CommunityId(community), server_id=ServerId(server_id))
 
-    assert len(tunnel_sync.calls) == 1
-    sid, wid, port, running = tunnel_sync.calls[0]
-    assert sid == ServerId(server_id)
-    assert wid == WorkerId(worker)
-    assert port == bedrock_port
-    assert running is False
+    # Closed with the stop's write, and again with its release.
+    assert (
+        tunnel_sync.calls
+        == [(ServerId(server_id), WorkerId(worker), bedrock_port, False)] * 2
+    )
 
 
 async def test_stop_confirmed_syncs_bedrock_tunnel_close() -> None:
@@ -11010,12 +11015,11 @@ async def test_stop_confirmed_syncs_bedrock_tunnel_close() -> None:
 
     await use_case(community_id=CommunityId(community), server_id=ServerId(server_id))
 
-    assert len(tunnel_sync.calls) == 1
-    sid, wid, port, running = tunnel_sync.calls[0]
-    assert sid == ServerId(server_id)
-    assert wid == WorkerId(worker)
-    assert port == bedrock_port
-    assert running is False
+    # Closed with the stop's write, and again with its release.
+    assert (
+        tunnel_sync.calls
+        == [(ServerId(server_id), WorkerId(worker), bedrock_port, False)] * 2
+    )
 
 
 async def test_redispatch_stop_server_not_found_syncs_bedrock_tunnel_close() -> None:
@@ -11046,10 +11050,8 @@ async def test_redispatch_stop_server_not_found_syncs_bedrock_tunnel_close() -> 
         community_id=CommunityId(community), server_id=ServerId(server_id)
     )
 
-    assert len(tunnel_sync.calls) == 1
-    _, _, port, running = tunnel_sync.calls[0]
-    assert port == bedrock_port
-    assert running is False
+    # Closed with the stop's write, and again with its release.
+    assert [call[2:] for call in tunnel_sync.calls] == [(bedrock_port, False)] * 2
 
 
 async def test_redispatch_stop_confirmed_syncs_bedrock_tunnel_close() -> None:
@@ -11080,10 +11082,8 @@ async def test_redispatch_stop_confirmed_syncs_bedrock_tunnel_close() -> None:
         community_id=CommunityId(community), server_id=ServerId(server_id)
     )
 
-    assert len(tunnel_sync.calls) == 1
-    _, _, port, running = tunnel_sync.calls[0]
-    assert port == bedrock_port
-    assert running is False
+    # Closed with the stop's write, and again with its release.
+    assert [call[2:] for call in tunnel_sync.calls] == [(bedrock_port, False)] * 2
 
 
 async def test_start_invalid_state_no_sync_without_bedrock_port() -> None:

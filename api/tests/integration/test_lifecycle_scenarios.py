@@ -93,6 +93,7 @@ from mc_server_dashboard_api.servers.application.unannounced_refusals import (
 from mc_server_dashboard_api.servers.application.unrecorded_stops import (
     UnrecordedStops,
 )
+from mc_server_dashboard_api.servers.domain.bedrock_tunnel import NullBedrockTunnelSync
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
@@ -2273,6 +2274,7 @@ async def test_late_snapshot_release_whose_write_failed_converges_on_the_short_g
             stop_convergence=StopConvergenceGuard(),
             unrecorded_stops=unrecorded,
             unannounced_refusals=UnannouncedRefusals(),
+            bedrock_tunnel_sync=NullBedrockTunnelSync(),
         )
     )
     reporter = FleetWorkerId(str(worker))
@@ -2560,6 +2562,7 @@ async def test_a_refused_final_snapshot_hold_is_released_without_it_then_starts(
         stop_convergence=StopConvergenceGuard(),
         unannounced_refusals=UnannouncedRefusals(),
         store_generation=FakeStoreGenerationReader(),
+        bedrock_tunnel_sync=NullBedrockTunnelSync(),
     )(community_id=community, server_id=server_id)
 
     # The returned server is the row as the release wrote it.
