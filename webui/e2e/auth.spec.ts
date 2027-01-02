@@ -39,14 +39,21 @@ test("rapid reloads keep the session", async ({ page }) => {
   const user = uniqueUser("auth-f5");
 
   await register(page, user);
+  const refreshCookie = async () =>
+    (await page.context().cookies()).find((c) => c.path === "/api/auth")?.value;
+  const before = await refreshCookie();
+  expect(before).toBeTruthy();
 
   for (let i = 0; i < 5; i++) {
     await page.reload();
   }
-  await expect(page).not.toHaveURL(/\/login/);
-
-  await page.goto("/account");
-  await expect(page).not.toHaveURL(/\/login/);
+  // The shell's Account link shows only once the session is restored. Without
+  // `exact`, the sign-in page's "No account? Register" link matches too.
+  await expect(
+    page.getByRole("link", { name: "Account", exact: true }),
+  ).toBeVisible();
+  // No page load rotated the refresh token.
+  expect(await refreshCookie()).toBe(before);
 });
 
 // Switching the UI language must NOT cost the session. The switch re-renders in

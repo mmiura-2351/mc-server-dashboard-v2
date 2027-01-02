@@ -79,7 +79,18 @@ inside each of `api/` and `worker/`.
 | `domain` | entities, value objects, domain errors, Port interfaces, pure functions; the standard library, and in `api/` also the shared helpers (Section 2.2) | import any framework, driver, HTTP/gRPC client, or other layer |
 | `application` | use cases that depend on no layer but `domain` (Ports + types), and on the shared helpers (Section 2.2): in `worker/`, `internal/nofollow` and `internal/javaproperties` | import `adapters`, the edge, or any framework |
 | `adapters` | concrete implementations of `domain` Ports; any framework/library | be imported by `domain` or `application` |
-| edge (`api` routers, gRPC handlers, `main`) | `application`, and `adapters` **only in the wiring file** | put business logic in routers/handlers |
+| edge (`api` routers, gRPC handlers, `main`) | `application`, and `adapters` **in the wiring** (below) | put business logic in routers/handlers |
+
+The wiring is `cmd/worker/main.go` in `worker/`. In `api/` it is `app.py` and
+`dependencies.py`, and the admin commands `integrity_sweep_cli.py` and
+`store_claim_cli.py`, which wire their own adapters. Five other `api/` edge
+modules import an adapter module for a helper, not to bind a Port: the routers
+`servers/api/files.py` and `dataplane/api/transfers.py` (Storage's
+`escape_key_name`) and `core/api/metrics.py` (the Prometheus registry's
+`render` and `refresh_scrape_gauges`), and `middleware.py` (`resolve_scheme`)
+and `http_problem.py` (`is_transient_database_error`). No import contract keeps
+`adapters` out of the edge ([`../dev/DEVELOPMENT.md`](../dev/DEVELOPMENT.md)
+Section 5).
 
 ### 2.2 Dependency direction
 
@@ -163,12 +174,14 @@ repo/
 ### 3.2 Dependency direction between modules
 
 ```
-   api/ ──generates client from──▶ proto/ ◀──generates server-side stubs── worker/
-                       (shared contract; no api/ ↔ worker/ direct dependency)
+   api/ ──generates server-side stubs──▶ proto/ ◀──generates client stubs── worker/
+                                           ▲
+                                           └──generates client stubs── relay/
+        (shared contract; no direct code dependency between api/, worker/ and relay/)
 ```
 
-- `api/` and `worker/` **both depend on `proto/`** for generated types and
-  service stubs. `proto/` depends on neither.
+- `api/`, `worker/` and `relay/` **all depend on `proto/`** for generated types
+  and service stubs. `proto/` depends on none of them.
 - `api/` and `worker/` have **no direct code dependency on each other**. Every
   interaction crosses the wire and is described entirely by `proto/` (control
   plane) or the API-terminated HTTP data-plane endpoint (Section 4).
@@ -390,7 +403,11 @@ protection is enforced on the Worker side as well as in the `Storage` adapter
   FR-VER-2, FR-VER-3). A listing answers from the cache while it is fresh and
   refreshes it in the background; resolving a JAR asks the source first. The JAR
   reaches a Worker as part of the normal hydrate
-  (data plane) — the Worker never fetches JARs from the internet.
+  (data plane) — the Worker never fetches JARs from the internet. The exception
+  is a Forge or NeoForge server's install: the installer container the Worker
+  runs to install such a server downloads the loader's libraries itself
+  ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 6, "Forge servers
+  install on first start").
 - **Java runtime selection is Worker-side.** The Worker (its `ExecutionDriver`)
   chooses the correct Java major for the server's MC version at launch (FR-EXE-5):
   the container driver's `ImageSelector` resolves the major to a configured base
@@ -407,7 +424,9 @@ protection is enforced on the Worker side as well as in the `Storage` adapter
 
 **Rationale.** Alternative 1 contradicts the storage-agnostic, no-inbound,
 replaceable Worker (FR-DATA-3) and would duplicate retry/cache logic per Worker;
-centralizing JAR retrieval on the API gives one cache and one egress point.
+centralizing JAR retrieval on the API gives one cache and one egress point for
+the server JAR (a Forge or NeoForge install still downloads its libraries,
+above).
 Alternative 2 leaks a host detail (which Java versions are installed *on a
 specific Worker*) into the authoritative service; the installed runtimes are a
 property of the Worker host, so the choice belongs where that knowledge lives —
