@@ -1300,7 +1300,12 @@ def test_a_restart_whose_launch_file_is_a_directory_is_409_naming_it() -> None:
             )
         },
     )
-    use_case = RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = RestartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        store_generation=FakeStoreGenerationReader(),
+    )
     app = _app(member=True, allow=True)
     _shared_app.dependency_overrides[get_restart_server] = lambda: use_case
 

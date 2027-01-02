@@ -2365,31 +2365,33 @@ class GroupRepositoryContract:
         other = WorkerId(uuid.uuid4())
         async with group_repository_harness.open() as tx:
             await tx.repository.mark_unpublished(
-                contract_server_id, [GroupKind.WHITELIST, GroupKind.OP], worker
+                contract_server_id, [GroupKind.WHITELIST, GroupKind.OP], worker, 5
             )
             await tx.commit()
         async with group_repository_harness.open() as tx:
             read = await tx.repository.list_unpublished(contract_server_id)
             none = await tx.repository.list_unpublished(ServerId(uuid.uuid4()))
-        assert [(r.kind, r.worker_id) for r in read] == [
-            (GroupKind.OP, worker),
-            (GroupKind.WHITELIST, worker),
+        assert [(r.kind, r.worker_id, r.generation) for r in read] == [
+            (GroupKind.OP, worker, 5),
+            (GroupKind.WHITELIST, worker, 5),
         ]
         assert none == []
         async with group_repository_harness.open() as tx:
             await tx.repository.release_unpublished(contract_server_id)
+            released = await tx.repository.list_unpublished(contract_server_id)
             await tx.repository.mark_unpublished(
-                contract_server_id, [GroupKind.OP], other
+                contract_server_id, [GroupKind.OP], other, 6
             )
             await tx.commit()
+        assert [(r.worker_id, r.generation) for r in released] == [(None, None)] * 2
         async with group_repository_harness.open() as tx:
-            await tx.repository.hold_unpublished(contract_server_id, read, worker)
+            await tx.repository.hold_unpublished(contract_server_id, read, worker, 9)
             await tx.commit()
         async with group_repository_harness.open() as tx:
             held = await tx.repository.list_unpublished(contract_server_id)
-        assert [(r.kind, r.worker_id) for r in held] == [
-            (GroupKind.OP, other),
-            (GroupKind.WHITELIST, worker),
+        assert [(r.kind, r.worker_id, r.generation) for r in held] == [
+            (GroupKind.OP, other, 6),
+            (GroupKind.WHITELIST, worker, 9),
         ]
         async with group_repository_harness.open() as tx:
             await tx.repository.clear_unpublished(contract_server_id, read)

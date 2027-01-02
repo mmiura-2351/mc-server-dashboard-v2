@@ -1727,9 +1727,10 @@ class FakeGroupRepository(GroupRepository):
         self.by_id: dict[GroupId, PlayerGroup] = {}
         self.attachments: set[tuple[GroupId, ServerId]] = set()
         self.sync_pending: dict[tuple[ServerId, GroupKind], uuid.UUID] = {}
-        # (token, the Worker named as the holder) per (server, kind).
+        # (token, the Worker named as the holder, the store generation it was named
+        # at) per (server, kind).
         self.unpublished: dict[
-            tuple[ServerId, GroupKind], tuple[uuid.UUID, WorkerId | None]
+            tuple[ServerId, GroupKind], tuple[uuid.UUID, WorkerId | None, int | None]
         ] = {}
 
     def seed(self, group: PlayerGroup) -> None:
@@ -1894,17 +1895,27 @@ class FakeGroupRepository(GroupRepository):
                 del self.sync_pending[(server_id, pending.kind)]
 
     async def mark_unpublished(
-        self, server_id: ServerId, kinds: Iterable[GroupKind], worker_id: WorkerId
+        self,
+        server_id: ServerId,
+        kinds: Iterable[GroupKind],
+        worker_id: WorkerId,
+        generation: int | None,
     ) -> None:
         # A server whose row is gone is not skipped, as in ``mark_sync_pending``.
         for kind in kinds:
-            self.unpublished[(server_id, kind)] = (uuid.uuid4(), worker_id)
+            self.unpublished[(server_id, kind)] = (uuid.uuid4(), worker_id, generation)
 
     async def list_unpublished(self, server_id: ServerId) -> list[UnpublishedGroupFile]:
         return sorted(
             (
-                UnpublishedGroupFile(kind=kind, token=token, worker_id=holder)
-                for (marked, kind), (token, holder) in self.unpublished.items()
+                UnpublishedGroupFile(
+                    kind=kind, token=token, worker_id=holder, generation=generation
+                )
+                for (marked, kind), (
+                    token,
+                    holder,
+                    generation,
+                ) in self.unpublished.items()
                 if marked == server_id
             ),
             key=lambda record: record.kind.value,
@@ -1915,16 +1926,21 @@ class FakeGroupRepository(GroupRepository):
         server_id: ServerId,
         held: list[UnpublishedGroupFile],
         worker_id: WorkerId,
+        generation: int | None,
     ) -> None:
         for record in held:
             current = self.unpublished.get((server_id, record.kind))
             if current is not None and current[0] == record.token:
-                self.unpublished[(server_id, record.kind)] = (record.token, worker_id)
+                self.unpublished[(server_id, record.kind)] = (
+                    record.token,
+                    worker_id,
+                    generation,
+                )
 
     async def release_unpublished(self, server_id: ServerId) -> None:
-        for (marked, kind), (token, _) in list(self.unpublished.items()):
+        for (marked, kind), (token, _, _) in list(self.unpublished.items()):
             if marked == server_id:
-                self.unpublished[(marked, kind)] = (token, None)
+                self.unpublished[(marked, kind)] = (token, None, None)
 
     async def clear_unpublished(
         self, server_id: ServerId, published: list[UnpublishedGroupFile]

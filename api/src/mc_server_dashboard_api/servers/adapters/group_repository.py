@@ -11,7 +11,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 
-from sqlalchemy import delete, literal, select, update
+from sqlalchemy import BigInteger, delete, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -293,7 +293,11 @@ class SqlAlchemyGroupRepository(GroupRepository):
             )
 
     async def mark_unpublished(
-        self, server_id: ServerId, kinds: Iterable[GroupKind], worker_id: WorkerId
+        self,
+        server_id: ServerId,
+        kinds: Iterable[GroupKind],
+        worker_id: WorkerId,
+        generation: int | None,
     ) -> None:
         # From the server row, key-share locked, for the reasons
         # ``mark_sync_pending`` gives: a deleted server is skipped.
@@ -304,12 +308,13 @@ class SqlAlchemyGroupRepository(GroupRepository):
                     literal(kind.value).label("kind"),
                     literal(uuid.uuid4()).label("token"),
                     literal(worker_id.value).label("worker_id"),
+                    literal(generation, BigInteger).label("generation"),
                 )
                 .where(ServerModel.id == server_id.value)
                 .with_for_update(key_share=True, read=True)
             )
             stmt = pg_insert(ServerGroupSyncUnpublishedModel).from_select(
-                ["server_id", "kind", "token", "worker_id"], server
+                ["server_id", "kind", "token", "worker_id", "generation"], server
             )
             await self._session.execute(
                 stmt.on_conflict_do_update(
@@ -317,6 +322,7 @@ class SqlAlchemyGroupRepository(GroupRepository):
                     set_={
                         "token": stmt.excluded.token,
                         "worker_id": stmt.excluded.worker_id,
+                        "generation": stmt.excluded.generation,
                     },
                 )
             )
@@ -327,6 +333,7 @@ class SqlAlchemyGroupRepository(GroupRepository):
                 ServerGroupSyncUnpublishedModel.kind,
                 ServerGroupSyncUnpublishedModel.token,
                 ServerGroupSyncUnpublishedModel.worker_id,
+                ServerGroupSyncUnpublishedModel.generation,
             )
             .where(ServerGroupSyncUnpublishedModel.server_id == server_id.value)
             .order_by(ServerGroupSyncUnpublishedModel.kind)
@@ -334,9 +341,12 @@ class SqlAlchemyGroupRepository(GroupRepository):
         rows = (await self._session.execute(stmt)).all()
         return [
             UnpublishedGroupFile(
-                kind=GroupKind(k), token=t, worker_id=None if w is None else WorkerId(w)
+                kind=GroupKind(k),
+                token=t,
+                worker_id=None if w is None else WorkerId(w),
+                generation=g,
             )
-            for k, t, w in rows
+            for k, t, w, g in rows
         ]
 
     async def hold_unpublished(
@@ -344,6 +354,7 @@ class SqlAlchemyGroupRepository(GroupRepository):
         server_id: ServerId,
         held: list[UnpublishedGroupFile],
         worker_id: WorkerId,
+        generation: int | None,
     ) -> None:
         for record in held:
             await self._session.execute(
@@ -353,14 +364,14 @@ class SqlAlchemyGroupRepository(GroupRepository):
                     ServerGroupSyncUnpublishedModel.kind == record.kind.value,
                     ServerGroupSyncUnpublishedModel.token == record.token,
                 )
-                .values(worker_id=worker_id.value)
+                .values(worker_id=worker_id.value, generation=generation)
             )
 
     async def release_unpublished(self, server_id: ServerId) -> None:
         await self._session.execute(
             update(ServerGroupSyncUnpublishedModel)
             .where(ServerGroupSyncUnpublishedModel.server_id == server_id.value)
-            .values(worker_id=None)
+            .values(worker_id=None, generation=None)
         )
 
     async def clear_unpublished(

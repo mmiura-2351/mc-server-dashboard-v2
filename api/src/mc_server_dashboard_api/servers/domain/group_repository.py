@@ -198,13 +198,18 @@ class GroupRepository(abc.ABC):
 
     @abc.abstractmethod
     async def mark_unpublished(
-        self, server_id: ServerId, kinds: Iterable[GroupKind], worker_id: WorkerId
+        self,
+        server_id: ServerId,
+        kinds: Iterable[GroupKind],
+        worker_id: WorkerId,
+        generation: int | None,
     ) -> None:
         """Record that a launch on ``worker_id`` wrote each ``kind`` file into its set.
 
-        One record per ``(server, kind)``, naming ``worker_id`` as the holder;
-        recording it again gives it a fresh token, so :meth:`clear_unpublished` and
-        :meth:`hold_unpublished` called with a token read earlier leave it as it is.
+        One record per ``(server, kind)``, naming ``worker_id`` as the holder at the
+        store's ``generation``; recording it again gives it a fresh token, so
+        :meth:`clear_unpublished` and :meth:`hold_unpublished` called with a token read
+        earlier leave it as it is.
         A server that no longer exists is skipped. The server row is locked
         ``FOR KEY SHARE`` until this transaction ends, as :meth:`mark_sync_pending`
         locks it.
@@ -223,16 +228,18 @@ class GroupRepository(abc.ABC):
         server_id: ServerId,
         held: list[UnpublishedGroupFile],
         worker_id: WorkerId,
+        generation: int | None,
     ) -> None:
         """Name ``worker_id`` as the holder of the records in ``held``.
 
         Only of those that still carry the token ``held`` names: the working set of
-        ``worker_id`` holds the files a launch there carried or kept.
+        ``worker_id`` holds the files a launch there carried or kept, as of the
+        store's ``generation``.
         """
 
     @abc.abstractmethod
     async def release_unpublished(self, server_id: ServerId) -> None:
-        """Name no holder for any record of ``server_id``.
+        """Name no holder, and no generation, for any record of ``server_id``.
 
         For a hydrate about to replace a Worker's working set with the store's.
         """

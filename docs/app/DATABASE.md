@@ -995,12 +995,16 @@ not hold them, and no start writes them to the store: that write would make a
 start on the Worker holding the newer working set hydrate over it and roll its
 world back. If the Worker loses that working set, the next start, on any Worker,
 hydrates the store's older world and writes the files over it, and so does every
-later launch until a snapshot publishes them.
+later launch until a snapshot of a working set known to hold them publishes them
+(below).
 
 Each record names the Worker whose working set holds the file. A successful
 launch names its Worker for each record it read, since it carried or kept every
 one, and a hydrate names none, since it replaces the set with the store's older
 copy; it does so before it is sent, so a hydrate whose answer is lost counts too.
+A hydrate that fails before it replaces the set, as when the Worker refuses it
+because an instance of the server already runs there, names again the Worker each
+record named before.
 A launch that reuses the named Worker's working set (a restart, a re-dispatch or
 a start that skips the hydrate) does not carry a recorded file that has no row in
 `server_group_sync_pending`. That set holds it as the last launch there wrote or
@@ -1009,11 +1013,30 @@ and a relaunch keeps those changes. This rests on two facts. A group change made
 while a Worker holds the server records a row, which only the success of a launch
 carrying it clears: the clears at rest below run only while the server is at rest
 and released, under its lifecycle lock. And a change at rest that leaves no row
-writes the store, so every start hydrates. A snapshot that publishes clears the
-records: the stop's final
-snapshot clears them all, and a periodic or on-demand snapshot of the running
-server the ones it read before it was dispatched, since a restart can write the
-files while a running snapshot still packs the working set from before it.
+writes the store, so every start hydrates.
+
+A snapshot clears the records of the files its working set holds, the ones that
+name its Worker. The stop's final snapshot, when it publishes, clears each such
+record, and a periodic or on-demand snapshot of the running server the ones it
+read before it was dispatched, since a restart can write the files while a
+running snapshot still packs the working set from before it. A record that names
+no Worker stays: the last launch that carried its file may have been refused
+before it wrote it, and a snapshot of that set then publishes the older copy
+(#6365). Only the success of a launch carrying the file names a Worker again. So
+after a launch whose answer was lost, the next launch writes the file again, even
+over the set that holds it, and drops what the game changed in it since.
+
+A snapshot that published while the API never recorded its answer leaves its
+records: the answer was lost, or a retry of the final snapshot found the working
+set gone, or the release found the row released already. The store's stamp still
+says it: it names the Worker whose snapshot published the current generation
+([`STORAGE.md`](STORAGE.md) Section 2), and each record names the generation
+read once the launch that named its Worker succeeded. A start, before it reads
+the files it owes and before it writes the store, drops each record whose Worker
+published the store's current generation above the record's: that snapshot took
+a set that holds the file, so the store holds it (#6368). A write at rest since
+names the API as the publisher, so the record stays, and the next launch writes
+the file again.
 
 Pushing live changes to a running server via the Worker (EditFile + RCON reload)
 is deferred: not implemented.
@@ -1080,16 +1103,17 @@ Primary key: composite `(server_id, kind)`.
 #### `server_group_sync_unpublished`
 
 One row per server and kind whose file a restart or a reconciler re-dispatch wrote
-into a Worker's working set and no snapshot has published yet. While the row
-stands, a launch carries the file over any working set other than the one the
+into a Worker's working set and no snapshot is known to have published. While the
+row stands, a launch carries the file over any working set other than the one the
 row names.
 
 | Column | Type | Notes |
 |---|---|---|
 | `server_id` | uuid FK → `server.id` | `ON DELETE CASCADE` |
 | `kind` | text | `op` / `whitelist` (CHECK enum) |
-| `token` | uuid | replaced every time a launch records the row again; a snapshot of the running server clears the row only while it still holds the token read before the snapshot was dispatched. The stop's final snapshot, when it publishes, clears every row of the server, and so does an at-rest write of the file while no group of its kind is attached |
-| `worker_id` | uuid, nullable | the Worker whose working set holds the file; a successful launch names its Worker for each row it read, only while the row still holds the token it read, and a hydrate sets it null for every row of the server. No FK, as `server.assigned_worker_id` |
+| `token` | uuid | replaced every time a launch records the row again; a snapshot of the running server clears the row only while it still holds the token read before the snapshot was dispatched, and only if the row named the snapshot's Worker then. The stop's final snapshot, when it publishes, clears every row of the server that names its Worker. An at-rest write of the file while no group of its kind is attached clears the row, and so does a start that finds the store's current generation published by the row's Worker above its `generation`, only while the row still holds the token read |
+| `worker_id` | uuid, nullable | the Worker whose working set holds the file; a successful launch names its Worker for each row it read, only while the row still holds the token it read, and a hydrate sets it null for every row of the server. A hydrate that failed before it replaced the set puts back what it set null, with `generation`. No FK, as `server.assigned_worker_id` |
+| `generation` | bigint, nullable | the store's working-set generation read once the launch that named `worker_id` succeeded; null with no `worker_id`, or when the store could not be read, and then no start drops the row |
 
 Primary key: composite `(server_id, kind)`.
 

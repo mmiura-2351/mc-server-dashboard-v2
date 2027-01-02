@@ -299,6 +299,7 @@ def _restart_server_use_case(
         ),
         control_plane=control_plane,
         clock=clock,
+        store_generation=FakeStoreGenerationReader(),
     )
 
 

@@ -17,7 +17,7 @@ import asyncio
 import datetime as dt
 import json
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import BinaryIO
 
 import pytest
@@ -34,11 +34,16 @@ from mc_server_dashboard_api.servers.application.lifecycle import (
     StartServer,
     StopServer,
 )
+from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
+    SnapshotServer,
+)
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
     FileAccessReason,
     FileEdit,
+    UnavailableWorkerState,
+    WorkerUnavailableError,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -74,7 +79,8 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
     WorkerId,
 )
-from tests.servers.contract_table import worker_status
+from mc_server_dashboard_api.storage.domain.port import API_EDIT_PUBLISHER
+from tests.servers.contract_table import worker_message, worker_status
 from tests.servers.fakes import (
     FakeClock,
     FakeControlPlane,
@@ -95,11 +101,16 @@ _STALE_OPS = json.dumps([{"uuid": str(_REMOVED), "name": "removed", "level": 4}]
 
 
 class _VersionedFileStore(FakeFileStore, StoreGenerationReader):
-    """A file store whose writes advance the generation, as Storage's do."""
+    """A file store whose writes advance the generation, as Storage's do.
+
+    The stamp names the publisher of the generation, as Storage's does: the API's
+    edit sentinel for a write, and the Worker for a snapshot's publish.
+    """
 
     def __init__(self, *, fail_write: bool = False) -> None:
         super().__init__(fail_write=fail_write, seed_eula=True)
         self.generation = _GENERATION
+        self.publisher: str | None = None
         self.files["ops.json"] = _STALE_OPS.encode()
 
     async def write_file(
@@ -121,11 +132,19 @@ class _VersionedFileStore(FakeFileStore, StoreGenerationReader):
             keep_version=keep_version,
         )
         self.generation += 1
+        self.publisher = API_EDIT_PUBLISHER
+
+    def publish(self, worker_id: WorkerId, files: dict[str, bytes]) -> None:
+        """A snapshot of ``worker_id``'s working set publishes one generation."""
+
+        self.files.update(files)
+        self.generation += 1
+        self.publisher = str(worker_id.value)
 
     async def current_stamp(
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> StoreStamp:
-        return StoreStamp(self.generation)
+        return StoreStamp(self.generation, self.publisher)
 
     async def uploads_settled(
         self,
@@ -429,7 +448,10 @@ async def _operator_added_then_removed(
         username="removed",
     )
     await RestartServer(
-        uow=uow, control_plane=FakeControlPlane(place_to=_WORKER), clock=FakeClock(_NOW)
+        uow=uow,
+        control_plane=FakeControlPlane(place_to=_WORKER),
+        clock=FakeClock(_NOW),
+        store_generation=store,
     )(community_id=_COMMUNITY, server_id=server.id)
     remove = RemovePlayer(uow=uow, file_store=store)
     if while_running:
@@ -670,9 +692,12 @@ async def test_restart_has_the_worker_write_the_files_before_the_relaunch() -> N
     server = await _running_on_the_worker(uow)
     cp = FakeControlPlane(place_to=_WORKER)
 
-    await RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=_COMMUNITY, server_id=server.id
-    )
+    await RestartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        store_generation=FakeStoreGenerationReader(),
+    )(community_id=_COMMUNITY, server_id=server.id)
 
     assert cp.dispatched == [("restart", _WORKER, server.id)]
     [edits] = cp.restart_edits
@@ -690,9 +715,12 @@ async def test_a_restart_whose_write_fails_leaves_the_files_owed() -> None:
     cp = FakeControlPlane(place_to=_WORKER, outcomes={"restart": refused})
 
     with pytest.raises(CommandDispatchError):
-        await RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-            community_id=_COMMUNITY, server_id=server.id
-        )
+        await RestartServer(
+            uow=uow,
+            control_plane=cp,
+            clock=FakeClock(_NOW),
+            store_generation=FakeStoreGenerationReader(),
+        )(community_id=_COMMUNITY, server_id=server.id)
 
     assert [p.kind for p in await uow.groups.list_sync_pending(server.id)] == [
         GroupKind.OP
@@ -1193,9 +1221,10 @@ class _WorkerSets(FakeControlPlane):
 
     A hydrate copies the store's files onto the Worker, a start or restart writes
     the files it carries over that Worker's set, and ``launched`` keeps the files
-    each start launched. A snapshot publishes the player files of the Worker's set
-    to the store, which advances the store's generation as a publish does, unless
-    ``save_fails``.
+    each start launched. A start answered ``start_refusal`` is refused before the
+    Worker writes anything. A snapshot publishes the player files of the Worker's
+    set to the store, which advances the store's generation as a publish does,
+    unless ``save_fails``.
     """
 
     def __init__(self, store: _VersionedFileStore) -> None:
@@ -1204,6 +1233,7 @@ class _WorkerSets(FakeControlPlane):
         self.sets: dict[WorkerId, dict[str, bytes]] = {}
         self.launched: list[dict[str, bytes]] = []
         self.save_fails = False
+        self.start_refusal: CommandStatus | None = None
 
     def place_on(self, worker_id: WorkerId) -> None:
         self._place_to = worker_id
@@ -1235,6 +1265,9 @@ class _WorkerSets(FakeControlPlane):
         edits: Sequence[FileEdit] = (),
         server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
+        if self.start_refusal is not None:
+            self.dispatched.append(("start", worker_id, server_id))
+            return CommandOutcome(status=self.start_refusal)
         outcome = await super().start(
             worker_id=worker_id,
             server_id=server_id,
@@ -1287,14 +1320,14 @@ class _WorkerSets(FakeControlPlane):
             return CommandOutcome(
                 status=CommandStatus.TRANSFER_FAILED, message="upload refused"
             )
-        for path in ("ops.json", "whitelist.json"):
-            if path in self.sets[worker_id]:
-                await self._store.write_file(
-                    community_id=community_id,
-                    server_id=server_id,
-                    rel_path=path,
-                    content=self.sets[worker_id][path],
-                )
+        self._store.publish(
+            worker_id,
+            {
+                path: content
+                for path, content in self.sets[worker_id].items()
+                if path in ("ops.json", "whitelist.json")
+            },
+        )
         return outcome
 
 
@@ -1356,9 +1389,9 @@ async def _removed_then_restarted(
         await DeleteGroup(uow=uow, file_store=store)(
             community_id=_COMMUNITY, group_id=group.id
         )
-    await RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=_COMMUNITY, server_id=server.id
-    )
+    await RestartServer(
+        uow=uow, control_plane=cp, clock=FakeClock(_NOW), store_generation=store
+    )(community_id=_COMMUNITY, server_id=server.id)
     return server
 
 
@@ -1442,9 +1475,9 @@ async def test_a_skipped_hydrate_after_the_last_op_group_went_at_rest_launches_n
         player_uuid=_REMOVED,
         username="removed",
     )
-    await RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=_COMMUNITY, server_id=server.id
-    )
+    await RestartServer(
+        uow=uow, control_plane=cp, clock=FakeClock(_NOW), store_generation=store
+    )(community_id=_COMMUNITY, server_id=server.id)
     cp.save_fails = True
     await _stop(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
     generation = store.generation
@@ -1502,19 +1535,21 @@ async def test_a_second_restart_keeps_an_operator_added_in_game() -> None:
         render_ops_json([_KEPT, in_game])
     ).encode()
 
-    await RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=_COMMUNITY, server_id=server.id
-    )
+    await RestartServer(
+        uow=uow, control_plane=cp, clock=FakeClock(_NOW), store_generation=store
+    )(community_id=_COMMUNITY, server_id=server.id)
 
     assert json.loads(cp.sets[_WORKER]["ops.json"]) == render_ops_json([_KEPT, in_game])
 
 
 async def test_a_start_on_another_worker_after_the_worker_is_lost() -> None:
     # A player leaves the op and whitelist groups while the server runs, and a
-    # restart writes both files into Worker A's set only. A is then lost before
-    # its next save: the server is released with no final snapshot, and starts on
-    # Worker B. B still holds the set an earlier run whose final save failed left,
-    # at the store's generation, so the start runs it without a hydrate.
+    # restart writes both files into Worker A's set only. A's save before the change
+    # published, so the store's stamp names A, but at the generation the restart
+    # found. A is then lost before its next save: the server is released with no
+    # final snapshot, and starts on Worker B. B still holds the set an earlier run
+    # whose final save failed left, at the store's generation, so the start runs it
+    # without a hydrate.
     uow = FakeUnitOfWork()
     store = _VersionedFileStore()
     cp = _WorkerSets(store)
@@ -1525,18 +1560,21 @@ async def test_a_start_on_another_worker_after_the_worker_is_lost() -> None:
         await _attach_at_rest(uow, store, server, kind, [_KEPT, removed])
         for kind in (GroupKind.OP, GroupKind.WHITELIST)
     ]
+    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    await SnapshotServer(uow=uow, control_plane=cp)(
+        community_id=_COMMUNITY, server_id=server.id
+    )
     cp.sets[_OTHER_WORKER] = dict(store.files)
     cp.record_held_generation(
         worker_id=_OTHER_WORKER, server_id=server.id, generation=store.generation
     )
-    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
     for group in groups:
         await RemovePlayer(uow=uow, file_store=store)(
             community_id=_COMMUNITY, group_id=group.id, player_uuid=_REMOVED
         )
-    await RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=_COMMUNITY, server_id=server.id
-    )
+    await RestartServer(
+        uow=uow, control_plane=cp, clock=FakeClock(_NOW), store_generation=store
+    )(community_id=_COMMUNITY, server_id=server.id)
     stored = await uow.servers.get_by_id(server.id)
     assert stored is not None
     stored.desired_state = DesiredState.STOPPED
@@ -1555,3 +1593,184 @@ async def test_a_start_on_another_worker_after_the_worker_is_lost() -> None:
     assert json.loads(cp.launched[-1]["whitelist.json"]) == render_whitelist_json(
         [_KEPT]
     )
+
+
+async def _released(uow: FakeUnitOfWork, server: Server) -> None:
+    """The server is released with no final snapshot, as after its Worker is lost."""
+
+    stored = await uow.servers.get_by_id(server.id)
+    assert stored is not None
+    stored.desired_state = DesiredState.STOPPED
+    stored.observed_state = ObservedState.STOPPED
+    stored.assigned_worker_id = None
+    uow.servers.seed(stored)
+
+
+@pytest.mark.parametrize("refusal", [CommandStatus.UNAVAILABLE, CommandStatus.EXPIRED])
+@pytest.mark.parametrize("snapshot", ["final", "on_demand"])
+async def test_a_removed_operator_stays_out_after_a_start_refused_elsewhere(
+    snapshot: str, refusal: CommandStatus
+) -> None:
+    # A restart writes the new ops.json into Worker A's set only, and A is lost.
+    # The server starts on Worker B, which hydrates the store's copy, still naming
+    # the removed operator, and refuses the start before it writes the files the
+    # start carries. The server stays on B, and a snapshot of B's set publishes that
+    # copy. The next launch carries the new file again.
+    uow = FakeUnitOfWork()
+    store = _VersionedFileStore()
+    cp = _WorkerSets(store)
+    server = await _removed_then_restarted(uow, store, cp, by="remove_player")
+    await _released(uow, server)
+    cp.place_on(_OTHER_WORKER)
+    cp.start_refusal = refusal
+    with pytest.raises(CommandDispatchError):
+        await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    cp.start_refusal = None
+    stored = await uow.servers.get_by_id(server.id)
+    assert stored is not None
+    assert stored.assigned_worker_id == _OTHER_WORKER
+
+    if snapshot == "final":
+        await _stop(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+        await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    else:
+        await SnapshotServer(uow=uow, control_plane=cp)(
+            community_id=_COMMUNITY, server_id=server.id
+        )
+        await _start(uow, store, cp).redispatch_start(
+            community_id=_COMMUNITY, server_id=server.id
+        )
+
+    assert json.loads(cp.launched[-1]["ops.json"]) == render_ops_json([_KEPT])
+
+
+_OPPED_IN_GAME = Player(uuid.uuid4(), "opped-in-game")
+
+
+class _AtRestSets(_WorkerSets):
+    """Worker sets whose snapshots, all taken at rest, drop the set they publish.
+
+    As the Worker's at-rest branch does once its publish commits. A snapshot of a
+    set the Worker no longer holds is refused "working dir absent".
+    ``lose_answer`` loses the answer of the next snapshot that publishes, as when
+    the Worker's session ends first. ``cut_off`` has the next snapshot's command end
+    at its deadline while the API commits the whole body: the answer is a failed
+    transfer, and the Worker keeps its set.
+    """
+
+    def __init__(self, store: _VersionedFileStore) -> None:
+        super().__init__(store)
+        self.lose_answer = False
+        self.cut_off = False
+
+    async def snapshot(
+        self,
+        *,
+        worker_id: WorkerId,
+        community_id: CommunityId,
+        server_id: ServerId,
+        final: bool = False,
+        hold: dt.datetime | None = None,
+    ) -> CommandOutcome:
+        if worker_id not in self.sets:
+            self.dispatched.append(("snapshot", worker_id, server_id))
+            return CommandOutcome(
+                status=worker_status("SnapshotTrigger", "working_set_absent"),
+                message=worker_message("working_set_absent.snapshot"),
+            )
+        outcome = await super().snapshot(
+            worker_id=worker_id,
+            community_id=community_id,
+            server_id=server_id,
+            final=final,
+            hold=hold,
+        )
+        if self.cut_off:
+            self.cut_off = False
+            return CommandOutcome(
+                status=CommandStatus.TRANSFER_FAILED, message="deadline exceeded"
+            )
+        del self.sets[worker_id]
+        self.forget_held_generation(worker_id=worker_id, server_id=server_id)
+        if self.lose_answer:
+            self.lose_answer = False
+            raise WorkerUnavailableError(
+                str(worker_id.value), worker_state=UnavailableWorkerState.NOT_CONNECTED
+            )
+        return outcome
+
+
+async def _stop_whose_answer_is_lost(
+    uow: FakeUnitOfWork, store: _VersionedFileStore, cp: _AtRestSets, server: Server
+) -> None:
+    # The stop holds the server. The Worker comes back, and the reconciler's
+    # stale-stop arm takes the final snapshot again: the set is gone, so it
+    # releases the server.
+    cp.lose_answer = True
+    await _stop(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    await _stop(uow, store, cp).clear_stale_assignment(
+        community_id=_COMMUNITY, server_id=server.id, worker_connected=True
+    )
+    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+
+
+async def _stop_cut_off_then_start_elsewhere(
+    uow: FakeUnitOfWork, store: _VersionedFileStore, cp: _AtRestSets, server: Server
+) -> None:
+    cp.cut_off = True
+    await _stop(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+    cp.place_on(_OTHER_WORKER)
+    await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
+
+
+async def _crash_capture_whose_answer_is_lost(
+    uow: FakeUnitOfWork, store: _VersionedFileStore, cp: _AtRestSets, server: Server
+) -> None:
+    # The reconciler then starts the crashed server again on its Worker.
+    stored = await uow.servers.get_by_id(server.id)
+    assert stored is not None
+    stored.observed_state = ObservedState.CRASHED
+    uow.servers.seed(stored)
+    cp.lose_answer = True
+    with pytest.raises(WorkerUnavailableError):
+        await SnapshotServer(uow=uow, control_plane=cp)(
+            community_id=_COMMUNITY, server_id=server.id
+        )
+    await _start(uow, store, cp).redispatch_start(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+
+
+@pytest.mark.parametrize(
+    ("by", "published_then_started", "in_game"),
+    [
+        ("remove_player", _stop_whose_answer_is_lost, [_KEPT, _OPPED_IN_GAME]),
+        ("detach_group", _stop_whose_answer_is_lost, [_OPPED_IN_GAME]),
+        ("remove_player", _stop_cut_off_then_start_elsewhere, [_KEPT, _OPPED_IN_GAME]),
+        (
+            "remove_player",
+            _crash_capture_whose_answer_is_lost,
+            [_KEPT, _OPPED_IN_GAME],
+        ),
+    ],
+    ids=["answer_lost", "answer_lost_group_detached", "cut_off", "crash_capture"],
+)
+async def test_a_publish_nobody_heard_of_keeps_an_operator_added_in_game(
+    by: str,
+    published_then_started: Callable[
+        [FakeUnitOfWork, _VersionedFileStore, _AtRestSets, Server], Awaitable[None]
+    ],
+    in_game: list[Player],
+) -> None:
+    # A restart applies a group change on Worker A, and an operator is then added
+    # in game. A snapshot of A's set publishes it, but the API never records that
+    # it did. The next launch runs the published file as the game left it.
+    uow = FakeUnitOfWork()
+    store = _VersionedFileStore()
+    cp = _AtRestSets(store)
+    server = await _removed_then_restarted(uow, store, cp, by=by)
+    cp.sets[_WORKER]["ops.json"] = json.dumps(render_ops_json(in_game)).encode()
+
+    await published_then_started(uow, store, cp, server)
+
+    assert json.loads(cp.launched[-1]["ops.json"]) == render_ops_json(in_game)

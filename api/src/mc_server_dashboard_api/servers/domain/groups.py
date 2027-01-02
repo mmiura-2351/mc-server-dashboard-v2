@@ -38,6 +38,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidGroupNameError,
     InvalidPlayerError,
 )
+from mc_server_dashboard_api.servers.domain.store_generation import StoreStamp
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, WorkerId
 
 # Minecraft's default operator level for a newly opped player. Written in every ops.json
@@ -216,7 +217,15 @@ class UnpublishedGroupFile:
 
     ``worker_id`` names the Worker whose working set holds the file as the last
     launch there wrote or kept it, or is ``None`` when no Worker's set is known to:
-    a hydrate replaces a set with the store's, which hold the older copy.
+    a hydrate replaces a set with the store's, which hold the older copy. Only a
+    snapshot of that Worker's set publishes the file, so only its snapshot clears
+    the record.
+
+    ``generation`` is the store's generation read once the launch that named
+    ``worker_id`` succeeded, or ``None`` with no holder or when the store could not
+    be read. A publish from ``worker_id`` above it took a set that holds the file,
+    so a start drops the record when the store's stamp shows one, as after a
+    snapshot whose answer was lost.
 
     ``token`` changes every time the record is made again, so a snapshot of a
     running server clears only the record it read before it was taken: a launch
@@ -227,6 +236,17 @@ class UnpublishedGroupFile:
     kind: GroupKind
     token: uuid.UUID
     worker_id: WorkerId | None
+    generation: int | None
+
+    def published_in(self, store: StoreStamp) -> bool:
+        """Whether ``store`` is a publish from the holder above ``generation``."""
+
+        return (
+            self.worker_id is not None
+            and self.generation is not None
+            and store.publisher == str(self.worker_id.value)
+            and store.generation > self.generation
+        )
 
 
 def merge_players(groups: list[PlayerGroup]) -> list[Player]:

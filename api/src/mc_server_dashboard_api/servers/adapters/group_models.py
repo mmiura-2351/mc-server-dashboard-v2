@@ -25,6 +25,7 @@ from __future__ import annotations
 import uuid
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     ForeignKey,
     Index,
@@ -141,3 +142,5 @@ class ServerGroupSyncUnpublishedModel(Base):
     worker_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
+    # The store generation read once the launch that named ``worker_id`` succeeded.
+    generation: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

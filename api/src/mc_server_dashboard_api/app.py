@@ -1438,6 +1438,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         ),
                         control_plane=schedule_control_plane,
                         clock=ServersSystemClock(),
+                        store_generation=StorageGenerationReader(
+                            storage=storage,
+                            uploads=app.state.snapshot_uploads,
+                        ),
                         public_base_url=settings.server.public_base_url or "",
                     ),
                     create_backup=CreateBackup(
