@@ -64,9 +64,14 @@ set that may not hold it, and no start writes it to the store, which would make 
 start on that Worker hydrate over the newer set. The record names the Worker whose
 set holds the file: a launch that reuses that set does not carry it, so the launch
 keeps what the game changed in the file since (:meth:`OwedGroupFiles.carried`). A
-snapshot that publishes clears the records: the stop's final snapshot all of them, a
-snapshot of a running server the ones it read before it was taken. So does an
-at-rest write of the file while no group of its kind is attached.
+snapshot that publishes clears the records that name its Worker: the stop's final
+snapshot each of them, a snapshot of a running server the ones it read before it was
+taken. A record that names no Worker stays, since the last launch that carried the
+file may have been refused before it wrote it, until the ``running`` report of a
+launch that hydrated, whose answer never came, names the Worker it went to. A start
+drops the records of a snapshot whose answer the API never recorded, as the store's
+stamp shows (:func:`drop_published_group_files`). So does an at-rest write of the
+file while no group of its kind is attached.
 
 The mark is what tells a file a group change made stale from one no group ever
 managed. A server with no mark and no unpublished file keeps its ``ops.json`` /
@@ -136,6 +141,9 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     NullLifecycleLock,
 )
 from mc_server_dashboard_api.servers.domain.player_directory import PlayerDirectory
+from mc_server_dashboard_api.servers.domain.store_generation import (
+    StoreGenerationReader,
+)
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -626,6 +634,45 @@ async def clear_marks_of_unmanaged_files(
                 [record for record in unpublished if record.kind in unmanaged],
             )
             await uow.commit()
+
+
+async def drop_published_group_files(
+    uow: UnitOfWork,
+    store_generation: StoreGenerationReader,
+    *,
+    community_id: CommunityId,
+    server_id: ServerId,
+) -> None:
+    """Drop the records of the player files a snapshot of their holder published.
+
+    Run inside the caller's unit of work, by a start before it reads what it owes
+    and before it writes anything to the store. A snapshot of the holder's working
+    set that published while nobody recorded its answer leaves the record: the
+    answer was lost, or it reached a release that found the row released already,
+    or a retry that found the working set gone. The store's stamp still says it. A
+    publish from the holder above the record's generation took a set packed after
+    the launch that named it, which holds the file, so the store holds it once that
+    publish's commit flipped the store to it, and carrying the file would write the
+    group list over what the game changed since
+    (:meth:`UnpublishedGroupFile.published_in`). A commit whose flip failed stamps
+    the holder over the working set from before, and drops nothing.
+    The stamp is read only for a record that names a holder and a generation. The
+    clear is token-guarded, as every clear is.
+    """
+
+    named = [
+        record
+        for record in await uow.groups.list_unpublished(server_id)
+        if record.worker_id is not None and record.generation is not None
+    ]
+    if not named:
+        return
+    store = await store_generation.current_stamp(
+        community_id=community_id, server_id=server_id
+    )
+    published = [record for record in named if record.published_in(store)]
+    if published:
+        await uow.groups.clear_unpublished(server_id, published)
 
 
 @dataclass(frozen=True)

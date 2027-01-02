@@ -108,6 +108,13 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
 )
+from mc_server_dashboard_api.servers.domain.groups import (
+    GroupId,
+    GroupKind,
+    GroupName,
+    Player,
+    PlayerGroup,
+)
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
@@ -299,6 +306,7 @@ def _restart_server_use_case(
         ),
         control_plane=control_plane,
         clock=clock,
+        store_generation=FakeStoreGenerationReader(),
     )
 
 
@@ -2850,3 +2858,78 @@ async def test_a_running_report_that_adopts_a_kept_servers_instance_audits_it(
             target_id=server.id.value,
         )
     ]
+
+
+async def _mark_ops(engine: AsyncEngine, server: Server) -> None:
+    """A change to the server's op group leaves its ``ops.json`` owed."""
+
+    async with ServersUnitOfWork(create_session_factory(engine)) as uow:
+        await uow.groups.mark_sync_pending([server.id], GroupKind.OP)
+        await uow.commit()
+
+
+@pytest.mark.parametrize(
+    ("change", "carried"),
+    [(None, False), ("before_the_report", True), ("after_the_report", True)],
+    ids=["no_change", "change_before_the_report", "change_after_the_report"],
+)
+async def test_a_start_answered_late_then_reported_running_owes_no_group_list(
+    engine: AsyncEngine, change: str | None, carried: bool
+) -> None:
+    """A start hydrates its Worker and launches with the owed ``ops.json``, but
+    its answer never comes in time. The reconciler's start meets the launch still
+    in flight, answered ``BUSY``. The Worker then reports the server running (real
+    sink), an operator is added in game, and a stop's final snapshot publishes the
+    set. The next start launches that file as the game left it, and carries the
+    group list only for a change made after the late start read it."""
+
+    clock = _AdvancingClock(_NOW)
+    server = await _create_server(engine, FakeFileStore(), clock)
+    worker = WorkerId(uuid.uuid4())
+    async with ServersUnitOfWork(create_session_factory(engine)) as uow:
+        group = PlayerGroup(
+            id=GroupId.new(),
+            community_id=server.community_id,
+            name=GroupName("ops"),
+            kind=GroupKind.OP,
+            players=[Player(uuid.uuid4(), "kept")],
+        )
+        await uow.groups.add(group)
+        await uow.groups.attach(group.id, server.id)
+        await uow.commit()
+    await _mark_ops(engine, server)
+    late = FakeControlPlane(place_to=worker, unavailable_kinds={"start"})
+    with pytest.raises(WorkerUnavailableError):
+        await _start_server_use_case(engine, late, clock)(
+            community_id=server.community_id, server_id=server.id
+        )
+    assert [e.rel_path for e in late.start_edits[-1]] == ["ops.json"]
+    held = late.held_generation(worker_id=worker, server_id=server.id)
+    assert held is not None
+    busy = FakeControlPlane(
+        place_to=worker,
+        held={(worker, server.id): held},
+        outcomes={"start": CommandOutcome(status=CommandStatus.BUSY)},
+    )
+    await _reconciler_tick(engine, busy, clock)
+    assert [kind for kind, _, _ in busy.dispatched] == ["start"]
+
+    if change == "before_the_report":
+        await _mark_ops(engine, server)
+    await _sink(engine, clock).record_observed_state(
+        server_id=str(server.id.value),
+        worker_id=str(worker.value),
+        state="running",
+        observed_at=clock.now(),
+    )
+    if change == "after_the_report":
+        await _mark_ops(engine, server)
+    await _stop_server_use_case(engine, FakeControlPlane(), clock)(
+        community_id=server.community_id, server_id=server.id
+    )
+    nxt = FakeControlPlane(place_to=worker)
+    await _start_server_use_case(engine, nxt, clock)(
+        community_id=server.community_id, server_id=server.id
+    )
+
+    assert ("ops.json" in [e.rel_path for e in nxt.start_edits[-1]]) is carried

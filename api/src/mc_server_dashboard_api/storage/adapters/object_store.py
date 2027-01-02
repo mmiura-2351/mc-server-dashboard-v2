@@ -51,7 +51,7 @@ import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, aclosing, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from types import TracebackType
@@ -682,12 +682,14 @@ class ObjectStorage(Storage):
         server_prefix: str,
         publisher: str | None,
         base: int | None = None,
+        snapshot: str | None = None,
     ) -> int:
         """Bump the generation and record the publisher in ONE marker object.
 
         A read-modify-write of the single combined marker: line 1 the bumped
         generation, line 2 the publishing Worker id (omitted when None), line 3 the
-        base it declared (only a snapshot commit passes one). Writing them as one
+        base it declared and line 4 the snapshot prefix it is about to flip the
+        pointer to (only a snapshot commit passes them). Writing them as one
         atomic PUT keeps the three consistent — a crash between two separate writes
         could attribute the previous publisher to the new generation and invert the
         publish-time guard. Every caller holds the per-server lock, so the
@@ -695,7 +697,7 @@ class ObjectStorage(Storage):
         """
 
         new_generation = await self._read_generation(client, server_prefix) + 1
-        body = _format_generation_marker(new_generation, publisher, base)
+        body = _format_generation_marker(new_generation, publisher, base, snapshot)
         await client.put_object(server_prefix + _GENERATION, body.encode())
         return new_generation
 
@@ -1176,7 +1178,7 @@ class ObjectStorage(Storage):
                 # flip that fails leaves the prior world one generation ahead, and
                 # the copied snapshot to the sweep, as it may be live.
                 generation = await self._bump_generation(
-                    client, server_prefix, publisher, declared_base
+                    client, server_prefix, publisher, declared_base, new_prefix
                 )
                 old_prefix = await self._flip_pointer(
                     client, h.community_id, h.server_id, new_prefix
@@ -1277,7 +1279,11 @@ class ObjectStorage(Storage):
         server_prefix = self._server_prefix(community_id, server_id)
         async with self._server_lock(community_id, server_id):
             async with self._client_factory() as client:
-                return await self._read_marker(client, server_prefix)
+                stamp = await self._read_marker(client, server_prefix)
+                live = await self._read_pointer(client, server_prefix)
+        return replace(
+            stamp, flipped=stamp.snapshot is not None and stamp.snapshot == live
+        )
 
     async def current_publisher(
         self, community_id: CommunityId, server_id: ServerId

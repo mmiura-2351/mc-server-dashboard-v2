@@ -157,9 +157,12 @@ async def _edit(uow: _PidUnitOfWork, clock: _AdvancingClock, server: Server) -> 
 async def _restart(
     uow: _PidUnitOfWork, clock: _AdvancingClock, server: Server
 ) -> Server:
-    return await RestartServer(uow=uow, control_plane=FakeControlPlane(), clock=clock)(
-        community_id=server.community_id, server_id=server.id
-    )
+    return await RestartServer(
+        uow=uow,
+        control_plane=FakeControlPlane(),
+        clock=clock,
+        store_generation=FakeStoreGenerationReader(),
+    )(community_id=server.community_id, server_id=server.id)
 
 
 _Writer = Callable[

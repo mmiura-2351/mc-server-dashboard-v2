@@ -1727,10 +1727,15 @@ class FakeGroupRepository(GroupRepository):
         self.by_id: dict[GroupId, PlayerGroup] = {}
         self.attachments: set[tuple[GroupId, ServerId]] = set()
         self.sync_pending: dict[tuple[ServerId, GroupKind], uuid.UUID] = {}
-        # (token, the Worker named as the holder) per (server, kind).
+        # (token, the Worker named as the holder, the store generation it was named
+        # at) per (server, kind).
         self.unpublished: dict[
-            tuple[ServerId, GroupKind], tuple[uuid.UUID, WorkerId | None]
+            tuple[ServerId, GroupKind], tuple[uuid.UUID, WorkerId | None, int | None]
         ] = {}
+        # The Worker an unanswered launch carried a mark or a record to, per
+        # (server, kind).
+        self.pending_sent_to: dict[tuple[ServerId, GroupKind], WorkerId] = {}
+        self.unpublished_sent_to: dict[tuple[ServerId, GroupKind], WorkerId] = {}
 
     def seed(self, group: PlayerGroup) -> None:
         self.by_id[group.id] = self._copy(group)
@@ -1875,6 +1880,7 @@ class FakeGroupRepository(GroupRepository):
         # FakeServerRepository, which this fake cannot see.
         for server_id in server_ids:
             self.sync_pending[(server_id, kind)] = uuid.uuid4()
+            self.pending_sent_to.pop((server_id, kind), None)
 
     async def list_sync_pending(self, server_id: ServerId) -> list[PendingGroupSync]:
         return sorted(
@@ -1892,19 +1898,31 @@ class FakeGroupRepository(GroupRepository):
         for pending in applied:
             if self.sync_pending.get((server_id, pending.kind)) == pending.token:
                 del self.sync_pending[(server_id, pending.kind)]
+                self.pending_sent_to.pop((server_id, pending.kind), None)
 
     async def mark_unpublished(
-        self, server_id: ServerId, kinds: Iterable[GroupKind], worker_id: WorkerId
+        self,
+        server_id: ServerId,
+        kinds: Iterable[GroupKind],
+        worker_id: WorkerId,
+        generation: int | None,
     ) -> None:
         # A server whose row is gone is not skipped, as in ``mark_sync_pending``.
         for kind in kinds:
-            self.unpublished[(server_id, kind)] = (uuid.uuid4(), worker_id)
+            self.unpublished[(server_id, kind)] = (uuid.uuid4(), worker_id, generation)
+            self.unpublished_sent_to.pop((server_id, kind), None)
 
     async def list_unpublished(self, server_id: ServerId) -> list[UnpublishedGroupFile]:
         return sorted(
             (
-                UnpublishedGroupFile(kind=kind, token=token, worker_id=holder)
-                for (marked, kind), (token, holder) in self.unpublished.items()
+                UnpublishedGroupFile(
+                    kind=kind, token=token, worker_id=holder, generation=generation
+                )
+                for (marked, kind), (
+                    token,
+                    holder,
+                    generation,
+                ) in self.unpublished.items()
                 if marked == server_id
             ),
             key=lambda record: record.kind.value,
@@ -1915,16 +1933,22 @@ class FakeGroupRepository(GroupRepository):
         server_id: ServerId,
         held: list[UnpublishedGroupFile],
         worker_id: WorkerId,
+        generation: int | None,
     ) -> None:
         for record in held:
             current = self.unpublished.get((server_id, record.kind))
             if current is not None and current[0] == record.token:
-                self.unpublished[(server_id, record.kind)] = (record.token, worker_id)
+                self.unpublished[(server_id, record.kind)] = (
+                    record.token,
+                    worker_id,
+                    generation,
+                )
+                self.unpublished_sent_to.pop((server_id, record.kind), None)
 
     async def release_unpublished(self, server_id: ServerId) -> None:
-        for (marked, kind), (token, _) in list(self.unpublished.items()):
+        for (marked, kind), (token, _, _) in list(self.unpublished.items()):
             if marked == server_id:
-                self.unpublished[(marked, kind)] = (token, None)
+                self.unpublished[(marked, kind)] = (token, None, None)
 
     async def clear_unpublished(
         self, server_id: ServerId, published: list[UnpublishedGroupFile]
@@ -1933,6 +1957,40 @@ class FakeGroupRepository(GroupRepository):
             current = self.unpublished.get((server_id, record.kind))
             if current is not None and current[0] == record.token:
                 del self.unpublished[(server_id, record.kind)]
+                self.unpublished_sent_to.pop((server_id, record.kind), None)
+
+    async def record_unanswered_launch(
+        self,
+        server_id: ServerId,
+        marks: list[PendingGroupSync],
+        unpublished: list[UnpublishedGroupFile],
+        worker_id: WorkerId,
+    ) -> None:
+        for pending in marks:
+            if self.sync_pending.get((server_id, pending.kind)) == pending.token:
+                self.pending_sent_to[(server_id, pending.kind)] = worker_id
+        for record in unpublished:
+            current = self.unpublished.get((server_id, record.kind))
+            if current is not None and current[0] == record.token:
+                self.unpublished_sent_to[(server_id, record.kind)] = worker_id
+
+    async def resolve_unanswered_launch(
+        self, server_id: ServerId, worker_id: WorkerId
+    ) -> None:
+        kinds = [
+            kind
+            for (marked, kind), sent_to in list(self.pending_sent_to.items())
+            if marked == server_id and sent_to == worker_id
+        ]
+        for kind in kinds:
+            del self.sync_pending[(server_id, kind)]
+            del self.pending_sent_to[(server_id, kind)]
+        for (marked, kind), sent_to in list(self.unpublished_sent_to.items()):
+            if marked == server_id and sent_to == worker_id:
+                token = self.unpublished[(marked, kind)][0]
+                self.unpublished[(marked, kind)] = (token, worker_id, None)
+                del self.unpublished_sent_to[(marked, kind)]
+        await self.mark_unpublished(server_id, kinds, worker_id, None)
 
 
 class FakePluginRepository(PluginRepository):

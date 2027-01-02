@@ -250,7 +250,12 @@ def _env(
                 control_plane=cp,
                 clock=the_clock,
             ),
-            restart_server=RestartServer(uow=uow, control_plane=cp, clock=the_clock),
+            restart_server=RestartServer(
+                uow=uow,
+                control_plane=cp,
+                clock=the_clock,
+                store_generation=FakeStoreGenerationReader(),
+            ),
             create_backup=CreateBackup(
                 uow=uow,
                 backup_store=store,

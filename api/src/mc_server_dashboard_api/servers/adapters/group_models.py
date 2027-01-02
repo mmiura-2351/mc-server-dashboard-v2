@@ -25,6 +25,7 @@ from __future__ import annotations
 import uuid
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     ForeignKey,
     Index,
@@ -117,6 +118,11 @@ class ServerGroupSyncPendingModel(Base):
     )
     kind: Mapped[str] = mapped_column(String, primary_key=True)
     token: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # The Worker a hydrated launch that carried this mark went to, whose answer
+    # never came. No FK, as ``server.assigned_worker_id``.
+    sent_to_worker_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
 
 
 class ServerGroupSyncUnpublishedModel(Base):
@@ -139,5 +145,11 @@ class ServerGroupSyncUnpublishedModel(Base):
     token: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     # No FK, as ``server.assigned_worker_id``.
     worker_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    # The store generation read once the launch that named ``worker_id`` succeeded.
+    generation: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # As on ``server_group_sync_pending``.
+    sent_to_worker_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )

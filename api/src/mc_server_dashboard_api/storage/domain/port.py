@@ -500,9 +500,13 @@ class WorkingSetStore(abc.ABC):
     ) -> GenerationStamp:
         """Return the whole generation marker, read as :meth:`settled_generation`.
 
-        The generation, the publisher and the base the publisher declared,
-        from one read of the marker under the per-server lock. A server
-        with no published snapshot reads generation 0 with neither.
+        The generation, the publisher, the base the publisher declared and the
+        snapshot a commit wrote the marker for, from one read of the marker under
+        the per-server lock. A server with no published snapshot reads generation
+        0 with none of them. Under the same lock, ``flipped`` tells whether
+        ``current`` is that snapshot: a commit writes the marker before it flips
+        ``current``, so a flip that failed leaves the marker naming its Worker
+        over the world from before, and ``flipped`` false.
         """
 
     @abc.abstractmethod
