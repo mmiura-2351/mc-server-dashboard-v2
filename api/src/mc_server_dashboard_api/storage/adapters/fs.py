@@ -928,7 +928,7 @@ class FsStorage(Storage):
         self._max_backup_entries = max_backup_entries
         self._seam = failure_seam or FailureSeam()
         self._tar_member_hook = tar_member_hook
-        # The version each file's last edit kept, while that edit has not landed
+        # The version each file's last edit kept, until that edit succeeds
         # (Section 5), keyed by the file's ring. Read and written under the
         # server lock. In memory, like that lock: a restart forgets every entry.
         self._pending_versions: dict[Path, str] = {}
@@ -3126,7 +3126,7 @@ class FsStorage(Storage):
                 self._server_root(community_id, server_id), API_EDIT_PUBLISHER
             )
             self._atomic_write(community_id, server_id, target, data)
-            # Landed: the version it kept records a change that happened.
+            # Succeeded: the version it kept records a change that landed.
             self._pending_versions.pop(versions, None)
         if captured:
             self._prune_after_edit(community_id, server_id, rel_path)
@@ -3247,9 +3247,9 @@ class FsStorage(Storage):
             self._server_root(community_id, server_id), API_EDIT_PUBLISHER
         )
         target.unlink()
-        # Landed: the version it kept records a change that happened.
-        self._pending_versions.pop(versions, None)
         _fsync_dir(target.parent)
+        # Succeeded: the version it kept records a change that landed.
+        self._pending_versions.pop(versions, None)
         self._prune_after_edit(community_id, server_id, rel_path)
 
     async def delete_dir(
@@ -3569,7 +3569,7 @@ class FsStorage(Storage):
         origin: VersionOrigin | None,
     ) -> None:
         """Capture ``source`` as the file's newest version before an edit changes
-        it, marked pending until that edit lands (Section 5).
+        it, marked pending until that edit succeeds (Section 5).
 
         A pending version that is still the newest, with the file still equal to
         it, was kept by an edit that failed before it changed anything, and

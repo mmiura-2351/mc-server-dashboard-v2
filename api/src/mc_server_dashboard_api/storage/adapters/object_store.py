@@ -494,7 +494,7 @@ class ObjectStorage(Storage):
         self._max_backup_entries = max_backup_entries
         self._seam = failure_seam or FailureSeam()
         self._temp_dir_reclaimed = False
-        # The version each file's last edit kept, while that edit has not landed
+        # The version each file's last edit kept, until that edit succeeds
         # (Section 5), keyed by the file's ring. Read and written under the
         # server lock. In memory, like that lock: a restart forgets every entry.
         self._pending_versions: dict[str, str] = {}
@@ -2476,13 +2476,13 @@ class ObjectStorage(Storage):
                 if not replaces:
                     await _forget_removed_folder(client, key)
                 await _put_file(client, key, data)
-                # Landed: the version it kept records a change that happened.
-                self._pending_versions.pop(versions, None)
                 self._seam.reach(PublishPhase.AFTER_FILE_TEMP_WRITE)
                 await client.put_object(
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
                 )
+                # Succeeded: the version it kept records a change that landed.
+                self._pending_versions.pop(versions, None)
                 if captured:
                     await self._prune_after_edit(
                         client, community_id, server_id, rel_path
@@ -2577,14 +2577,14 @@ class ObjectStorage(Storage):
                     API_EDIT_PUBLISHER,
                 )
                 await client.delete_object(key)
-                # Landed: the version it kept records a change that happened.
-                self._pending_versions.pop(versions, None)
                 # Re-write the pointer so the published state stays named explicitly,
                 # mirroring write_file's post-mutation pointer rewrite (Section 4.4).
                 await client.put_object(
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
                 )
+                # Succeeded: the version it kept records a change that landed.
+                self._pending_versions.pop(versions, None)
                 await self._prune_after_edit(client, community_id, server_id, rel_path)
 
     async def delete_dir(
@@ -2784,7 +2784,7 @@ class ObjectStorage(Storage):
         origin: VersionOrigin | None,
     ) -> None:
         """Capture ``source_key`` as the file's newest version before an edit
-        changes it, marked pending until that edit lands (Section 5).
+        changes it, marked pending until that edit succeeds (Section 5).
 
         A pending version that is still the newest, with the file still equal to
         it, was kept by an edit that failed before it changed anything, and

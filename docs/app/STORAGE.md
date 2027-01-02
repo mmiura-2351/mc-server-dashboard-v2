@@ -1682,8 +1682,9 @@ start's owed player files or a game-port change: its repeat writes nothing, so
 only the failed attempt's bump tells the Worker. Every file route answers an
 outage `503 storage_unavailable`, because a repeat converges (#3317). A
 repeated write, upload, make-dir or rollback finishes the edit; the version a
-rollback restores is still there, as a failed edit evicts no version (Section
-5, issue #4475). A repeated delete or rename finishes it too, or answers what
+rollback restores is still there, as a failed edit prunes no version (Section
+5, issue #4475), unless it is a failed edit's version that the file already
+equals (Section 5). A repeated delete or rename finishes it too, or answers what
 stands: a `404` once the source is gone, a `409 destination_exists` while both
 names stand. A plugin change reads
 the working set back: one whose jar's change landed keeps its row and answers
@@ -2504,7 +2505,7 @@ prefix of the same name coexist.
 **An edit prunes only once it has landed** (issue #4475). `write_file` and
 `delete_file` capture the prior content before the generation bump, but prune
 the ring only after the mutation (on object, after the pointer rewrite too).
-An edit that fails before then has captured a version and evicted none. The
+An edit that fails before then has captured a version and pruned none. The
 oldest version, which may be the one a rollback restores, is still there, so
 the repeat converges. So the ring may be one over its size after a failed edit;
 its repeat replaces that version rather than adding one (below). When the prune
@@ -2518,31 +2519,32 @@ so it prunes right after its capture.
 
 **A repeat replaces the version a failed edit kept** (issue #6396).
 `write_file` and `delete_file` mark the version they capture as pending until
-their change has landed: on fs once the write's rename and its directory fsync,
-or the delete's unlink, return; on object once the file's `PUT` or `DELETE`
-returns, before the pointer rewrite. A mark still there at the next capture of
-the file is that of an edit that failed before its change landed. When that
-version is still the newest and the file still equals it, it records no change,
-so the capture removes it (the origin first, as the prune does) before it keeps
-its own. However often an edit fails that way, the edit that lands leaves the
-ring that a single edit leaves, with its own id, and so its date, and its
-origin. Until then the failed edit's version lists like any other, with that
-edit's origin. Every other version records a change that landed and stays, even
-when the file equals it, as after a delete undone by a rollback or a write of
-the same bytes. An edit that captures nothing (the file is missing, a link, or
-`keep_version=False`) drops the file's mark. So does a change that landed,
-before anything after it can fail: after a failed pointer rewrite the file
-holds the new content, and its repeat keeps that content as a version too,
-which evicts one more of the oldest versions than a single edit does, however
-often it is repeated. A `PUT` or `DELETE` that lands but loses its answer keeps
-the mark; the file then no longer equals the version, or, for a delete, is
-missing at the next edit, so the version stays. The mark is kept in the API
+the edit has succeeded, right before its prune, so the next capture of the file
+finds a mark only after an edit that failed. When that version is still the
+newest and the file still equals it, that edit changed nothing and the version
+records no change: the capture removes it (the origin first, as the prune does)
+before it keeps its own. However often an edit fails that way, the edit that
+lands leaves the ring that a single edit leaves, with its own id, and so its
+date, and its origin. Until then the failed edit's version lists like any
+other, with that edit's origin. A rollback to it changes nothing in the file;
+if that rollback fails, its repeat finds the version replaced and answers a
+miss. Every other version records a change that landed and stays, even when the
+file equals it, as after a delete undone by a rollback or a write of the same
+bytes. An edit that failed after its change landed, as at a failed pointer
+rewrite or a lost answer, keeps its mark, and its version still stays: after a
+write the file no longer equals it, and after a delete the file is missing, so
+the next edit of it captures nothing, and an edit that captures nothing (the
+file is missing, a link, or `keep_version=False`) drops the file's mark. Only a
+restore, a snapshot commit or a rename that brings that content back before the
+next capture lets the capture remove it. The repeat of such a write keeps the
+new content as a version too, which evicts one more of the oldest versions than
+a single edit does, however often it is repeated. The mark is kept in the API
 process's memory, under the server lock, which is in-process too (Section 2). A
 restart forgets every mark, and the first capture after it keeps its own
 version beside a failed edit's, as on any edit. On the object backend, a
-capture that finds a pending version costs a `LIST` of the ring, a `HEAD` of
-the file, a `GET` of both when their sizes match, and a `DELETE` of the version
-and of its sidecar. A capture with no mark costs nothing more.
+capture that finds a mark costs a `LIST` of the ring, a `HEAD` of the file, a
+`GET` of both when their sizes match, and, when it removes the version, a
+`DELETE` of it and of its sidecar. A capture with no mark costs nothing more.
 
 **Crash-safe capture.** The version capture keeps its temp inside
 `versions/`: the prior content is streamed into a dot-prefixed temp sibling
