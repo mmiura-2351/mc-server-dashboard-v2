@@ -1041,12 +1041,12 @@ stays, and the next launch writes the file again.
 The generation is read only once no upload of the server from that Worker is
 in flight, and is null while one is: the count a start's hydrate waits on
 ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5). The Worker runs a launch of
-a server only once a snapshot of it queued ahead has returned, and a session
-that ends cancels its snapshots' uploads, so a set packed before the launch can
-publish after it only through an upload the API goes on committing after its
-command ended. Such a publish would name the Worker above the generation with
-the older copy. A record with no generation stays until a snapshot's answer
-clears it.
+a server only once a snapshot of it queued ahead has answered, and a snapshot
+body that outlives its answer, at its deadline or with its session, can no
+longer start an upload. So a set packed before the launch can publish after it
+only through an upload the API goes on committing after the snapshot answered.
+Such a publish would name the Worker above the generation with the older copy.
+A record with no generation stays until a snapshot's answer clears it.
 
 Pushing live changes to a running server via the Worker (EditFile + RCON reload)
 is deferred: not implemented.

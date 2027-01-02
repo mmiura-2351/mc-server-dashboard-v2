@@ -746,14 +746,15 @@ async def _generation_after_launch(
     For the records the launch names, so that a publish from ``worker_id`` above it
     took a working set packed after that launch
     (:meth:`UnpublishedGroupFile.published_in`). The Worker runs a launch of a
-    server only once a snapshot of it queued ahead has returned, and a session that
-    ends cancels its snapshots' uploads. A set packed before the launch can still
-    publish after it only through an upload the API holds whole and goes on
-    committing after its command ended, at its deadline or with its session. That
-    upload is in flight until it has published, so the generation is ``None`` while
-    one of the server from ``worker_id`` is, and is read only once none is. ``None``
-    too when Storage could not be read. A start never drops a record with no
-    generation from the stamp; only a snapshot whose answer is recorded clears it.
+    server only once a snapshot of it queued ahead has answered, and a snapshot body
+    that outlives its answer, at its deadline or with its session, can no longer
+    start an upload. A set packed before the launch can still publish after it only
+    through an upload the API holds whole and goes on committing after the snapshot
+    answered. That upload is in flight until it has published, so the generation is
+    ``None`` while one of the server from ``worker_id`` is, and is read only once
+    none is. ``None`` too when Storage could not be read. A start never drops a
+    record with no generation from the stamp; only a snapshot whose answer is
+    recorded clears it.
     """
 
     try:
