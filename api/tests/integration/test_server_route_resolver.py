@@ -6,10 +6,9 @@ import dataclasses
 import datetime as dt
 import os
 import uuid
-from collections.abc import AsyncIterator
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as CommunityUnitOfWork,
@@ -29,7 +28,6 @@ from mc_server_dashboard_api.servers.adapters.server_route_resolver import (
 from mc_server_dashboard_api.servers.adapters.unit_of_work import SqlAlchemyUnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId
 from tests.contracts.server_repositories import server
-from tests.integration.migrate import downgrade_base, upgrade_head
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.UTC)
@@ -37,19 +35,6 @@ _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.UTC)
 pytestmark = pytest.mark.skipif(
     _DB_URL is None, reason="MCD_TEST_DATABASE_URL not set (no real database)"
 )
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    integration_engine = create_async_engine(_DB_URL)
-    try:
-        yield integration_engine
-    finally:
-        await integration_engine.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def test_route_carries_the_motd_override(engine: AsyncEngine) -> None:

@@ -143,7 +143,9 @@ def test_revoke_one_returns_204_and_audits() -> None:
     assert fake.calls == [
         {"user_id": user.id, "session_id": RotationChainId(session_id)}
     ]
-    assert [e.operation for e in recorder.events] == [ops.AUTH_SESSION_REVOKE]
+    assert [(e.operation, e.target_type) for e in recorder.events] == [
+        (ops.AUTH_SESSION_REVOKE, ops.TARGET_USER)
+    ]
     assert recorder.events[0].actor_id == user.id.value
     assert recorder.events[0].outcome == Outcome.SUCCESS
 
@@ -294,7 +296,9 @@ def test_revoke_others_passes_presented_token_and_audits() -> None:
             "keep_session_id": None,
         }
     ]
-    assert [e.operation for e in recorder.events] == [ops.AUTH_SESSION_REVOKE]
+    assert [(e.operation, e.target_type) for e in recorder.events] == [
+        (ops.AUTH_SESSION_REVOKE, ops.TARGET_USER)
+    ]
 
 
 def test_revoke_others_declares_no_store() -> None:

@@ -27,7 +27,6 @@ import functools
 import os
 import time
 import uuid
-from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
@@ -115,7 +114,6 @@ from mc_server_dashboard_api.versions.domain.value_objects import (
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
 from tests.identity.fakes import make_authentication, make_user
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import (
     FakeBackupArchiveStore,
     FakeClock,
@@ -138,22 +136,16 @@ _CLOSE_NOT_FOUND = 4404
 
 
 @pytest.fixture
-async def _database(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[str]:
-    """Point the app at the real test DB and bring the schema to head.
+def _database(monkeypatch: pytest.MonkeyPatch, migrated_database: str) -> str:
+    """Point the app at the real test DB, at head.
 
     The app factory's lifespan builds the engine from ``MCD_API_DATABASE__URL``,
     so overriding it here makes the real DI graph run against this database (the
     autouse dummy-URL fixture is overridden for this test only).
     """
 
-    assert _DB_URL is not None
-    monkeypatch.setenv("MCD_API_DATABASE__URL", _DB_URL)
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    try:
-        yield _DB_URL
-    finally:
-        await downgrade_base(_DB_URL)
+    monkeypatch.setenv("MCD_API_DATABASE__URL", migrated_database)
+    return migrated_database
 
 
 async def _seed_member(db_url: str, user_id: uuid.UUID) -> CommunityId:

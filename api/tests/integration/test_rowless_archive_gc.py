@@ -45,10 +45,9 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
-from tests.integration.test_integrity_sweep import (  # noqa: F401
+from tests.integration.test_integrity_sweep import (
     _put_backup,
     _seed_server,
-    engine,
 )
 from tests.servers.fakes import FakeClock
 from tests.storage.helpers import healthy_region_bytes
@@ -87,7 +86,7 @@ async def _refs(
     return {key.value for key in keys}
 
 
-async def _add_row(engine: AsyncEngine, server: ServerId, ref: str) -> BackupId:  # noqa: F811
+async def _add_row(engine: AsyncEngine, server: ServerId, ref: str) -> BackupId:
     backup_id = BackupId.new()
     async with ServersUnitOfWork(create_session_factory(engine)) as uow:
         await uow.backups.add(
@@ -107,7 +106,7 @@ async def _add_row(engine: AsyncEngine, server: ServerId, ref: str) -> BackupId:
 
 
 def _reclaim(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     storage: FsStorage,
     at: dt.datetime,
 ) -> ReclaimRowlessBackupArchives:
@@ -127,7 +126,7 @@ def _reclaim(
 # Two archive writes fsync on the fs backend: a budget of 6 each at 10 s, plus 30 s.
 @pytest.mark.timeout(2 * 6 * 10 + 30)
 async def test_keeps_an_old_archive_that_lost_its_row_for_the_grace_after_it_was_seen(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     tmp_path: Path,
 ) -> None:
     # An archive as old as its backup loses its row, as to a false NotFound of the
@@ -154,7 +153,7 @@ async def test_keeps_an_old_archive_that_lost_its_row_for_the_grace_after_it_was
 
 @pytest.mark.timeout(6 * 10 + 30)
 async def test_an_archive_named_again_gets_a_new_grace_when_it_loses_its_row(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     tmp_path: Path,
 ) -> None:
     # The pass that sees a row name the archive again forgets when it was first seen
@@ -180,7 +179,7 @@ async def test_an_archive_named_again_gets_a_new_grace_when_it_loses_its_row(
 
 @pytest.mark.timeout(6 * 10 + 30)
 async def test_a_server_another_operation_holds_keeps_its_leftover(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

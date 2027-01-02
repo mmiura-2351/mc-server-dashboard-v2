@@ -934,8 +934,15 @@ file from the then-current union before it decides whether to hydrate:
 - The write advances the working-set generation like any at-rest edit, so a
   Worker still holding the previous run's scratch hydrates instead of booting the
   pre-change file ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1).
-- A file whose bytes already equal the union (the change was made at rest) is not
-  rewritten.
+- A file whose bytes already equal the union is not rewritten: the change was
+  made at rest, or it undid one the store never held, such as a player added
+  while the server ran, written by a restart, and removed again.
+- The store's file says nothing of the working set a Worker holds. A start that
+  skips the hydrate, because its Worker holds a working set at least as new as
+  the store's (a stop whose final snapshot failed leaves one), runs that set,
+  which may still hold the pre-change file. So such a start also carries the
+  owed files on its `StartServer` command, and the Worker writes them into that
+  set before the launch, as on the reconciler's re-dispatch (below).
 - A storage failure fails the start with 503 `seed_failed` before anything is
   launched, and the row stays for the next attempt. A directory at the file's
   name fails it with 409 `launch_file_is_a_directory` instead, since no retry
@@ -955,7 +962,7 @@ running server by restarting it. Which launches apply owed files, and how:
 
 | Launch | Owed files |
 |---|---|
-| Start (operator or schedule) | Applied, as above. |
+| Start (operator or schedule) | Applied, as above. A start that skips the hydrate also has the files ride its `StartServer` command, for the Worker to write into the working set it holds. |
 | Reconciler placement of an unassigned server | Applied before placing; this launch always hydrates from the store. |
 | Restart (operator or schedule) | Applied on the Worker. The files ride the `RestartServer` command, and the Worker writes them into its own working set once the stop has confirmed and before the relaunch. |
 | Reconciler re-dispatch onto the Worker that still holds the server (typically after a crash) | Applied on the Worker. The files ride the `StartServer` command, and the Worker writes them into the working set it launches. That is its retained scratch, which may be newer than the store, or the store's working set when the Worker does not hold that one and the re-dispatch hydrates it first, as it always has. |

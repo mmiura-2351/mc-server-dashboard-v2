@@ -30,7 +30,6 @@ import os
 import tarfile
 import uuid
 import zipfile
-from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import BinaryIO
 
@@ -42,7 +41,6 @@ from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
-    create_async_engine,
 )
 
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
@@ -100,7 +98,6 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
 from tests.core.fakes import RecordingSleep, server_error
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import (
     FakeControlPlane,
     FakeJarProvisioner,
@@ -273,19 +270,6 @@ class _SignallingLock(PgLifecycleLock):
         if not got:
             self.contended.set()
             await PgLifecycleLock._acquire(conn, key, server_id)
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _seed_community(engine: AsyncEngine) -> CommunityId:

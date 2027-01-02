@@ -47,10 +47,9 @@ from mc_server_dashboard_api.servers.domain.backup import Backup, BackupSource
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from tests.integration.test_held_report_frame import _first_commit_answer_lost
-from tests.integration.test_integrity_sweep import (  # noqa: F401
+from tests.integration.test_integrity_sweep import (
     _publish,
     _seed_server,
-    engine,
 )
 from tests.servers.fakes import FakeClock, FakeControlPlane
 from tests.storage.helpers import healthy_region_bytes, region_targz
@@ -71,7 +70,7 @@ class _DeletesTheServerAfterTheWrite(StorageBackupStoreAdapter):
     """Writes the archive, then deletes the server's row, so the backup's INSERT
     breaks its foreign key."""
 
-    def __init__(self, *, storage: FsStorage, engine: AsyncEngine) -> None:  # noqa: F811
+    def __init__(self, *, storage: FsStorage, engine: AsyncEngine) -> None:
         super().__init__(storage=storage)
         self._engine = engine
 
@@ -133,7 +132,7 @@ async def _back_up(
     )
 
 
-async def _row_refs(engine: AsyncEngine) -> list[str]:  # noqa: F811
+async def _row_refs(engine: AsyncEngine) -> list[str]:
     async with engine.connect() as conn:
         result = await conn.execute(text("SELECT storage_ref FROM backup"))
         return [ref for (ref,) in result]
@@ -149,7 +148,7 @@ async def _archive_refs(
 
 @_KINDS
 async def test_a_backup_whose_commit_answer_is_lost_keeps_its_row_and_archive(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     tmp_path: Path,
     kind: str,
 ) -> None:
@@ -174,7 +173,7 @@ async def test_a_backup_whose_commit_answer_is_lost_keeps_its_row_and_archive(
 
 @_KINDS
 async def test_a_backup_whose_insert_is_refused_deletes_its_archive(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     tmp_path: Path,
     kind: str,
 ) -> None:
@@ -207,7 +206,7 @@ class _HangsBetweenInsertAndCommit(ServersUnitOfWork):
 
 
 async def test_a_create_cancelled_between_its_insert_and_its_commit_leaves_neither(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     tmp_path: Path,
 ) -> None:
     community, server = await _seed_server(engine)

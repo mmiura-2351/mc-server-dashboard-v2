@@ -3,6 +3,7 @@ package bedrock
 import (
 	"encoding/binary"
 	"net"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -51,8 +52,10 @@ func TestReadHelloOversizedFrame(t *testing.T) {
 		_, _ = a.Write(lenBuf[:])
 	}()
 
-	if _, err := readHello(b); err == nil {
-		t.Error("expected an error for an oversized frame")
+	// The frame's body never arrives, so only the size check can name the error
+	// before the handshake deadline does.
+	if _, err := readHello(b); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("readHello = %v, want the frame refused for its size", err)
 	}
 }
 

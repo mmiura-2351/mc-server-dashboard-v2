@@ -10,10 +10,12 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"math/big"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -457,13 +459,14 @@ func closeWrite(t *testing.T, conn net.Conn) {
 }
 
 // assertReadClosed reads from conn under a short deadline and requires the read
-// to return without delivering data (EOF or a closed-conn error).
+// to return without delivering data (EOF or a closed-conn error). Reaching the
+// deadline means the conn is still open, so it fails too.
 func assertReadClosed(t *testing.T, conn net.Conn) {
 	t.Helper()
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	buf := make([]byte, 1)
-	if n, err := conn.Read(buf); err == nil {
-		t.Fatalf("read returned %d bytes with nil error, want EOF/closed", n)
+	if n, err := conn.Read(buf); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("read = (%d bytes, %v), want EOF/closed", n, err)
 	}
 }
 
@@ -579,11 +582,7 @@ func TestShutdownClosesTunnels(t *testing.T) {
 	cancel() // Worker shutdown.
 
 	// The relay's conn must reach EOF/closed once the Dialer closes it.
-	_ = relayConn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	buf := make([]byte, 1)
-	if _, err := relayConn.Read(buf); err == nil {
-		t.Fatal("relay conn still readable after shutdown; tunnel was not closed")
-	}
+	assertReadClosed(t, relayConn)
 }
 
 // readN reads exactly n bytes from conn under a short deadline.

@@ -1,8 +1,8 @@
 """Integration tests for the audit writer + query adapters on PostgreSQL.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
-otherwise (TESTING.md Section 5). The real migrations create and drop the ``audit_log``
-table, so the adapters run against the documented shape (DATABASE.md Section 9).
+otherwise (TESTING.md Section 5). The real migrations create the ``audit_log`` table,
+so the adapters run against the documented shape (DATABASE.md Section 9).
 Verifies fire-after-commit independence (FR-AUD-2): the writer commits in its own
 transaction, unaffected by an outer rolled-back session, and -- the converse ordering
 invariant -- a never-recorded event leaves no row. Also covers the query's filters,
@@ -14,11 +14,10 @@ from __future__ import annotations
 import datetime as dt
 import os
 import uuid
-from collections.abc import AsyncIterator
 
 import pytest
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api.audit.adapters.models import AuditLogModel
 from mc_server_dashboard_api.audit.adapters.query import SqlAlchemyAuditQuery
@@ -27,7 +26,6 @@ from mc_server_dashboard_api.audit.domain.clock import Clock
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
 from mc_server_dashboard_api.audit.domain.query import AuditFilter
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
-from tests.integration.migrate import downgrade_base, upgrade_head
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -47,19 +45,6 @@ class _FixedClock(Clock):
 
     def now(self) -> dt.datetime:
         return self._now
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _row_count(engine: AsyncEngine) -> int:

@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import os
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import Sequence
 
 import pytest
 from sqlalchemy import select
@@ -49,7 +49,7 @@ from mc_server_dashboard_api.identity.domain.value_objects import (
     UserId,
 )
 from tests.identity.fakes import FakeClock, FakeTokenService, make_user
-from tests.integration.races import SETTLE_TIMEOUT, race_database
+from tests.integration.races import SETTLE_TIMEOUT
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -59,15 +59,6 @@ pytestmark = pytest.mark.skipif(
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _REFRESH_TTL = dt.timedelta(days=14)
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    # The race engine: a failure while a transaction holds a row must not hang
-    # the downgrade at teardown.
-    assert _DB_URL is not None
-    async with race_database(_DB_URL) as eng:
-        yield eng
 
 
 async def _seed_user(factory: async_sessionmaker[AsyncSession]) -> UserId:

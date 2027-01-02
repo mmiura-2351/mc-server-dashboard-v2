@@ -121,7 +121,7 @@ def pytest_configure(config: pytest.Config) -> None:
     """Redirect ``MCD_TEST_DATABASE_URL`` to a fresh per-run database.
 
     The DB-gated integration tests read ``MCD_TEST_DATABASE_URL`` at import time
-    and run ``downgrade base`` / ``upgrade head`` against it. That URL is taken as a
+    and migrate, or recreate, the database it names. That URL is taken as a
     *base/maintenance* connection, and a unique ``<dbname>_<short-uuid>`` database is
     created per session, so parallel runs (e.g. agent worktrees sharing one Postgres)
     cannot race on the schema or leave orphan tables behind. Runs before collection, so

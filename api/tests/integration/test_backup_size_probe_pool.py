@@ -35,10 +35,9 @@ from mc_server_dashboard_api.servers.domain.backup import (
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from tests.core.fakes import CheckedOutConnections
-from tests.integration.test_integrity_sweep import (  # noqa: F401
+from tests.integration.test_integrity_sweep import (
     _put_backup,
     _seed_server,
-    engine,
 )
 from tests.storage.helpers import healthy_region_bytes
 
@@ -70,7 +69,7 @@ class _HangingSizeStore(StorageBackupStoreAdapter):
 
 
 async def test_a_listing_whose_size_probe_hangs_holds_no_pool_connection(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     tmp_path: Path,
 ) -> None:
     checked_out = CheckedOutConnections(engine)

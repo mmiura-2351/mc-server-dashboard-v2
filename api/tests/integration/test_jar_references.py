@@ -11,10 +11,9 @@ from __future__ import annotations
 import datetime as dt
 import os
 import uuid
-from collections.abc import AsyncIterator
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as CommunityUnitOfWork,
@@ -40,7 +39,6 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 from mc_server_dashboard_api.versions.adapters.server_jar_references import (
     ServerJarReferences,
 )
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import FakeClock, FakeFileStore, FakeVersionValidator
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
@@ -52,19 +50,6 @@ pytestmark = pytest.mark.skipif(
 _NOW = dt.datetime(2026, 6, 5, 12, 0, tzinfo=dt.timezone.utc)
 _SHA_A = "a" * 64
 _SHA_B = "b" * 64
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _seed_community(engine: AsyncEngine) -> uuid.UUID:

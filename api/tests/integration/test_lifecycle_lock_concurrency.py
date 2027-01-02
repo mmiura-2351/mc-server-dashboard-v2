@@ -26,7 +26,7 @@ import os
 import threading
 import uuid
 import zipfile
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
 import pytest
@@ -81,7 +81,6 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     WorkerId,
 )
 from tests.core.fakes import CheckedOutConnections
-from tests.integration.races import race_database
 from tests.servers.fakes import (
     FakeBackupArchiveStore,
     FakeControlPlane,
@@ -141,17 +140,6 @@ class _BlockingBackupStore(FakeBackupArchiveStore):
             fence=fence,
             check_properties=check_properties,
         )
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    # A failing run can leave a transaction open: a plugin install that leaks
-    # its connection fails the no-connection assertion with the connection
-    # still checked out. A teardown downgrade would wait on that transaction's locks;
-    # race_database ends such transactions before it downgrades.
-    assert _DB_URL is not None
-    async with race_database(_DB_URL) as eng:
-        yield eng
 
 
 async def _seed_community(engine: AsyncEngine) -> uuid.UUID:

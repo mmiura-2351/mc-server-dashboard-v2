@@ -128,7 +128,9 @@ def test_deactivate_returns_204_and_audits() -> None:
     resp = client.post(f"/api/admin/users/{target}/deactivate")
     assert resp.status_code == 204
     assert fake.calls[0]["active"] is False
-    assert [e.operation for e in recorder.events] == [ops.USER_DEACTIVATE]
+    assert [(e.operation, e.target_type) for e in recorder.events] == [
+        (ops.USER_DEACTIVATE, ops.TARGET_USER)
+    ]
     assert recorder.events[0].target_id == target
 
 
