@@ -1271,7 +1271,7 @@ class BackupRestoreIncompleteError(ServerError):
     outage among them, and anything else stays an unmapped 500.
     ``publication_unknown`` says the store could not confirm that it published
     (:class:`BackupRestorePublicationUnknownError`), so the backup may not be live
-    whichever step failed after it.
+    whichever step failed after it: the edge answers that before any cause.
     """
 
     def __init__(

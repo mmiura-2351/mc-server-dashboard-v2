@@ -760,7 +760,8 @@ restored files are live and only the steps after the flip were skipped. It
 answers the same when one of those steps fails on a store or database outage and
 has no answer of its own, such as the removal of a client-only jar or the clear
 of `restore_incomplete` (#6377). A restore whose store could not confirm its
-flip answers `503 publish_unknown` in both cases (#6437). A
+flip answers `503 publish_unknown` in both cases, as for any failure after that
+flip (#6437). A
 create or an import whose server row is committed, and an update whose row
 change is, answer `503 seed_failed` instead, as for a write that fails after
 that commit (Section 9). A route that audits a busy lock records a lost one as
@@ -1690,11 +1691,10 @@ its answer is lost. The file history names no user for such an edit.
 Backup restore is the exception: any failure after its publish records `error`.
 That covers 503 `seed_failed`, 503 `plugin_reconcile_incomplete`, 503
 `publish_incomplete` from a store that failed after its flip, 503
-`publish_unknown` from one that could not confirm its flip (#3564), whether or
-not a lifecycle lock lost after it, or a step after it that failed on a store or
-database outage, followed (#6437), 503 `restore_incomplete` from a lifecycle
-lock lost after a confirmed flip (#3927) or from a step after one that failed on
-a store or database outage (#6377), 503
+`publish_unknown` from one that could not confirm its flip (#3564), whatever
+failed after it (#6437), 503 `restore_incomplete` from a lifecycle lock lost
+after a confirmed flip (#3927) or from a step after one that failed on a store
+or database outage (#6377), 503
 `bedrock_port_range_exhausted` and 409 `bedrock_port_taken` from a restored
 Geyser that found no Bedrock port (#4823), and an unmapped 500. When the published backup was a forced corrupt one, that `error`
 is recorded as `backup:force_restore`, not `backup:restore` (#3269).
