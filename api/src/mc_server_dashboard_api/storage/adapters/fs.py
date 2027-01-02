@@ -3546,19 +3546,18 @@ class FsStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         source: Path,
+        version_id: str,
         origin: VersionOrigin | None,
-    ) -> str:
-        """Copy the current content of ``source`` into ``versions/``, then
-        record ``origin`` beside it when one is given (Section 5). Returns the
-        new version's id."""
+    ) -> None:
+        """Copy the current content of ``source`` into ``versions/`` as
+        ``version_id``, then record ``origin`` beside it when one is given
+        (Section 5)."""
 
         versions = self._versions_dir(community_id, server_id, rel_path)
         versions.mkdir(parents=True, exist_ok=True)
-        version_id = _new_version_id()
         self._atomic_copy(source, versions / version_id)
         if origin is not None:
             _write_version_origin(versions, version_id, origin)
-        return version_id
 
     def _keep_prior_version(
         self,
@@ -3569,7 +3568,8 @@ class FsStorage(Storage):
         origin: VersionOrigin | None,
     ) -> None:
         """Capture ``source`` as the file's newest version before an edit changes
-        it, marked pending until that edit succeeds (Section 5).
+        it, marked pending from before the copy until that edit succeeds
+        (Section 5).
 
         A pending version that is still the newest, with the file still equal to
         it, was kept by an edit that failed before it changed anything, and
@@ -3580,18 +3580,20 @@ class FsStorage(Storage):
         """
 
         versions = self._versions_dir(community_id, server_id, rel_path)
-        pending = self._pending_versions.pop(versions, None)
+        pending = self._pending_versions.get(versions)
         if (
             pending is not None
             and self._matches_newest_version(versions, source) == pending
         ):
             self._remove_version(versions, pending)
-        version_id = self._capture_version(
-            community_id, server_id, rel_path, source, None
-        )
+        # The mark moves on only once the pending version is gone, so a capture
+        # that fails at the compare or the removal leaves it to the next one; and
+        # before the copy, so a copy that lands but reports a failure is marked.
+        version_id = _new_version_id()
         self._pending_versions[versions] = version_id
-        if origin is not None:
-            _write_version_origin(versions, version_id, origin)
+        self._capture_version(
+            community_id, server_id, rel_path, source, version_id, origin
+        )
 
     async def retain_file_version(
         self,
@@ -3679,8 +3681,9 @@ class FsStorage(Storage):
         versions = self._versions_dir(community_id, server_id, rel_path)
         if self._matches_newest_version(versions, target) is not None:
             return None  # unchanged since the newest retained version: skip churn
-        version_id = self._capture_version(
-            community_id, server_id, rel_path, target, None
+        version_id = _new_version_id()
+        self._capture_version(
+            community_id, server_id, rel_path, target, version_id, None
         )
         self._prune_versions(versions)
         return VersionId(version_id)

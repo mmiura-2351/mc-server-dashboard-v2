@@ -2518,12 +2518,16 @@ prunes the whole excess. `retain_file_version` changes nothing in `current/`,
 so it prunes right after its capture.
 
 **A repeat replaces the version a failed edit kept** (issue #6396).
-`write_file` and `delete_file` mark the version they capture as pending until
-the edit has succeeded, right before its prune, so the next capture of the file
-finds a mark only after an edit that failed. When that version is still the
+`write_file` and `delete_file` mark the version they capture as pending, from
+before they copy it until the edit has succeeded, right before its prune, so
+the next capture of the file finds a mark only after an edit that failed, even
+one whose copy landed but reported a failure. When that version is still the
 newest and the file still equals it, that edit changed nothing and the version
 records no change: the capture removes it (the origin first, as the prune does)
-before it keeps its own. However often an edit fails that way, the edit that
+before it keeps its own. The mark moves to the new version only once the old
+one is gone, so a capture that fails at the compare or the removal leaves the
+mark to the next one; a mark whose copy never landed names no version, and the
+next capture removes none. However often an edit fails that way, the edit that
 lands leaves the ring that a single edit leaves, with its own id, and so its
 date, and its origin. Until then the failed edit's version lists like any
 other, with that edit's origin. A rollback to it changes nothing in the file;

@@ -2759,20 +2759,19 @@ class ObjectStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         source_key: str,
+        version_id: str,
         origin: VersionOrigin | None,
-    ) -> str:
-        """Copy ``source_key`` into the file's ring, then record ``origin``
-        beside it when one is given (Section 5). Returns the new version's id."""
+    ) -> None:
+        """Copy ``source_key`` into the file's ring as ``version_id``, then
+        record ``origin`` beside it when one is given (Section 5)."""
 
         versions = self._versions_prefix(community_id, server_id, rel_path)
-        version_id = _new_version_id()
         version_key = versions + version_id
         await client.copy_object(source_key, version_key)
         if origin is not None:
             await client.put_object(
                 version_key + VERSION_ORIGIN_SUFFIX, encode_version_origin(origin)
             )
-        return version_id
 
     async def _keep_prior_version(
         self,
@@ -2784,7 +2783,8 @@ class ObjectStorage(Storage):
         origin: VersionOrigin | None,
     ) -> None:
         """Capture ``source_key`` as the file's newest version before an edit
-        changes it, marked pending until that edit succeeds (Section 5).
+        changes it, marked pending from before the copy until that edit succeeds
+        (Section 5).
 
         A pending version that is still the newest, with the file still equal to
         it, was kept by an edit that failed before it changed anything, and
@@ -2795,7 +2795,7 @@ class ObjectStorage(Storage):
         """
 
         versions = self._versions_prefix(community_id, server_id, rel_path)
-        pending = self._pending_versions.pop(versions, None)
+        pending = self._pending_versions.get(versions)
         if (
             pending is not None
             and await self._matches_newest_version(client, versions, source_key)
@@ -2805,15 +2805,14 @@ class ObjectStorage(Storage):
             # without its version (Section 5).
             await client.delete_object(versions + pending + VERSION_ORIGIN_SUFFIX)
             await client.delete_object(versions + pending)
-        version_id = await self._capture_version(
-            client, community_id, server_id, rel_path, source_key, None
-        )
+        # The mark moves on only once the pending version is gone, so a capture
+        # that fails at the compare or the removal leaves it to the next one; and
+        # before the copy, so a copy that lands but reports a failure is marked.
+        version_id = _new_version_id()
         self._pending_versions[versions] = version_id
-        if origin is not None:
-            await client.put_object(
-                versions + version_id + VERSION_ORIGIN_SUFFIX,
-                encode_version_origin(origin),
-            )
+        await self._capture_version(
+            client, community_id, server_id, rel_path, source_key, version_id, origin
+        )
 
     @staticmethod
     def _ring_members(objs: list[S3Object], versions_prefix: str) -> list[S3Object]:
@@ -2901,8 +2900,9 @@ class ObjectStorage(Storage):
                     is not None
                 ):
                     return None  # unchanged since the newest retained version
-                version_id = await self._capture_version(
-                    client, community_id, server_id, rel_path, key, None
+                version_id = _new_version_id()
+                await self._capture_version(
+                    client, community_id, server_id, rel_path, key, version_id, None
                 )
                 await self._prune_versions(client, versions)
                 return VersionId(version_id)

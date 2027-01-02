@@ -27,8 +27,9 @@ interrupted edit left live is live at an advanced generation: a Worker still hol
 old one hydrates instead of booting it. The edit's last step, the pointer rewrite, is
 where these tests interrupt it after its mutation has landed.
 
-The fs backend is driven only for edits that fail at their bump, with its
-generation-marker write failing. Elsewhere it is not: it raises the same storage outage
+The fs backend is driven only for edits that fail before they change anything: at their
+bump, with its generation-marker write failing, or at the version they keep, with the
+helper for that step failing. Elsewhere it is not: it raises the same storage outage
 type for a device fault (pinned for every Port method in
 ``tests/storage/test_outage_contract.py``), and only the object stub can fail one exact
 call of a multi-call operation.
@@ -613,18 +614,69 @@ async def test_rollback_interrupted_at_its_bump_keeps_the_version_it_restores(
     assert await rig.read("server.properties") == restored
 
 
+def _eio(*_: object) -> None:
+    raise OSError(errno.EIO, "Input/output error")
+
+
 def _fail_the_bump(rig: _Rig, backend: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail every edit at its generation bump: after it kept the file's version,
     before it changes anything."""
 
     if backend == "fs":
-
-        def _write_marker(*_: object) -> None:
-            raise OSError(errno.EIO, "Input/output error")
-
-        monkeypatch.setattr(rig.storage, "_write_marker", _write_marker)
+        monkeypatch.setattr(rig.storage, "_write_marker", _eio)
     else:
         rig.faults.when = _generation_bump
+
+
+def _fail_the_copy(rig: _Rig, backend: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail every edit once its copy of the file's version has landed: a lost answer
+    on object, and on fs an error after the rename, as a failed sync of the ring's
+    directory raises."""
+
+    if isinstance(rig.storage, FsStorage):
+        land = rig.storage._atomic_copy
+
+        def _atomic_copy(source: Path, target: Path) -> None:
+            land(source, target)
+            _eio()
+
+        monkeypatch.setattr(rig.storage, "_atomic_copy", _atomic_copy)
+    else:
+        rig.faults.lose_response = lambda op, key: op == "copy_object"
+
+
+def _fail_the_compare(rig: _Rig, backend: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail every edit at the bump, and a repeat already at its compare of the file
+    with the version a failed edit kept: the ring's ``LIST`` on object."""
+
+    _fail_the_bump(rig, backend, monkeypatch)
+    if backend == "fs":
+        monkeypatch.setattr(rig.storage, "_matches_newest_version", _eio)
+    else:
+        rig.faults.when = lambda op, key: (
+            _generation_bump(op, key) or (op == "list_objects" and "/versions/" in key)
+        )
+
+
+def _fail_the_removal(rig: _Rig, backend: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail every edit at the bump, and a repeat already at its removal of the
+    version a failed edit kept: the ring's ``DELETE`` on object."""
+
+    _fail_the_bump(rig, backend, monkeypatch)
+    if backend == "fs":
+        monkeypatch.setattr(rig.storage, "_remove_version", _eio)
+    else:
+        rig.faults.when = lambda op, key: (
+            _generation_bump(op, key) or (op == "delete_object" and "/versions/" in key)
+        )
+
+
+_FAULTS = {
+    "at-the-bump": _fail_the_bump,
+    "after-the-copy": _fail_the_copy,
+    "at-the-compare": _fail_the_compare,
+    "at-the-removal": _fail_the_removal,
+}
 
 
 _Edit = Callable[[_Rig, VersionOrigin | None], Awaitable[None]]
@@ -654,6 +706,7 @@ async def _history(rig: _Rig) -> list[tuple[bytes, VersionOrigin | None]]:
     ]
 
 
+@pytest.mark.parametrize("fault", list(_FAULTS))
 @pytest.mark.parametrize("edit", sorted(_EDITS))
 @pytest.mark.parametrize(
     "backend",
@@ -664,18 +717,22 @@ async def _history(rig: _Rig) -> list[tuple[bytes, VersionOrigin | None]]:
     ],
 )
 async def test_failed_edits_before_the_one_that_lands_cost_what_one_edit_costs(
-    backend: str, edit: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    backend: str,
+    edit: str,
+    fault: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each failed attempt keeps the file as a version, then fails at the bump with
-    nothing changed. A repeat finds that version still pending and equal to the file,
-    and keeps its own copy in its place, so the edit that lands leaves the ring a single
-    edit leaves: the replaced content once, then every version before it but the
-    oldest."""
+    """Each failed attempt fails with nothing changed: at the bump, once its copy of the
+    file's version has landed, or already at replacing the version an earlier attempt
+    kept. A version an attempt kept stays pending, equal to the file, until a repeat has
+    replaced it with its own copy, so the edit that lands leaves the ring a single edit
+    leaves: the replaced content once, then every version before it but the oldest."""
 
     rig, _ = await _with_a_full_ring(tmp_path if backend == "fs" else None)
     replaced = await rig.read("server.properties")
     before = [content for content, _ in await _history(rig)]
-    _fail_the_bump(rig, backend, monkeypatch)
+    _FAULTS[fault](rig, backend, monkeypatch)
 
     for _ in range(3):
         with pytest.raises(ServerFileStorageUnavailableError):
