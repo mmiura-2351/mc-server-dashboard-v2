@@ -1,9 +1,9 @@
-"""Every HTTP route refuses whom its gate refuses.
+"""Each route of the API refuses the callers its gate must refuse.
 
-``_GATES`` lists each route the routers declare with the gate it must have, and the
-first test fails for a route that is missing from it. The second sends each gated
-route the callers its gate must refuse, with fakes for the token check, the
-membership and the permissions:
+``_GATES`` lists every ``APIRoute`` of the app, method by method, with the gate it
+must have. The first test fails for a route missing from it, and for a row with no
+route. The second sends each gated route the callers its gate must refuse, with fakes
+for the token check, the membership and the permissions:
 
 - no token: 401;
 - for a route that asks a permission: a non-member gets 404 from the membership
@@ -15,7 +15,8 @@ membership and the permissions:
 - for a platform-admin route, or one that needs ``server:update`` in some community:
   an ordinary user gets 403.
 
-The Web socket routes authorize in their handshake, and their own tests pin that.
+The Web socket routes, the OpenAPI document and the docs assets are not
+``APIRoute``s, and are not in the table.
 """
 
 from __future__ import annotations
