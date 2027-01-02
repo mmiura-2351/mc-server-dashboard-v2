@@ -262,8 +262,8 @@ class BackupArchiveStore(abc.ABC):
         single retained ``tar.gz`` and drop the unpacked working-set tree, leaving
         ``backups/`` for the caller to prune separately. Packing is mandatory and
         fail-closed — a pack failure leaves the working set intact and the error
-        propagates, so a failed delete never silently loses the latest state. A
-        server with no published snapshot is a no-op (nothing to pack).
+        propagates, so a failed delete never silently loses the latest stored
+        state. A server with no published snapshot is a no-op (nothing to pack).
 
         ``fence`` is the caller's lifecycle-lock check, awaited
         under the store's per-server lock after the pack and before anything is

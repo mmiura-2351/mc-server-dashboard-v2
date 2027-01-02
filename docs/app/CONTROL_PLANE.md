@@ -1352,8 +1352,11 @@ Notes:
   - Only that Worker's uploads are waited for. While this Worker is assigned,
     the commit-time assignment fence refuses another Worker's; if the start
     then gives the server back, such an upload lands as it would have anyway.
-  - A start that skips the hydrate does not wait: its Worker runs on the tree
-    such an upload packed, or a newer one.
+  - A start that skips the hydrate does not wait: its Worker runs on the
+    working set it holds. That is the tree such an upload packed, or a newer
+    one, unless the Worker's host lost power since the pack: the Worker makes
+    the packed tree durable only once the upload's answer reaches it
+    (Section 5.1), so the working set can then be older.
   - An upload from the Worker that arrives only after the wait has passed is
     refused: every start that hydrates has marked the server
     `awaiting_hydrate` (previous note) before it waits.
