@@ -1286,7 +1286,8 @@ def changed_platform_managed_keys(
     at_rest: bool = False,
     seeded: bool = False,
     written: AbstractSet[str] = frozenset(),
-    resource_pack: ResourcePackProperties | None = None,
+    current_pack: ResourcePackProperties | None = None,
+    incoming_pack: ResourcePackProperties | None = None,
     as_written: bool = False,
 ) -> list[str]:
     """Return the platform-managed keys *incoming* changes relative to *current*.
@@ -1318,11 +1319,12 @@ def changed_platform_managed_keys(
     seed leaves it (:func:`_seeded_start`), which is the file each start of a server
     with an assigned port (*seeded*) launches on, and without *seeded* on the file as
     written as well: such a server starts on that until a port is assigned to it. The
-    modelled seed begins with the lines of *resource_pack*, the pack that start seeds,
-    as the real seed does (:func:`start_properties_seed`): those Javas hold them in
-    their line buffer when they read the file's lines after them, and an escape cut
-    off at the end of a line can complete from them. ``None`` models a server with no
-    pack. A
+    modelled seed begins with the lines of the pack that start seeds, as the real seed
+    does (:func:`start_properties_seed`): *current_pack* for the start *current* gets,
+    the one assigned before the write, and *incoming_pack* for the start *incoming*
+    gets, the one assigned after it. Those Javas hold the pack's lines in their line
+    buffer when they read the file's lines after them, and an escape cut off at the end
+    of a line can complete from them. ``None`` models a server with no pack. A
     change that leaves such a Java reading a key as :func:`_parse` reads it, or as it
     read it before the write, is not reported: a write that repairs a file it throws on
     is never refused, nor a faithful edit of a file it already reads otherwise.
@@ -1366,7 +1368,7 @@ def changed_platform_managed_keys(
 
     if current == incoming and not written:
         return []
-    seed = None
+    current_seed = incoming_seed = None
     if _OLDER_JAVA_DIFFERS.search(current) or _OLDER_JAVA_DIFFERS.search(incoming):
         # The seed a start renders: the pack's lines byte for byte, then the port
         # and RCON lines, with a fresh password for its port as well:
@@ -1375,11 +1377,13 @@ def changed_platform_managed_keys(
         # the password line left in their line buffer, where no character of a
         # password completes one, so they read the same keys whatever it is.
         password = new_rcon_password()
-        seed = _resource_pack_seed_lines(resource_pack) + set_rcon_properties(
+        rcon = set_rcon_properties(
             _set_property(b"", SERVER_PORT_KEY, password), password=password
         )
-    current_values, current_start = _managed_values_and_start(current, seed)
-    incoming_values, incoming_start = _managed_values_and_start(incoming, seed)
+        current_seed = _resource_pack_seed_lines(current_pack) + rcon
+        incoming_seed = _resource_pack_seed_lines(incoming_pack) + rcon
+    current_values, current_start = _managed_values_and_start(current, current_seed)
+    incoming_values, incoming_start = _managed_values_and_start(incoming, incoming_seed)
     changed = {
         key
         for key in PLATFORM_MANAGED_KEYS - written
@@ -1387,7 +1391,7 @@ def changed_platform_managed_keys(
         != incoming_values.get(key, _READ_WHEN_ABSENT.get(key, []))
     }
     started: set[str] = set()
-    if seed is not None:
+    if incoming_seed is not None:
         if not seeded:
             changed |= _older_java_changes(
                 current,

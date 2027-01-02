@@ -576,7 +576,9 @@ async def _refuse_platform_key_change(
         incoming,
         at_rest=at_rest,
         seeded=seeded,
-        resource_pack=resource_pack,
+        # A files-API write changes no assignment.
+        current_pack=resource_pack,
+        incoming_pack=resource_pack,
     )
 
 

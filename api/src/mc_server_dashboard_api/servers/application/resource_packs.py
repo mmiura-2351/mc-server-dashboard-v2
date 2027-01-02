@@ -24,6 +24,7 @@ from mc_server_dashboard_api.servers.application.files import refuse_full_temp_d
 from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.platform_properties import (
     pack_download_url,
+    read_assigned_resource_pack,
     read_properties,
     refuse_platform_key_change,
 )
@@ -304,7 +305,9 @@ async def _refuse_misread_pack_keys(
     current: bytes,
     content: bytes,
     server: Server,
-    resource_pack: ResourcePackProperties | None,
+    *,
+    previous: ResourcePackProperties | None,
+    assigned: ResourcePackProperties | None,
 ) -> None:
     """Refuse the ``server.properties`` ``content`` an assign or an unassign
     leaves in place of ``current``, when a Java the server may run on would
@@ -316,11 +319,12 @@ async def _refuse_misread_pack_keys(
     with a port drops the pack lines only as Java 9 and later read them, so a
     pack line placed or cleared as those read the file could leave a server up
     to Minecraft 1.16 with another pack. The file is read as the files guard
-    reads a write (:func:`refuse_platform_key_change`), with the next start's
-    seed beginning with the lines of *resource_pack*, the pack the door leaves
-    assigned, or none, and each Java must also read the pack keys as ``content``
-    writes them. :class:`PlatformManagedKeyError`, before the assignment row or
-    the file changes.
+    reads a write (:func:`refuse_platform_key_change`): ``current`` with the
+    next start's seed beginning with the lines of *previous*, the pack assigned
+    before the door, and ``content`` with those of *assigned*, the pack it
+    leaves assigned, each ``None`` for no pack. Each Java must also read the
+    pack keys as ``content`` writes them. :class:`PlatformManagedKeyError`,
+    before the assignment row or the file changes.
     """
 
     await refuse_platform_key_change(
@@ -329,7 +333,8 @@ async def _refuse_misread_pack_keys(
         at_rest=True,
         seeded=server.game_port is not None,
         written=RESOURCE_PACK_KEYS,
-        resource_pack=resource_pack,
+        current_pack=previous,
+        incoming_pack=assigned,
         as_written=True,
     )
 
@@ -393,6 +398,10 @@ class AssignResourcePack:
                 pack = await self.uow.resource_packs.get_by_id(resource_pack_id)
                 if pack is None:
                     raise ResourcePackNotFoundError(str(resource_pack_id.value))
+                # The pack a start seeds until this assign commits.
+                previous = await read_assigned_resource_pack(
+                    self.uow, server_id=server_id, public_base_url=public_base_url
+                )
 
             props = await read_properties(
                 self.file_store, community_id=community_id, server_id=server_id
@@ -432,7 +441,9 @@ class AssignResourcePack:
             if props is not None:
                 # A file written from scratch holds no line but the platform's, so
                 # only an existing one is judged.
-                await _refuse_misread_pack_keys(props, new_props, server, assigned)
+                await _refuse_misread_pack_keys(
+                    props, new_props, server, previous=previous, assigned=assigned
+                )
 
             now = self.clock.now()
             assignment = ResourcePackAssignment(
@@ -494,6 +505,9 @@ class UnassignResourcePack:
     uow: UnitOfWork
     file_store: FileStore
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
+    # The deployment's public base URL, which a start renders the assigned pack's
+    # ``resource-pack`` line with: the platform-key guard models that line.
+    public_base_url: str = ""
 
     async def __call__(
         self,
@@ -513,6 +527,10 @@ class UnassignResourcePack:
                 )
                 if assignment is None:
                     raise ResourcePackNotFoundError(str(server_id.value))
+                # The pack a start seeds until this unassign commits.
+                previous = await read_assigned_resource_pack(
+                    self.uow, server_id=server_id, public_base_url=self.public_base_url
+                )
 
             props = await read_properties(
                 self.file_store, community_id=community_id, server_id=server_id
@@ -535,7 +553,11 @@ class UnassignResourcePack:
                 # No Java may read a pack once the assignment goes, whether the
                 # clear writes the file or leaves it as it is.
                 await _refuse_misread_pack_keys(
-                    props, props if cleared is None else cleared, server, None
+                    props,
+                    props if cleared is None else cleared,
+                    server,
+                    previous=previous,
+                    assigned=None,
                 )
             # The rewrite and the row delete behind it rely on the lifecycle lock.
             await lock.ensure_held()

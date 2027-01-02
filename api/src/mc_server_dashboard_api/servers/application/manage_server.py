@@ -1129,14 +1129,17 @@ class UpdateServer:
             properties_fit, updated, game_port=server.game_port
         ):
             raise FileTooLargeError(str(server.id.value))
+        # A settings edit changes no assignment.
+        pack = await read_assigned_resource_pack(
+            self.uow, server_id=server.id, public_base_url=self.public_base_url
+        )
         await refuse_platform_key_change(
             current,
             updated,
             at_rest=True,
             seeded=server.game_port is not None,
-            resource_pack=await read_assigned_resource_pack(
-                self.uow, server_id=server.id, public_base_url=self.public_base_url
-            ),
+            current_pack=pack,
+            incoming_pack=pack,
             written=frozenset() if server.game_port is None else {SERVER_PORT_KEY},
         )
 

@@ -6808,7 +6808,8 @@ async def test_platform_key_comparison_does_not_block_the_event_loop(
         at_rest: bool,
         seeded: bool,
         written: AbstractSet[str],
-        resource_pack: ResourcePackProperties | None,
+        current_pack: ResourcePackProperties | None,
+        incoming_pack: ResourcePackProperties | None,
         as_written: bool,
     ) -> list[str]:
         comparing.set()
@@ -6866,7 +6867,8 @@ async def test_an_ordinary_save_does_not_wait_for_another_servers_large_comparis
         at_rest: bool,
         seeded: bool,
         written: AbstractSet[str],
-        resource_pack: ResourcePackProperties | None,
+        current_pack: ResourcePackProperties | None,
+        incoming_pack: ResourcePackProperties | None,
         as_written: bool,
     ) -> list[str]:
         if incoming == large:
@@ -6878,7 +6880,8 @@ async def test_an_ordinary_save_does_not_wait_for_another_servers_large_comparis
             at_rest=at_rest,
             seeded=seeded,
             written=written,
-            resource_pack=resource_pack,
+            current_pack=current_pack,
+            incoming_pack=incoming_pack,
             as_written=as_written,
         )
 
@@ -7027,7 +7030,8 @@ async def test_delete_root_properties_over_the_edit_cap_is_allowed(
         at_rest: bool,
         seeded: bool,
         written: AbstractSet[str],
-        resource_pack: ResourcePackProperties | None,
+        current_pack: ResourcePackProperties | None,
+        incoming_pack: ResourcePackProperties | None,
         as_written: bool,
     ) -> list[str]:
         compared.append((current, incoming))

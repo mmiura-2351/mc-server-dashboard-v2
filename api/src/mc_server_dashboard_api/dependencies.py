@@ -3402,6 +3402,7 @@ def get_unassign_resource_pack(
         uow=ServersUnitOfWork(session_factory),
         file_store=file_store,
         lifecycle_lock=get_lifecycle_lock(request),
+        public_base_url=get_settings(request).server.public_base_url or "",
     )
 
 
