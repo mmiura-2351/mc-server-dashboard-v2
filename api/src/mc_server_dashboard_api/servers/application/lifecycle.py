@@ -1002,6 +1002,14 @@ class StartServer:
             # process immediately ("You need to agree to the EULA").
             if accept_eula:
                 await lock.ensure_held()
+                # Drop the records of the published player files first, as below:
+                # this write makes the API the store's publisher.
+                await drop_published_group_files(
+                    self.uow,
+                    self.store_generation,
+                    community_id=community_id,
+                    server_id=server_id,
+                )
                 # eula.txt: a fixed root name the member-name rule admits, so this
                 # write does not ask it.
                 await self.file_store.write_file(
@@ -1037,7 +1045,9 @@ class StartServer:
             await lock.ensure_held()
             # First drop the records of the files a snapshot of their holder
             # published, as the store's stamp shows: read before the write below,
-            # which would make the API its publisher.
+            # which would make the API its publisher. The drop commits at once, so
+            # a start that fails after that write, such as one no Worker can take,
+            # keeps it.
             await drop_published_group_files(
                 self.uow,
                 self.store_generation,
@@ -1665,7 +1675,6 @@ class StartServer:
                 server_id=server_id,
             )
             owed = await render_pending_group_files(self.uow, server_id)
-            await self.uow.commit()
 
         # Generation-gated skip-hydrate: a same-worker restart must NOT
         # hydrate-clobber a live, newer working set, but MUST hydrate a stale one. Skip
