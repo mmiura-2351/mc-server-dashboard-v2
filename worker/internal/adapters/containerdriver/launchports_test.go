@@ -127,7 +127,8 @@ func TestDialsUseThePortsPublishedAtLaunch(t *testing.T) {
 // own to rewrite, and a Forge installer runs the server's code with the working
 // set mounted before the launch container is created. With no network the launch
 // also publishes Geyser's UDP port on the loopback with no fixed host port, for
-// the daemon to assign one: every server's Geyser listens on the same port.
+// the daemon to assign one: every server's Geyser is reached at the same
+// container port.
 func TestLaunchPublishesTheSpecPorts(t *testing.T) {
 	for _, tc := range []struct {
 		name string

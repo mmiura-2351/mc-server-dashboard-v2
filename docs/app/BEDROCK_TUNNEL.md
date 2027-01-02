@@ -91,8 +91,9 @@ How the Worker reaches the container's Geyser port depends on the Worker's
   learns that a server takes Bedrock players only when the API opens its
   tunnel.
 
-19132 is Geyser's default port. Nothing in the system changes it, so a Geyser
-configured to listen on another port is not reached in either topology.
+The Worker always sends to container port `19132/udp`. Nothing in the system
+configures the port Geyser listens on, so a Geyser that listens on another port
+is not reached in either topology.
 
 The relay's role mirrors the Java tunnel listener
 (`relay/internal/tunnel/listener.go`) but over QUIC instead of TLS/TCP, and

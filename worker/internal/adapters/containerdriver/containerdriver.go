@@ -179,9 +179,9 @@ const (
 	geyserBindIP      = "127.0.0.1"
 )
 
-// geyserPort is the UDP port Geyser listens on in a server's container:
-// Geyser's default, which nothing in the system changes. Every server has its own
-// container, so each listens on the same port whatever its public bedrock_port.
+// geyserPort is the container UDP port Geyser is reached at in every server's
+// container, whatever the server's public bedrock_port: each server has its own
+// container. Nothing in the system configures the port Geyser listens on.
 const geyserPort = 19132
 
 // controlFunc opens an execution.ServerControl (RCON) for a server, used for the
@@ -595,7 +595,7 @@ func (d *Driver) launchContainer(ctx context.Context, spec execution.InstanceSpe
 	// driver dials RCON at the container name over that network instead.
 	// It is a control channel that must never be exposed beyond loopback /
 	// the docker network. Geyser's UDP port follows the same rule, for the same
-	// reasons: every server's Geyser listens on geyserPort, and only the
+	// reasons: every server's Geyser is reached at geyserPort, and only the
 	// Worker's Bedrock tunnel dials it.
 	if d.network == "" {
 		portMappings = append(portMappings, rconPublication(rconPort), geyserPublication())
