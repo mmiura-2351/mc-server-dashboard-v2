@@ -3879,6 +3879,15 @@ class StopServer:
         if cleared:
             _reflect_release(server, snapshot)
             self.unannounced_refusals.forget(server_id)
+            # Close the Bedrock tunnel with the release. A row released from a Worker
+            # cut off while the server ran reads unknown: no report of the process
+            # gone closed the tunnel, and nothing else revokes its token.
+            await self.bedrock_tunnel_sync.sync_observed(
+                server_id=server_id,
+                worker_id=worker_id,
+                bedrock_port=server.bedrock_port,
+                running=False,
+            )
             if wedged_at is ObservedState.UNKNOWN:
                 _LOG.warning(
                     "recovered a stop wedged at (stopped, unknown, assigned) for "
