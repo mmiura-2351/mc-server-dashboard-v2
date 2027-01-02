@@ -7,7 +7,8 @@ decides whether to hydrate, that a same-worker start therefore cannot boot the
 stale scratch, and that a start which cannot make the write does not launch. A
 relaunch on the working set the Worker holds (a restart, the reconciler's
 re-dispatch) carries the files to the Worker instead, and writes nothing to the
-store.
+store. So does a start that finds the store's file already current and skips the
+hydrate.
 """
 
 from __future__ import annotations
@@ -395,10 +396,11 @@ async def _operator_added_then_removed(
     """An operator the store never held, removed again before a start.
 
     The group is attached at rest, so the store's ops.json names the kept operator
-    alone. A second one joins while the server runs, and a restart writes him into
-    the Worker's working set only. He is removed while the server runs, or after
-    the stop, whose final snapshot failed: the Worker's working set, still newer
-    than the store's and still naming him, is what a start there runs.
+    alone. A second one joins while the server runs, and a restart writes that
+    operator into the Worker's working set only. The operator is removed while the
+    server runs, or after the stop, whose final snapshot failed: the Worker's
+    working set, newer than the store's and still naming the operator, is what a
+    start there runs.
     """
 
     server = _server()

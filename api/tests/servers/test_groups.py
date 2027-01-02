@@ -364,7 +364,7 @@ async def test_regenerate_writes_the_current_union_of_each_owed_kind() -> None:
         community_id=_COMMUNITY, group_id=group.id, player_uuid=pid
     )
 
-    applied = await regenerate_pending_group_files(
+    applied, _ = await regenerate_pending_group_files(
         uow, fs, community_id=_COMMUNITY, server_id=server.id
     )
 
@@ -417,7 +417,7 @@ async def test_regenerate_with_nothing_owed_touches_no_file() -> None:
     uow.servers.seed(server)
     fs = FakeFileStore()
 
-    applied = await regenerate_pending_group_files(
+    applied, _ = await regenerate_pending_group_files(
         uow, fs, community_id=_COMMUNITY, server_id=server.id
     )
 
