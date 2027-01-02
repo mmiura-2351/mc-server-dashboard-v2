@@ -937,9 +937,9 @@ class RestoreBackup:
         Nothing for a server that is not quiescent. A step that fails raises, and what
         is owed stays so.
 
-        The steps read the working set, and a store that is not this database's holds
-        none of it: its absent ``mods/`` would read as no mods. So while ``ownership``
-        refuses (STORAGE.md Section 4.3), none runs and
+        The steps read the working set. While ``ownership`` refuses (STORAGE.md
+        Section 4.3), nothing tells whether the store holds this server's working set,
+        and an absent ``mods/`` there would read as no mods. So then none runs and
         :class:`BackupStorageUnavailableError` is raised.
         """
 
