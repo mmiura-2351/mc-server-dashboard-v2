@@ -1062,7 +1062,11 @@ flip failed leaves the stamp naming its Worker over the working set from before.
 The stamp records the snapshot it was written for, and the store compares it
 with the one it serves ([`STORAGE.md`](STORAGE.md) Section 2). A write at rest
 since names the API as the publisher, so the record stays, and the next launch
-writes the file again.
+writes the file again. The start's own write names the API too, so the drop
+commits in a transaction of its own before the start writes anything to the
+store: the `eula.txt` of a start that accepts the EULA (#6405), or an owed
+file. A start that fails after that write, as one no Worker can take, keeps the
+drop (#6414).
 
 The generation is read only once no upload of the server from that Worker is
 in flight, and is null while one is: the count a start's hydrate waits on
