@@ -308,11 +308,12 @@ async def _refuse_misread_pack_keys(
     read a resource-pack key otherwise than ``content`` writes it, or read
     another platform-managed key otherwise than in ``current``.
 
-    Java 7 and 8 read some crafted lines otherwise than later Javas do, and
-    a start rewrites only the ``resource-pack`` line of a server with a port and
-    a pack, so a pack line placed or cleared as Java 9 and later read the file
-    could leave a server up to Minecraft 1.16 with another pack. The file is
-    read as the files guard reads a write (:func:`refuse_platform_key_change`).
+    Java 7 and 8 read some crafted lines otherwise than later Javas do. A
+    server with no port starts on the file as written, and a start of a server
+    with a port drops the pack lines only as Java 9 and later read them, so a
+    pack line placed or cleared as those read the file could leave a server up
+    to Minecraft 1.16 with another pack. The file is read as the files guard
+    reads a write (:func:`refuse_platform_key_change`).
     :class:`PlatformManagedKeyError`, before the assignment row or the file
     changes.
     """
@@ -341,7 +342,8 @@ class AssignResourcePack:
     say whether the write landed (the :class:`FileStore` port), so the file may
     carry the pack keys or still hold what it held, a previous pack's keys
     included. Either way the row names this pack: an unassign clears the file's
-    pack keys, and assigning again writes them.
+    pack keys, assigning again writes them, and the next start of a server with
+    a game port writes them over the file's (:func:`start_properties_seed`).
 
     A server with no ``server.properties`` gets the whole platform half written,
     pack keys included: a file with only the pack keys would have no

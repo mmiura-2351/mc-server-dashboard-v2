@@ -1385,10 +1385,11 @@ def _properties_of(
 # file's other lines.
 _START_GROWTH = 109
 # And to the file of a server with a pack, one more copy of its resource-pack
-# line.
+# lines.
 _PACK_GROWTH = len(
     f"resource-pack={_BASE_URL}/api/public/resource-packs/{uuid.UUID(int=0)}/"
-    "test-pack.zip\n"
+    "test-pack.zip\nresource-pack-sha1=abc123\n"
+    'require-resource-pack=true\nresource-pack-prompt="Hi"\n'
 )
 
 
@@ -1520,11 +1521,11 @@ _EVIL_PACK = b"resource-pack=http://evil.example/p.zip\n"
 @pytest.mark.parametrize(
     ("door", "props", "refused"),
     [
-        ("assign", _SEEDED_PROPS + _COMMENT_THEN_BACKSLASH, True),
+        ("assign", _SEEDED_PROPS + _COMMENT_THEN_BACKSLASH, False),
         (
             "assign",
             _SEEDED_PROPS + _COMMENT_THEN_BACKSLASH + b"resource-pack=old\n",
-            True,
+            False,
         ),
         (
             "unassign",
@@ -1573,12 +1574,14 @@ _EVIL_PACK = b"resource-pack=http://evil.example/p.zip\n"
 async def test_a_resource_pack_door_refuses_a_file_java_7_or_8_reads_another_pack_in(
     door: str, props: bytes, refused: bool
 ) -> None:
-    # The pack keys are not rewritten at start, so after an assign every Java must read
-    # the pack the platform wrote, and after an unassign none. In the refused forms,
+    # Each start drops the file's pack lines as Java 9 and later read them, and writes
+    # the assignment's before and after the rest, in lines every Java reads. So a pack
+    # line the door places that Java 7 and 8 read otherwise (1, 2) does not stop it. A
+    # line only they read as a pack key is kept by the start: in the refused forms,
     # Java 7 and 8 would read another pack once the platform's lines are placed or
-    # cleared as Java 9 and later read the file: the door is refused, with the key and
-    # before the file or the assignment row changes. Lines they read otherwise elsewhere
-    # in the file do not stop either door.
+    # cleared, and the door is refused, with the key and before the file or the
+    # assignment row changes. Lines they read otherwise elsewhere in the file do not
+    # stop either door.
     server = _at_rest_server(game_port=25565)
     servers = FakeServerRepository()
     servers.seed(server)

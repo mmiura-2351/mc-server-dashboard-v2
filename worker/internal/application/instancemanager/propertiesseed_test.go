@@ -3,6 +3,7 @@ package instancemanager
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -230,6 +231,24 @@ func TestLaunchAppliesTheSeedToWhatIsAtServerProperties(t *testing.T) {
 				t.Fatalf("server.properties after the start = %q, want %q", got, tt.after)
 			}
 		})
+	}
+}
+
+// The resource-pack keys a launch replaces are the ones the API writes, clears
+// and seeds: both lists are pinned to the shared contract file.
+func TestResourcePackKeysAreTheOnesTheAPIHolds(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "proto", "contract", "resource_pack_keys.json"))
+	if err != nil {
+		t.Fatalf("read the resource-pack keys contract: %v", err)
+	}
+	var contract struct {
+		Keys []string `json:"keys"`
+	}
+	if err := json.Unmarshal(data, &contract); err != nil {
+		t.Fatalf("parse the resource-pack keys contract: %v", err)
+	}
+	if !slices.Equal(resourcePackKeys, contract.Keys) {
+		t.Fatalf("resourcePackKeys = %q, the contract says %q", resourcePackKeys, contract.Keys)
 	}
 }
 
