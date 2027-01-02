@@ -1489,11 +1489,32 @@ async def test_a_clean_stop_keeps_an_operator_added_in_game() -> None:
     assert json.loads(cp.launched[-1]["ops.json"]) == render_ops_json([_KEPT, in_game])
 
 
+async def test_a_second_restart_keeps_an_operator_added_in_game() -> None:
+    # A restart applies a group change on Worker A, and an operator is then added
+    # in game. No change is owed since, so a second restart relaunches A's set as
+    # the game left it.
+    uow = FakeUnitOfWork()
+    store = _VersionedFileStore()
+    cp = _WorkerSets(store)
+    server = await _removed_then_restarted(uow, store, cp, by="remove_player")
+    in_game = Player(uuid.uuid4(), "opped-in-game")
+    cp.sets[_WORKER]["ops.json"] = json.dumps(
+        render_ops_json([_KEPT, in_game])
+    ).encode()
+
+    await RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+
+    assert json.loads(cp.sets[_WORKER]["ops.json"]) == render_ops_json([_KEPT, in_game])
+
+
 async def test_a_start_on_another_worker_after_the_worker_is_lost() -> None:
     # A player leaves the op and whitelist groups while the server runs, and a
     # restart writes both files into Worker A's set only. A is then lost before
     # its next save: the server is released with no final snapshot, and starts on
-    # Worker B from the store's older set.
+    # Worker B. B still holds the set an earlier run whose final save failed left,
+    # at the store's generation, so the start runs it without a hydrate.
     uow = FakeUnitOfWork()
     store = _VersionedFileStore()
     cp = _WorkerSets(store)
@@ -1504,6 +1525,10 @@ async def test_a_start_on_another_worker_after_the_worker_is_lost() -> None:
         await _attach_at_rest(uow, store, server, kind, [_KEPT, removed])
         for kind in (GroupKind.OP, GroupKind.WHITELIST)
     ]
+    cp.sets[_OTHER_WORKER] = dict(store.files)
+    cp.record_held_generation(
+        worker_id=_OTHER_WORKER, server_id=server.id, generation=store.generation
+    )
     await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
     for group in groups:
         await RemovePlayer(uow=uow, file_store=store)(
@@ -1523,7 +1548,7 @@ async def test_a_start_on_another_worker_after_the_worker_is_lost() -> None:
     await _start(uow, store, cp)(community_id=_COMMUNITY, server_id=server.id)
 
     assert cp.dispatched[-2:] == [
-        ("hydrate", _OTHER_WORKER, server.id),
+        ("restart", _WORKER, server.id),
         ("start", _OTHER_WORKER, server.id),
     ]
     assert json.loads(cp.launched[-1]["ops.json"]) == render_ops_json([_KEPT])

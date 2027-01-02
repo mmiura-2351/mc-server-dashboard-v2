@@ -111,7 +111,7 @@ import datetime as dt
 import logging
 import math
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 from contextlib import AsyncExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 
@@ -180,7 +180,6 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
     ControlPlane,
-    FileEdit,
     HeldServerWorkerNotConnectedError,
     NoWorkerState,
     PinnedWorkerState,
@@ -708,40 +707,48 @@ def adoption_event(server: Server, actor_id: uuid.UUID | None) -> AuditEvent:
 
 
 async def _clear_applied_group_files(
-    uow: UnitOfWork, server_id: ServerId, marks: list[PendingGroupSync]
+    uow: UnitOfWork, server_id: ServerId, worker_id: WorkerId, owed: OwedGroupFiles
 ) -> None:
-    """Clear the marks a start made in the store before its launch.
+    """Record what a start's launch on ``worker_id`` did with the files it owed.
 
-    Called once the Worker has answered that the launch succeeded: the start made
+    Called once the Worker has answered that the launch succeeded. The start made
     each marked file current in the store and carried it, so it is in the store
-    and in the working set the server runs. Token-guarded, so a group change
-    committed since they were read stays owed.
+    and in the working set the server runs, and its mark clears. The working set
+    holds each unpublished file the start read too, carried or kept, so its record
+    names ``worker_id``. Both are token-guarded, so a change committed since they
+    were read stays as it is.
     """
 
-    if not marks:
+    if not owed.marks and not owed.unpublished:
         return
     async with uow:
-        await uow.groups.clear_sync_pending(server_id, marks)
+        await uow.groups.clear_sync_pending(server_id, owed.marks)
+        await uow.groups.hold_unpublished(server_id, owed.unpublished, worker_id)
         await uow.commit()
 
 
 async def _record_written_on_worker(
-    uow: UnitOfWork, server_id: ServerId, owed: OwedGroupFiles
+    uow: UnitOfWork, server_id: ServerId, worker_id: WorkerId, owed: OwedGroupFiles
 ) -> None:
-    """Record the player files a launch on the Worker's working set wrote there.
+    """Record the player files a launch on ``worker_id``'s working set holds there.
 
-    Called once the Worker has answered that a restart or a re-dispatch carrying
-    ``owed.edits`` succeeded. The marks they answer clear, token-guarded, so a group
-    change committed since they were read stays owed. Each file carried is recorded
-    as unpublished (:class:`UnpublishedGroupFile`), whatever the token: the Worker
-    wrote it, and the store gets it only with that working set's next snapshot.
+    Called once the Worker has answered that a restart or a re-dispatch succeeded.
+    Its working set holds each unpublished file the launch read, carried or kept,
+    so the record names ``worker_id``, token-guarded. The marks clear, token-guarded,
+    so a group change committed since they were read stays owed, and each marked
+    file is recorded as unpublished, held by ``worker_id``, whatever the token: the
+    Worker wrote it, and the store gets it only with that working set's next
+    snapshot.
     """
 
-    if not owed.kinds:
+    if not owed.marks and not owed.unpublished:
         return
     async with uow:
         await uow.groups.clear_sync_pending(server_id, owed.marks)
-        await uow.groups.mark_unpublished(server_id, owed.kinds)
+        await uow.groups.hold_unpublished(server_id, owed.unpublished, worker_id)
+        await uow.groups.mark_unpublished(
+            server_id, [mark.kind for mark in owed.marks], worker_id
+        )
         await uow.commit()
 
 
@@ -1076,11 +1083,11 @@ class StartServer:
                 skip_hydrate=skip_hydrate,
                 stop_intent_count=stop_intent_count,
                 # Skipped, the launch runs the working set the Worker holds, which
-                # may still hold the files from before the change (see the
+                # may still hold the marked files from before the change (see the
                 # regeneration above). A hydrate delivers the store's, which hold
                 # the marked files but not the ones only a Worker's working set
-                # holds. So every owed file rides the start.
-                edits=owed_group_files.edits,
+                # holds. ``_launch`` picks which ride the start.
+                owed=owed_group_files,
             )
         except LifecycleTransitionConflictError:
             # The intent is no longer this start's (see ``_launch``): the write that
@@ -1093,7 +1100,7 @@ class StartServer:
             # start was sent already, which keeps the Worker as it is.
             if not dispatch.attempted:
                 await self._record_unknown(
-                    server, worker_id, owe_again=owed_group_files
+                    server, worker_id, owe_again=owed_group_files.marks
                 )
             raise
         except Exception as exc:
@@ -1108,7 +1115,7 @@ class StartServer:
             # said an instance runs there.
             if not dispatch.attempted and _unanswered_hydrate(exc):
                 await self._record_unknown(
-                    server, worker_id, owe_again=owed_group_files
+                    server, worker_id, owe_again=owed_group_files.marks
                 )
             elif not dispatch.attempted:
                 await self._compensate(
@@ -1125,7 +1132,7 @@ class StartServer:
             # cancelled or interrupted included, leaves them owed. A file only a
             # Worker's working set held stays owed until a snapshot publishes it.
             await _clear_applied_group_files(
-                self.uow, server_id, owed_group_files.marks
+                self.uow, server_id, worker_id, owed_group_files
             )
             return server
         if outcome.status is CommandStatus.INVALID_STATE:
@@ -1156,7 +1163,7 @@ class StartServer:
                 worker_id,
                 answered_at=outcome.answered_at,
                 actor_id=actor_id,
-                owe_again=owed_group_files,
+                owe_again=owed_group_files.marks,
             )
             _LOG.warning(
                 "worker %s refused the hydrate for server %s because it already "
@@ -1200,7 +1207,9 @@ class StartServer:
             # place it on another Worker while that instance runs. So keep
             # desired=running and the assignment for the reconciler's
             # redispatch_start to this Worker, and record what is known.
-            await self._record_unknown(server, worker_id, owe_again=owed_group_files)
+            await self._record_unknown(
+                server, worker_id, owe_again=owed_group_files.marks
+            )
             raise failure
         # A failed transfer's ``swap_began`` is not read here, unlike in
         # ``redispatch_start``. The row's mark is this placement's own, and the
@@ -1346,7 +1355,7 @@ class StartServer:
                 stop_intent_count=stop_intent_count,
                 # The hydrate delivers the store's files, which hold the marked
                 # ones but not the ones only a Worker's working set holds.
-                edits=owed_group_files.edits,
+                owed=owed_group_files,
             )
         except WorkerUnavailableError as exc:
             # A timeout/lost-response AFTER the start was sent MAY have been applied by
@@ -1355,7 +1364,7 @@ class StartServer:
             # a hydrate that got no answer: it is kept as in ``__call__``.
             if not dispatch.attempted and _unanswered_hydrate(exc):
                 await self._record_unknown(
-                    server, worker_id, owe_again=owed_group_files
+                    server, worker_id, owe_again=owed_group_files.marks
                 )
             elif not dispatch.attempted:
                 await self._unassign(
@@ -1369,7 +1378,9 @@ class StartServer:
         except SnapshotUploadInFlightError:
             # Kept on this Worker for the next tick, as ``__call__`` keeps it. This
             # path always hydrates, so nothing was sent yet.
-            await self._record_unknown(server, worker_id, owe_again=owed_group_files)
+            await self._record_unknown(
+                server, worker_id, owe_again=owed_group_files.marks
+            )
             raise
         if not outcome.success:
             if not dispatch.attempted and outcome.status is CommandStatus.INVALID_STATE:
@@ -1386,7 +1397,7 @@ class StartServer:
                     answered_at=outcome.answered_at,
                     # No user is behind the reconciler's placement.
                     actor_id=None,
-                    owe_again=owed_group_files,
+                    owe_again=owed_group_files.marks,
                 )
                 _LOG.warning(
                     "worker %s refused the hydrate for server %s because it "
@@ -1408,7 +1419,7 @@ class StartServer:
             if not dispatch.attempted:
                 if outcome.status in _HYDRATE_REFUSALS_KEEPING_THE_WORKER:
                     await self._record_unknown(
-                        server, worker_id, owe_again=owed_group_files
+                        server, worker_id, owe_again=owed_group_files.marks
                     )
                 else:
                     await self._unassign(
@@ -1420,7 +1431,9 @@ class StartServer:
                     )
             raise failure
         # As in ``__call__``.
-        await _clear_applied_group_files(self.uow, server_id, owed_group_files.marks)
+        await _clear_applied_group_files(
+            self.uow, server_id, worker_id, owed_group_files
+        )
         return server
 
     async def redispatch_start(
@@ -1555,7 +1568,7 @@ class StartServer:
                 dispatch,
                 skip_hydrate=skip_hydrate,
                 stop_intent_count=stop_intent_count,
-                edits=owed.edits,
+                owed=owed,
             )
         except (LifecycleTransitionConflictError, SnapshotUploadInFlightError):
             # The wait ran out, or the intent was withdrawn, before the hydrate
@@ -1578,7 +1591,7 @@ class StartServer:
                 await self._unmark(marked, worker_id, stop_intent_count)
             raise
         if outcome.success:
-            await _record_written_on_worker(self.uow, server_id, owed)
+            await _record_written_on_worker(self.uow, server_id, worker_id, owed)
             return server
         if (
             marked is not None
@@ -1624,7 +1637,7 @@ class StartServer:
         *,
         skip_hydrate: bool = False,
         stop_intent_count: int,
-        edits: Sequence[FileEdit] = (),
+        owed: OwedGroupFiles,
     ) -> CommandOutcome:
         """Hydrate the working set then dispatch the launch; return the outcome.
 
@@ -1670,8 +1683,9 @@ class StartServer:
         the Worker holds now rather than only what it advertised at registration (see
         ``record_held_generation``).
 
-        ``edits`` ride the start, the replay's too, which writes them into the
-        working set its hydrate gave the Worker.
+        The player files ``owed`` ride the start, as
+        :meth:`OwedGroupFiles.carried` picks them for a launch that hydrates or
+        skips: a replay with the hydrate carries every owed file.
         """
 
         if not skip_hydrate:
@@ -1747,6 +1761,13 @@ class StartServer:
                     budget,
                 )
                 raise SnapshotUploadInFlightError(str(server_id.value))
+            # The hydrate replaces the Worker's working set with the store's, which
+            # holds an older copy of each unpublished player file: until a launch
+            # carrying them succeeds, no Worker's set is known to hold them. Named
+            # before the hydrate is sent, so one whose answer is lost still counts.
+            async with self.uow:
+                await self.uow.groups.release_unpublished(server_id)
+                await self.uow.commit()
             if dispatch is not None:
                 dispatch.hydrate_sent = True
             hydrate = await self.control_plane.hydrate(
@@ -1903,7 +1924,7 @@ class StartServer:
             minecraft_version=server.mc_version,
             memory_limit_bytes=memory_limit_bytes,
             cpu_millis=cpu_millis,
-            edits=edits,
+            edits=owed.carried(worker_id, hydrates=not skip_hydrate),
             server_properties_seed=seed,
         )
         if skip_hydrate and is_working_set_absent_refusal(outcome):
@@ -1950,7 +1971,7 @@ class StartServer:
                 dispatch,
                 skip_hydrate=False,
                 stop_intent_count=stop_intent_count,
-                edits=edits,
+                owed=owed,
             )
         await _hold_torn_working_set(self.uow, server_id, worker_id, outcome)
         return outcome
@@ -1962,7 +1983,7 @@ class StartServer:
         *,
         answered_at: dt.datetime | None,
         actor_id: uuid.UUID | None,
-        owe_again: OwedGroupFiles | None = None,
+        owe_again: list[PendingGroupSync] | None = None,
     ) -> None:
         """Record observed=running for an instance found live on ``worker_id``.
 
@@ -1976,9 +1997,9 @@ class StartServer:
         or after the Worker's session ended, whose ``unknown`` it would then outlive.
         An outcome no Worker sent carries no instant and is stamped now.
 
-        ``owe_again`` is passed when the refused step was the hydrate: the files the
-        start owed, for a launch that did not happen. They are owed again in this same
-        transaction, as :meth:`_owe_group_files_again` says.
+        ``owe_again`` is passed when the refused step was the hydrate: the marks of the
+        files the start regenerated, for a launch that did not happen. The files are
+        owed again in this same transaction, as :meth:`_owe_group_files_again` says.
 
         A write that lands and clears the row's ``awaiting_hydrate`` adopts the
         instance, and records it with ``actor_id`` (:func:`adoption_event`):
@@ -2020,7 +2041,7 @@ class StartServer:
         server: Server,
         worker_id: WorkerId,
         *,
-        owe_again: OwedGroupFiles,
+        owe_again: list[PendingGroupSync],
     ) -> None:
         """Record observed=unknown for a server kept on ``worker_id``.
 
@@ -2040,8 +2061,8 @@ class StartServer:
         round trip has landed already, and the freshness guard keeps that newer fact
         rather than overwrite it, a crash reason included.
 
-        ``owe_again`` is the files the start owed, for a launch that did not
-        happen. They are owed again in the same transaction, by the
+        ``owe_again`` is the marks of the files the start regenerated, for a launch
+        that did not happen. They are owed again in the same transaction, by the
         rule :meth:`_owe_group_files_again` states for an instance adopted on this
         Worker. That is the instance this Worker may turn out to run, and
         ``redispatch_start`` adopts it without owing anything, so the keep owes
@@ -2062,25 +2083,24 @@ class StartServer:
             server.observe(ObservedState.UNKNOWN, observed_at)
 
     async def _owe_group_files_again(
-        self, server_id: ServerId, owe_again: OwedGroupFiles
+        self, server_id: ServerId, owe_again: list[PendingGroupSync]
     ) -> None:
-        """Owe again the player files a start owed, for no launch.
+        """Owe again the player files a start regenerated for no launch.
 
         Run inside the caller's unit of work, for an instance of the server on the
         start's Worker that it adopts (:meth:`_record_running`) or may turn out to
         run (:meth:`_record_unknown`). That instance keeps its own working set, and
         its snapshots publish that set's player files over the store. So two sets of
-        files are marked owed: those the start owed (``owe_again``), marked or only
-        in a Worker's working set, whose records a snapshot of that instance clears,
-        and every file a group manages, since the launch of another instance may have
-        cleared a mark this one never applied. A file no group manages is left as
-        the game left it. That includes one whose last group was detached or deleted,
-        once the mark that change left is cleared: by its own write at rest, by a
-        Files write of the file, or by the launch of another instance.
+        files are owed: those of the marks the start read (``owe_again``), and every
+        file a group manages, since the launch of another instance may have cleared a
+        mark this one never applied. A file no group manages is left as the game left
+        it. That includes one whose last group was detached or deleted, once the
+        mark that change left is cleared: by its own write at rest, by a Files write
+        of the file, or by the launch of another instance.
         """
 
         attached = await self.uow.groups.list_groups_for_server(server_id)
-        owed = set(owe_again.kinds)
+        owed = {mark.kind for mark in owe_again}
         owed |= {group.kind for group in attached}
         for kind in GroupKind:
             if kind in owed:
@@ -4445,7 +4465,7 @@ class RestartServer:
         outcome = await self.control_plane.restart(
             worker_id=worker_id,
             server_id=server_id,
-            edits=owed.edits,
+            edits=owed.carried(worker_id, hydrates=False),
             server_properties_seed=seed,
         )
         if is_working_set_absent_refusal(outcome):
@@ -4505,7 +4525,7 @@ class RestartServer:
             raise _dispatch_failure(
                 server_id=server_id, kind="RestartServer", outcome=outcome
             )
-        await _record_written_on_worker(self.uow, server_id, owed)
+        await _record_written_on_worker(self.uow, server_id, worker_id, owed)
         return server
 
 

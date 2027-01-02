@@ -947,7 +947,8 @@ file from the then-current union before it decides whether to hydrate:
   on its `StartServer` command, and the Worker writes them into the set it
   launches, as on the reconciler's re-dispatch (below). A start that hydrates
   carries them too, with the files a launch wrote into a Worker's working set
-  that no snapshot has published yet (below).
+  that no snapshot has published yet (below). A start that skips the hydrate
+  carries those only when its Worker's set is not known to hold them.
 - A storage failure fails the start with 503 `seed_failed` before anything is
   launched, and the row stays for the next attempt. A directory at the file's
   name fails it with 409 `launch_file_is_a_directory` instead, since no retry
@@ -967,10 +968,10 @@ running server by restarting it. Which launches apply owed files, and how:
 
 | Launch | Owed files |
 |---|---|
-| Start (operator or schedule) | Applied, as above. The files also ride its `StartServer` command, for the Worker to write into the working set it launches, the one it holds or the one it hydrated. |
-| Reconciler placement of an unassigned server | Applied before placing; this launch always hydrates from the store. The files ride its `StartServer` command too. |
-| Restart (operator or schedule) | Applied on the Worker. The files ride the `RestartServer` command, and the Worker writes them into its own working set once the stop has confirmed and before the relaunch. |
-| Reconciler re-dispatch onto the Worker that still holds the server (typically after a crash) | Applied on the Worker. The files ride the `StartServer` command, and the Worker writes them into the working set it launches. That is its retained scratch, which may be newer than the store, or the store's working set when the Worker does not hold that one and the re-dispatch hydrates it first, as it always has. |
+| Start (operator or schedule) | Applied, as above. The files also ride its `StartServer` command, for the Worker to write into the working set it launches, the one it holds or the one it hydrated, with the recorded files that set is not known to hold (below). |
+| Reconciler placement of an unassigned server | Applied before placing; this launch always hydrates from the store. The files ride its `StartServer` command too, with every recorded one. |
+| Restart (operator or schedule) | Applied on the Worker. The files ride the `RestartServer` command, and the Worker writes them into its own working set once the stop has confirmed and before the relaunch, with the recorded files that set is not known to hold (below). |
+| Reconciler re-dispatch onto the Worker that still holds the server (typically after a crash) | Applied on the Worker. The files ride the `StartServer` command, and the Worker writes them into the working set it launches. That is its retained scratch, which may be newer than the store, or the store's working set when the Worker does not hold that one and the re-dispatch hydrates it first, as it always has. The recorded files that set is not known to hold ride it too (below). |
 
 The two launches on the Worker relaunch a working set the store does not have
 yet, so they write nothing to the store and force no hydrate; a hydrate there
@@ -981,20 +982,35 @@ server is running while it writes. A write the Worker refuses fails the launch,
 and nothing is launched on the file it was to replace: a failed restart leaves
 the server stopped, and the reconciler's re-dispatch then carries the same
 files. Once the Worker answers that the launch succeeded, the rows are cleared,
-each only if its `token` is still the one the launch read, and each file the
-launch carried is recorded in `server_group_sync_unpublished`, whatever the
-token (#6348).
+each only if its `token` is still the one the launch read, and the file of each
+row the launch read is recorded in `server_group_sync_unpublished` as held by
+that Worker, whatever the token (#6348).
 
 The store gets those files only with a snapshot of that working set. Until one
 publishes, the store holds the older files, and a start hydrates them when a write
 at rest has moved the store past the Worker's working set, when it starts on
-another Worker, or when the Worker has lost that working set. So every launch
-carries the recorded files, as it carries the owed ones, and no start writes them
-to the store: that write would make a start on the Worker holding the newer
-working set hydrate over it and roll its world back. If the Worker loses that
-working set, the next start, on any Worker, hydrates the store's older world and
-writes the files over it, and so does every later launch until a snapshot
-publishes them. A snapshot that publishes clears the records: the stop's final
+another Worker, or when the Worker has lost that working set. So a launch carries
+the recorded files, as it carries the owed ones, over any working set that may
+not hold them, and no start writes them to the store: that write would make a
+start on the Worker holding the newer working set hydrate over it and roll its
+world back. If the Worker loses that working set, the next start, on any Worker,
+hydrates the store's older world and writes the files over it, and so does every
+later launch until a snapshot publishes them.
+
+Each record names the Worker whose working set holds the file. A successful
+launch names its Worker for each record it read, since it carried or kept every
+one, and a hydrate names none, since it replaces the set with the store's older
+copy; it does so before it is sent, so a hydrate whose answer is lost counts too.
+A launch that reuses the named Worker's working set (a restart, a re-dispatch or
+a start that skips the hydrate) does not carry a recorded file that has no row in
+`server_group_sync_pending`. That set holds it as the last launch there wrote or
+kept it, with what the game changed since, such as an operator added with `/op`,
+and a relaunch keeps those changes. This rests on two facts. A group change made
+while a Worker holds the server records a row, which only the success of a launch
+carrying it clears: the clears at rest below run only while the server is at rest
+and released, under its lifecycle lock. And a change at rest that leaves no row
+writes the store, so every start hydrates. A snapshot that publishes clears the
+records: the stop's final
 snapshot clears them all, and a periodic or on-demand snapshot of the running
 server the ones it read before it was dispatched, since a restart can write the
 files while a running snapshot still packs the working set from before it.
@@ -1006,23 +1022,27 @@ The row is also what separates a file a group change made stale from one no
 group ever managed: a server with no row, here or in
 `server_group_sync_unpublished`, keeps its `ops.json` / `whitelist.json` exactly
 as the game and the operator left them, including changes made in-game (`/op`,
-`/whitelist add`). While a file a launch wrote is still recorded there, every
-launch writes it again over what the game changed since. Detaching or deleting a server's last group of a kind
-records a row too, and its regeneration is the empty list.
+`/whitelist add`). While a file a launch wrote is still recorded there, a launch
+writes it again over a working set not known to hold it, such as the store's
+older copy. Detaching or deleting
+a server's last group of a kind records a row too, and its regeneration is the
+empty list.
 
 When the write at the time of that change lands, because the server is at rest
 and released, the file then holds the empty list it was owed and no group
 manages it any more, so the write clears the row (#6095), and the record in
 `server_group_sync_unpublished` of a file a launch wrote. It clears the row too
-when it finds the file already empty and writes nothing, but not that record: the
-store did not move, so a start on the Worker that holds the launch's working set
-can skip the hydrate and run the file the launch wrote there (#6325). When the
+when it finds the file already empty and writes nothing, unless a file a launch
+wrote is recorded: the store did not move, so a start on the Worker that holds the
+launch's working set can skip the hydrate and run the file the launch wrote there,
+and only the row makes that start carry the empty list (#6325). When the
 server could not be written then (it ran, or a stop still held it), or the write
 failed, the row stands. A Files operation that then writes the root file at rest
 clears it, and that record, too, while no group of the kind is attached: a save,
 an upload or an archive extract, a version rollback, or a file rename onto it.
-The file it wrote is what the next start launches. Both clears read the row before the server's groups and clear it
-only while it still carries the token they read, so an attach committed in
+The file it wrote is what the next start launches. Both clears read the row
+before the server's groups and clear it only while it still carries the token
+they read, so an attach committed in
 between keeps its row. A save on a running server does not clear it: it lands in
 the live working set, and the store gets the file only with the stop's final
 snapshot. With the row standing, the next start writes the empty list over
@@ -1060,14 +1080,16 @@ Primary key: composite `(server_id, kind)`.
 #### `server_group_sync_unpublished`
 
 One row per server and kind whose file a restart or a reconciler re-dispatch wrote
-into a Worker's working set and no snapshot has published yet. Every launch
-carries the file while the row stands.
+into a Worker's working set and no snapshot has published yet. While the row
+stands, a launch carries the file over any working set other than the one the
+row names.
 
 | Column | Type | Notes |
 |---|---|---|
 | `server_id` | uuid FK → `server.id` | `ON DELETE CASCADE` |
 | `kind` | text | `op` / `whitelist` (CHECK enum) |
 | `token` | uuid | replaced every time a launch records the row again; a snapshot of the running server clears the row only while it still holds the token read before the snapshot was dispatched. The stop's final snapshot, when it publishes, clears every row of the server, and so does an at-rest write of the file while no group of its kind is attached |
+| `worker_id` | uuid, nullable | the Worker whose working set holds the file; a successful launch names its Worker for each row it read, only while the row still holds the token it read, and a hydrate sets it null for every row of the server. No FK, as `server.assigned_worker_id` |
 
 Primary key: composite `(server_id, kind)`.
 

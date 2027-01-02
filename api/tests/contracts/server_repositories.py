@@ -2356,31 +2356,47 @@ class GroupRepositoryContract:
         assert [p.kind for p in remaining] == [GroupKind.OP]
         assert remaining != read
 
-    async def test_unpublished_files_clear_only_as_read(
+    async def test_unpublished_files_hold_and_clear_only_as_read(
         self,
         group_repository_harness: RepositoryHarness[GroupRepository],
         contract_server_id: ServerId,
     ) -> None:
+        worker = WorkerId(uuid.uuid4())
+        other = WorkerId(uuid.uuid4())
         async with group_repository_harness.open() as tx:
             await tx.repository.mark_unpublished(
-                contract_server_id, [GroupKind.WHITELIST, GroupKind.OP]
+                contract_server_id, [GroupKind.WHITELIST, GroupKind.OP], worker
             )
             await tx.commit()
         async with group_repository_harness.open() as tx:
             read = await tx.repository.list_unpublished(contract_server_id)
-            other = await tx.repository.list_unpublished(ServerId(uuid.uuid4()))
-        assert [r.kind for r in read] == [GroupKind.OP, GroupKind.WHITELIST]
-        assert other == []
+            none = await tx.repository.list_unpublished(ServerId(uuid.uuid4()))
+        assert [(r.kind, r.worker_id) for r in read] == [
+            (GroupKind.OP, worker),
+            (GroupKind.WHITELIST, worker),
+        ]
+        assert none == []
         async with group_repository_harness.open() as tx:
-            await tx.repository.mark_unpublished(contract_server_id, [GroupKind.OP])
+            await tx.repository.release_unpublished(contract_server_id)
+            await tx.repository.mark_unpublished(
+                contract_server_id, [GroupKind.OP], other
+            )
             await tx.commit()
+        async with group_repository_harness.open() as tx:
+            await tx.repository.hold_unpublished(contract_server_id, read, worker)
+            await tx.commit()
+        async with group_repository_harness.open() as tx:
+            held = await tx.repository.list_unpublished(contract_server_id)
+        assert [(r.kind, r.worker_id) for r in held] == [
+            (GroupKind.OP, other),
+            (GroupKind.WHITELIST, worker),
+        ]
         async with group_repository_harness.open() as tx:
             await tx.repository.clear_unpublished(contract_server_id, read)
             await tx.commit()
         async with group_repository_harness.open() as tx:
             remaining = await tx.repository.list_unpublished(contract_server_id)
-        assert [r.kind for r in remaining] == [GroupKind.OP]
-        assert remaining != read[:1]
+        assert [(r.kind, r.worker_id) for r in remaining] == [(GroupKind.OP, other)]
 
 
 class ScheduleRepositoryContract:

@@ -137,3 +137,7 @@ class ServerGroupSyncUnpublishedModel(Base):
     )
     kind: Mapped[str] = mapped_column(String, primary_key=True)
     token: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # No FK, as ``server.assigned_worker_id``.
+    worker_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )

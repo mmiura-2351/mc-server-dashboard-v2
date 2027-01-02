@@ -38,7 +38,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidGroupNameError,
     InvalidPlayerError,
 )
-from mc_server_dashboard_api.servers.domain.value_objects import CommunityId
+from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, WorkerId
 
 # Minecraft's default operator level for a newly opped player. Written in every ops.json
 # entry; there is no per-player level.
@@ -211,8 +211,12 @@ class UnpublishedGroupFile:
 
     Recorded once the Worker answers that a launch carrying the file succeeded:
     a restart, or the reconciler's re-dispatch. The store gets the file only with
-    a snapshot of that working set, so until one publishes, every launch carries
-    the file again, over whatever working set it runs.
+    a snapshot of that working set, so until one publishes, a launch carries the
+    file again over any working set that may not hold it.
+
+    ``worker_id`` names the Worker whose working set holds the file as the last
+    launch there wrote or kept it, or is ``None`` when no Worker's set is known to:
+    a hydrate replaces a set with the store's, which hold the older copy.
 
     ``token`` changes every time the record is made again, so a snapshot of a
     running server clears only the record it read before it was taken: a launch
@@ -222,6 +226,7 @@ class UnpublishedGroupFile:
 
     kind: GroupKind
     token: uuid.UUID
+    worker_id: WorkerId | None
 
 
 def merge_players(groups: list[PlayerGroup]) -> list[Player]:

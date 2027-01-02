@@ -4,10 +4,11 @@ A restart, and the reconciler's re-dispatch, write the owed ``ops.json`` /
 ``whitelist.json`` into the Worker's working set, not into the store. The store gets
 them only when a snapshot of that set publishes. ``server_group_sync_unpublished``
 holds one row per ``(server, kind)`` whose file such a launch wrote and no snapshot
-has published yet, so every launch until then carries the file again, over whatever
-working set it runs. ``token`` changes each time the row is recorded again, so a
-snapshot clears only the row it read. Rows go with their server (``ON DELETE
-CASCADE``).
+has published yet, so a launch until then carries the file again over any working set
+that may not hold it. ``worker_id`` names the Worker whose working set holds it, or is
+null when none is known to; like ``server.assigned_worker_id`` it has no foreign key.
+``token`` changes each time the row is recorded again, so a snapshot clears only the
+row it read. Rows go with their server (``ON DELETE CASCADE``).
 
 No backfill: which launches wrote a file that no snapshot has published since is not
 recorded.
@@ -37,6 +38,7 @@ def upgrade() -> None:
         sa.Column("server_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("kind", sa.String(), nullable=False),
         sa.Column("token", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("worker_id", postgresql.UUID(as_uuid=True), nullable=True),
         sa.PrimaryKeyConstraint(
             "server_id", "kind", name="pk_server_group_sync_unpublished"
         ),
