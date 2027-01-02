@@ -3608,7 +3608,11 @@ regardless as a regular file (hard link) or leaves it out (symlink), and an
 object has no way to be one, issue #3371), and the unpack refuses, before its
 swap, a body that does not end at the tar end-of-archive marker, issue #4812;
 snapshot = pack the
-working dir into a tar and POST it with a `Content-Length`. Before packing, the
+working dir into a tar and POST it with a `Content-Length`. Only the `204`
+above counts as a publish, and neither call follows a redirect, since no URL
+the API hands the Worker answers one: a redirect, or a `200` page from
+something in front of the API, fails the transfer, so a stop's final snapshot
+answered that way keeps the scratch (issue #6419). Before packing, the
 Worker runs a structural region fsck over the working set: if any
 `.mca` file is found corrupt, the snapshot is refused at source with a
 `TRANSFER_FAILED` outcome whose message reads `snapshot refused: <n>/<total>

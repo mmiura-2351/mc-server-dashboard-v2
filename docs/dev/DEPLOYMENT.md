@@ -2253,7 +2253,10 @@ control-plane TLS does not cover this port — different port, different protoco
 Put the data plane on a private network (VPN/WireGuard, or a private interface)
 or terminate TLS in front of it and point
 `MCD_API_SERVER__DATA_PLANE_BASE_URL` at the `https://` address, keeping in mind
-that whatever terminates it must not impose a body-size cap. It must also stream
+that whatever terminates it must not impose a body-size cap. The worker follows
+no redirect on the data plane, so that address must reach the API without one:
+a redirect on the way, such as from `http://` to `https://`, fails every
+transfer. It must also stream
 request bodies to the API as they arrive, not buffer a whole upload before
 forwarding it, and drop the request to the API when the worker's ends. nginx
 buffers request bodies by default, so its `location` for the data plane needs
