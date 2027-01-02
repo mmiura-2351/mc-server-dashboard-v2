@@ -3421,20 +3421,22 @@ def get_get_resource_pack_assignment(request: Request) -> GetResourcePackAssignm
     return GetResourcePackAssignment(uow=ServersUnitOfWork(session_factory))
 
 
-async def require_server_update_in_any_community(
+async def holds_server_update_in_any_community(
     user: Annotated[User, Depends(get_current_user)],
     request: Request,
-) -> User:
-    """Dependency: the caller must hold ``server:update`` in at least one community.
+) -> bool:
+    """Dependency: whether the caller holds ``server:update`` in at least one community.
 
-    This is the non-standard upload gate for resource packs: not
+    This is the non-standard upload rule for resource packs: not
     community-scoped (resource packs are global) and not per-resource, but
-    "exists any community where user has server:update". Platform admins pass
-    unconditionally.
+    "exists any community where user has server:update" through a role; a
+    per-server grant does not count. Platform admins pass unconditionally.
+    :func:`require_server_update_in_any_community` enforces it, and the pack
+    list reports it so the Web UI offers the upload only to a caller it admits.
     """
 
     if user.is_platform_admin:
-        return user
+        return True
 
     session_factory = create_session_factory(get_engine(request))
     community_uow = CommunityUnitOfWork(session_factory)
@@ -3448,9 +3450,23 @@ async def require_server_update_in_any_community(
             role_ids = await uow.memberships.list_role_ids(membership.id)
             for role in await uow.roles.get_by_ids(role_ids):
                 if target_permission in role.permissions:
-                    return user
+                    return True
 
-    raise _forbidden(target_permission)
+    return False
+
+
+async def require_server_update_in_any_community(
+    user: Annotated[User, Depends(get_current_user)],
+    allowed: Annotated[bool, Depends(holds_server_update_in_any_community)],
+) -> User:
+    """Dependency: refuse the caller unless it holds ``server:update`` in a community.
+
+    The rule is :func:`holds_server_update_in_any_community`.
+    """
+
+    if not allowed:
+        raise _forbidden(Permission("server:update"))
+    return user
 
 
 def _to_auth_user(user: User) -> AuthUser:
