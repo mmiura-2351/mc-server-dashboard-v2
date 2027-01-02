@@ -720,9 +720,10 @@ async def restore_backup(
     nothing is restored and the answer is ``lifecycle_lock_lost``. The store itself can
     also fail after it published, answering ``publish_incomplete``, or fail to confirm
     whether it published, answering ``publish_unknown``; the steps still run over that
-    working set. Any other failure after the publish is a 500. Any failure after the
-    publish is audited ``error``, under ``backup:force_restore`` when a forced corrupt
-    backup was the one published.
+    working set, and one of them that then fails on a store or database outage answers
+    ``publish_unknown`` too. Any other failure after the publish is a 500. Any failure
+    after the publish is audited ``error``, under ``backup:force_restore`` when a forced
+    corrupt backup was the one published.
     """
 
     try:
@@ -924,14 +925,19 @@ async def restore_backup(
             # A step after the publish failed on a store or database outage, such
             # as the removal of a client-only jar or the clear of the restore's
             # mark. The restored working set is live, so the lost lock's answer:
-            # a re-run of the restore completes what is left.
+            # a re-run of the restore completes what is left. Unless the store
+            # could not confirm the publish: then the backup may not be live, and
+            # the answer stays the unconfirmed publish's.
+            unconfirmed = exc.publication_unknown
             _logger.warning(
-                "restore of backup %s: a step after the publish failed; the backup "
-                "is restored",
+                "restore of backup %s: a step after the publish failed; the backup %s",
                 backup_id,
+                "may not be restored" if unconfirmed else "is restored",
                 exc_info=exc.cause,
             )
-            raise _service_unavailable("restore_incomplete") from exc
+            raise _service_unavailable(
+                "publish_unknown" if unconfirmed else "restore_incomplete"
+            ) from exc
         # Any other failure is an unmapped 500, and audited.
         raise
     if result.forced_corrupt:

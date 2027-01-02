@@ -1269,14 +1269,23 @@ class BackupRestoreIncompleteError(ServerError):
     routine ``backup:restore``. ``cause`` is the failed step's own error, which
     decides the response: the edge maps the causes it knows, a store or database
     outage among them, and anything else stays an unmapped 500.
+    ``publication_unknown`` says the store could not confirm that it published
+    (:class:`BackupRestorePublicationUnknownError`), so the backup may not be live
+    whichever step failed after it.
     """
 
     def __init__(
-        self, server_id: str, *, cause: Exception, forced_corrupt_count: int
+        self,
+        server_id: str,
+        *,
+        cause: Exception,
+        forced_corrupt_count: int,
+        publication_unknown: bool = False,
     ) -> None:
         super().__init__(server_id)
         self.cause = cause
         self.forced_corrupt_count = forced_corrupt_count
+        self.publication_unknown = publication_unknown
 
 
 class PluginCacheBlobNotFoundError(ServerError):
