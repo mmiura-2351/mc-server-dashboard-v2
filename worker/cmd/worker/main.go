@@ -265,6 +265,13 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 	containerGamePort := func(serverID string) (int, error) {
 		return 0, fmt.Errorf("no container driver runs server %s", serverID)
 	}
+	// containerGeyserAddr resolves the address the Bedrock tunnel sends a
+	// server's datagrams to, as the container driver recorded it at launch: the
+	// MC container's name when a network is configured, else the host loopback
+	// port the daemon published Geyser's UDP port on.
+	containerGeyserAddr := func(serverID string) (string, error) {
+		return "", fmt.Errorf("no container driver runs server %s", serverID)
+	}
 	// Every RCON connection, the driver's and the manager's, opens through one
 	// Gates, so commands to one server go out one at a time.
 	gates := rcon.NewGates()
@@ -293,6 +300,7 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 			containerRconAddr = cd.RconAddr
 			containerGameHost = cd.GameHost
 			containerGamePort = cd.GamePort
+			containerGeyserAddr = cd.GeyserAddr
 			// The sweep removes every container labelled for this Worker, stopping a
 			// running one gracefully first: a Worker restart while servers are up
 			// stops those servers. The API learns the result from the first status
@@ -337,11 +345,11 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 	// to the adapter's own Spec, keeping the adapter free of an application-layer
 	// import (ARCHITECTURE.md Section 2).
 	tunnelDialer := tunnel.New(ctx, cfg.Driver.Container.GameBindIP, containerGameHost, containerGamePort, logger)
-	// The Bedrock relay QUIC tunnel manager (docs/app/BEDROCK_TUNNEL.md)
-	// resolves its Geyser dial target the same way (containerGameHost /
-	// GameBindIP), so it shares ctx with the TCP tunnel dialer: cancelling it on
-	// SIGINT/SIGTERM gracefully closes every open Bedrock tunnel too.
-	bedrockTunnel := bedrocktunnel.New(ctx, cfg.Driver.Container.GameBindIP, containerGameHost, logger)
+	// The Bedrock relay QUIC tunnel manager (docs/app/BEDROCK_TUNNEL.md) dials
+	// the Geyser address the container driver resolves (containerGeyserAddr). It
+	// shares ctx with the TCP tunnel dialer: cancelling it on SIGINT/SIGTERM
+	// gracefully closes every open Bedrock tunnel too.
+	bedrockTunnel := bedrocktunnel.New(ctx, containerGeyserAddr, logger)
 	return instancemanager.New(drivers, wc.ScratchDir, regionfsck.Checker{}, openControl).
 		WithLogger(logger).
 		WithWorkerID(wc.ID).

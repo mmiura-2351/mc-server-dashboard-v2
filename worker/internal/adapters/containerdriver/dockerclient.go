@@ -166,6 +166,9 @@ func (c *EngineClient) Create(ctx context.Context, spec CreateSpec) (string, err
 		body.HostConfig.PortBindings = map[string][]portBinding{}
 		for _, p := range spec.Ports {
 			key := p.ContainerPort + "/tcp"
+			if p.UDP {
+				key = p.ContainerPort + "/udp"
+			}
 			body.ExposedPorts[key] = struct{}{}
 			body.HostConfig.PortBindings[key] = []portBinding{{HostIP: p.HostIP, HostPort: p.HostPort}}
 		}
@@ -454,9 +457,9 @@ func (c *EngineClient) List(ctx context.Context, labelKey, labelValue string) ([
 	return out, nil
 }
 
-// PublishedPorts returns the host bindings of the container's published TCP
-// ports, as the daemon reports them once the container has started, and whether
-// it is running: the daemon reports no bindings for one that has exited.
+// PublishedPorts returns the host bindings of the container's published TCP and
+// UDP ports, as the daemon reports them once the container has started, and
+// whether it is running: the daemon reports no bindings for one that has exited.
 func (c *EngineClient) PublishedPorts(ctx context.Context, id string) ([]PortMapping, bool, error) {
 	var resp struct {
 		State struct {
@@ -471,12 +474,12 @@ func (c *EngineClient) PublishedPorts(ctx context.Context, id string) ([]PortMap
 	}
 	var out []PortMapping
 	for key, bindings := range resp.NetworkSettings.Ports {
-		port, ok := strings.CutSuffix(key, "/tcp")
-		if !ok {
+		port, proto, _ := strings.Cut(key, "/")
+		if proto != "tcp" && proto != "udp" {
 			continue
 		}
 		for _, b := range bindings {
-			out = append(out, PortMapping{ContainerPort: port, HostIP: b.HostIP, HostPort: b.HostPort})
+			out = append(out, PortMapping{ContainerPort: port, HostIP: b.HostIP, HostPort: b.HostPort, UDP: proto == "udp"})
 		}
 	}
 	return out, resp.State.Running, nil

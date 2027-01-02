@@ -80,8 +80,11 @@ func TestEngineClientCreateEncodesSpec(t *testing.T) {
 		Cmd:        []string{"java", "-jar", "/data/server.jar", "nogui"},
 		WorkingDir: "/data",
 		Binds:      []string{"/scratch/s1:/data"},
-		Ports:      []PortMapping{{ContainerPort: "25565", HostIP: "127.0.0.1", HostPort: "25565"}},
-		Labels:     map[string]string{labelWorkerID: "w1"},
+		Ports: []PortMapping{
+			{ContainerPort: "25565", HostIP: "127.0.0.1", HostPort: "25565"},
+			{ContainerPort: "19132", HostIP: "127.0.0.1", UDP: true},
+		},
+		Labels: map[string]string{labelWorkerID: "w1"},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -111,6 +114,13 @@ func TestEngineClientCreateEncodesSpec(t *testing.T) {
 	pb, ok := body.HostConfig.PortBindings["25565/tcp"]
 	if !ok || len(pb) != 1 || pb[0].HostPort != "25565" || pb[0].HostIP != "127.0.0.1" {
 		t.Fatalf("PortBindings = %v", body.HostConfig.PortBindings)
+	}
+	// A UDP mapping is keyed by its protocol, with no host port for the daemon to
+	// assign one.
+	pb, ok = body.HostConfig.PortBindings["19132/udp"]
+	if _, exposed := body.ExposedPorts["19132/udp"]; !exposed || !ok || len(pb) != 1 || pb[0].HostPort != "" || pb[0].HostIP != "127.0.0.1" {
+		t.Fatalf("ExposedPorts = %v, PortBindings = %v, want 19132/udp on 127.0.0.1 with no host port",
+			body.ExposedPorts, body.HostConfig.PortBindings)
 	}
 }
 

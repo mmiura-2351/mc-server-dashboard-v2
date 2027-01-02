@@ -261,9 +261,9 @@ func TestBedrockTunnelEndToEnd(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	mgrCtx, mgrCancel := context.WithCancel(context.Background())
 	defer mgrCancel()
-	// gameHost returns the discovered container IP regardless of the requested
-	// server id: this harness opens exactly one tunnel.
-	m := bedrocktunnel.New(mgrCtx, "0.0.0.0", func(string) string { return containerIP }, logger)
+	// geyserAddr returns the discovered container IP at Geyser's port regardless
+	// of the requested server id: this harness opens exactly one tunnel.
+	m := bedrocktunnel.New(mgrCtx, func(string) (string, error) { return net.JoinHostPort(containerIP, "19132"), nil }, logger)
 
 	bedrockPort := bedrockE2EPort(t)
 	spec := bedrocktunnel.Spec{
