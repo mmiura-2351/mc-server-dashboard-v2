@@ -2327,7 +2327,7 @@ class ObjectStorage(Storage):
                     objs = await client.list_objects(prefix)
                 finally:
                     self._release_lease(snapshot_prefix)
-        if not objs and sub:
+        if not _lists_a_file(objs) and sub:
             raise NotFoundError(f"directory not found: {rel_path.value!r}")
         depth = longest = 0
         for below, _obj in _named(objs, prefix, "listing"):
@@ -2585,7 +2585,7 @@ class ObjectStorage(Storage):
                     client, community_id, server_id
                 )
                 objs = await client.list_objects(_key(snapshot_prefix, dir_suffix))
-                if not objs:
+                if not _lists_a_file(objs):
                     raise NotFoundError(f"directory not found: {rel_path.value!r}")
                 # Authoritative edit -> bump the generation, before the
                 # mutation.
@@ -2674,7 +2674,7 @@ class ObjectStorage(Storage):
                 src_dir = _key(snapshot_prefix, from_suffix)
                 dst_dir = _key(snapshot_prefix, to_suffix)
                 objs = await client.list_objects(src_dir)
-                if not objs:
+                if not _lists_a_file(objs):
                     raise NotFoundError(f"directory not found: {from_path.value!r}")
                 # A file at the destination's name or a parent's is in the way.
                 await _refuse_file_in_the_way(client, snapshot_prefix, to_sub, to_path)
@@ -3091,9 +3091,11 @@ async def _forget_removed_folder(client: S3Client, key: str) -> None:
     and need none of this.
 
     An outage or a kill between the last two requests leaves the empty folder. No file's
-    key ends in ``/``, so the readers pass over it (:func:`_named`,
-    :func:`_holds_a_key`, :meth:`S3Client.list_level`) and still see what else its
-    parent folder holds. The next write of the file removes it.
+    key ends in ``/``, so the readers and the existence checks pass over it
+    (:func:`_named`, :func:`_holds_a_key`, :meth:`S3Client.list_level`): a folder that
+    holds nothing else is absent, and its parent shows what else it holds. A later
+    write at ``key`` removes it, as the reclaim of the old snapshot prefix after the
+    next snapshot or restore does.
     """
 
     folder = key + "/"
@@ -3105,10 +3107,24 @@ async def _forget_removed_folder(client: S3Client, key: str) -> None:
 
 
 async def _holds_a_key(client: S3Client, folder: str) -> bool:
-    """Whether the store holds a key below ``folder``, which ends in ``/``, besides the
-    one :func:`_forget_removed_folder` can leave for the folder itself."""
+    """Whether the store holds a file's key below ``folder``, which ends in ``/``.
 
-    return await client.first_key(folder, start_after=folder) is not None
+    A key that ends in ``/`` is no file's: :func:`_forget_removed_folder` can leave
+    one at any depth, the folder's own included. The listings pass over it, so this
+    does too, one more request for each such key before the first file's.
+    """
+
+    key: str | None = folder
+    while (key := await client.first_key(folder, start_after=key)) is not None:
+        if not key.endswith("/"):
+            return True
+    return False
+
+
+def _lists_a_file(objs: list[S3Object]) -> bool:
+    """Whether a prefix scan holds a file's key, as :func:`_holds_a_key` asks it."""
+
+    return any(not obj.key.endswith("/") for obj in objs)
 
 
 async def _refuse_file_in_the_way(
