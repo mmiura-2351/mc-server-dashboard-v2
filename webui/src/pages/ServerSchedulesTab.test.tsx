@@ -257,6 +257,8 @@ describe("ServerSchedulesTab enabled toggle", () => {
     // The browser takes the focus off a natively disabled control.
     expect(toggle).toBeEnabled();
     fireEvent.click(toggle);
+    // A second send would have reached the API by now.
+    await act(async () => {});
     expect(mockApi.patch).toHaveBeenCalledTimes(1);
 
     await act(async () => answer(schedule({ enabled: false })));

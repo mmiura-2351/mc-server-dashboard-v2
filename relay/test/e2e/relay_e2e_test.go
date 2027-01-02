@@ -33,6 +33,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -167,11 +168,13 @@ func TestUnknownSlugDropped(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The relay closes silently: the next read should hit EOF, not data.
+	// The relay closes silently: the next read should hit EOF, not data. The
+	// read deadline is under the relay's 5 s pre-route deadline, so a closed
+	// connection here is the drop, not the relay timing out.
 	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 	n, err := conn.Read(make([]byte, 1))
-	if err == nil && n > 0 {
-		t.Errorf("unknown slug should be dropped with no response, got %d bytes", n)
+	if n > 0 || err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("read = (%d bytes, %v); want the connection closed with no response", n, err)
 	}
 }
 

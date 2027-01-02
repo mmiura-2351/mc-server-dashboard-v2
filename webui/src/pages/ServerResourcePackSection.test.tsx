@@ -541,6 +541,8 @@ describe("ServerResourcePackSection — unassign flow", () => {
     expect(
       screen.queryByText(t("serverDetail.resourcePack.removeDialog.body")),
     ).not.toBeInTheDocument();
+    // A send would have reached the API by now.
+    await act(async () => {});
     expect(mockApi.delete).not.toHaveBeenCalled();
   });
 

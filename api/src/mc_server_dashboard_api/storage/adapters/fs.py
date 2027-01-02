@@ -5477,6 +5477,20 @@ class _FsWorkingSetView(WorkingSetView):
         # symlink child is described.
         return _list_entries(target, f"directory not found: {rel_path.value!r}")
 
+    async def pruned(self) -> bool:
+        return await asyncio.to_thread(self._pruned_sync)
+
+    def _pruned_sync(self) -> bool:
+        # Without the server lock, which the prune holds across its whole pack. The
+        # link is read before the generation: the prune advances the generation
+        # before it unlinks ``current``.
+        if self._storage._current_link(
+            self._community_id, self._server_id
+        ).is_symlink():
+            return False
+        server_root = self._storage._server_root(self._community_id, self._server_id)
+        return self._storage._read_generation(server_root) > 0
+
     def open_file_stream(self, rel_path: RelPath) -> ByteStream:
         if self._pinned is None:
             raise NotFoundError(f"file not found: {rel_path.value!r}")

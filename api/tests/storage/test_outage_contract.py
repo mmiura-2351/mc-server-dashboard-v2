@@ -235,6 +235,7 @@ _CALLS: dict[str, _Call] = {
     "view.__aexit__": lambda r: r.view.__aexit__(None, None, None),
     "view.list_dir": lambda r: r.view.list_dir(_DIR),
     "view.open_file_stream": lambda r: drain(r.view.open_file_stream(_FILE)),
+    "view.pruned": lambda r: r.view.pruned(),
 }
 
 _PORT_METHODS = Storage.__abstractmethods__ | {

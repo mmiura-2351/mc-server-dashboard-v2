@@ -407,7 +407,10 @@ class FileStore(abc.ABC):
         incrementally so peak memory is bounded by one in-flight file plus the
         stream buffer, never the whole subtree. ``rel_path == "."`` zips the
         working-set root. Raises :class:`ServerFileNotFoundError` for a missing
-        directory and :class:`InvalidFilePathError` for a traversal-unsafe one.
+        directory and :class:`InvalidFilePathError` for a traversal-unsafe one. A file
+        deleted during the walk is left out, but a delete of the server that pruned
+        the working set is :class:`ServerFileNotFoundError` too, raised once the last
+        file is read and before the zip's central directory.
         """
 
     @abc.abstractmethod

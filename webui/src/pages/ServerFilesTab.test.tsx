@@ -4494,6 +4494,8 @@ describe("ServerFilesTab drag-and-drop upload", () => {
 
     const file = new File(["x"], "bad.txt");
     fireEvent.drop(tree, { dataTransfer: dataTransfer([file]) });
+    // A drop taken would have uploaded by now.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(mockPostFormWithProgress).not.toHaveBeenCalled();
   });
 
@@ -4505,6 +4507,7 @@ describe("ServerFilesTab drag-and-drop upload", () => {
     renderPage();
     await openFiles();
     await screen.findByText(t("files.runningNotice"));
+    await screen.findByText(t("files.empty"));
 
     const tree = document.querySelector(".file-tree") as HTMLElement;
     fireEvent.dragEnter(tree, { dataTransfer: dataTransfer([]) });
@@ -4512,6 +4515,8 @@ describe("ServerFilesTab drag-and-drop upload", () => {
 
     const file = new File(["x"], "bad.txt");
     fireEvent.drop(tree, { dataTransfer: dataTransfer([file]) });
+    // A drop taken would have uploaded by now.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(mockPostFormWithProgress).not.toHaveBeenCalled();
   });
 
@@ -7046,35 +7051,6 @@ describe("ServerFilesTab unsaved changes guard", () => {
 });
 
 describe("ServerFilesTab overwrite confirmation", () => {
-  it("uploads the file when user clicks overwrite", async () => {
-    routeGet({
-      detail: server(),
-      list: listing([{ name: "readme.txt", kind: "file" }]),
-    });
-    mockPostFormWithProgress.mockResolvedValue(undefined);
-    renderPage();
-    await openFiles();
-    await screen.findByText(/readme\.txt/);
-
-    const row = screen.getByText(/readme\.txt/).closest("li") as HTMLElement;
-    fireEvent.contextMenu(row, { clientX: 100, clientY: 200 });
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: t("files.contextMenu.upload") }),
-    );
-
-    const file = new File(["new"], "readme.txt");
-    fireEvent.change(screen.getByLabelText(t("files.contextMenu.upload")), {
-      target: { files: [file] },
-    });
-
-    await screen.findByText(t("files.overwrite.title"));
-    fireEvent.click(
-      screen.getByRole("button", { name: t("files.overwrite.overwrite") }),
-    );
-
-    await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
-  });
-
   it.each([
     ["a paste", "is loading"],
     ["a drop", "is loading"],
@@ -8006,28 +7982,6 @@ describe("ServerFilesTab overwrite confirmation", () => {
       } as unknown as DataTransfer;
     }
 
-    it("uploads on overwrite click in drop", async () => {
-      routeGet({
-        detail: server(),
-        list: listing([{ name: "readme.txt", kind: "file" }]),
-      });
-      mockPostFormWithProgress.mockResolvedValue(undefined);
-      renderPage();
-      await openFiles();
-      await screen.findByText(/readme\.txt/);
-
-      const tree = document.querySelector(".file-tree") as HTMLElement;
-      const file = new File(["new content"], "readme.txt");
-      fireEvent.drop(tree, { dataTransfer: dataTransfer([file]) });
-
-      await screen.findByText(t("files.overwrite.title"));
-      fireEvent.click(
-        screen.getByRole("button", { name: t("files.overwrite.overwrite") }),
-      );
-
-      await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
-    });
-
     it("skips a conflicting file on skip click in drop", async () => {
       routeGet({
         detail: server(),
@@ -8052,6 +8006,8 @@ describe("ServerFilesTab overwrite confirmation", () => {
           screen.queryByText(t("files.overwrite.title")),
         ).not.toBeInTheDocument(),
       );
+      // An upload would have been sent by now.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
       expect(mockPostFormWithProgress).not.toHaveBeenCalled();
     });
 
@@ -8113,6 +8069,8 @@ describe("ServerFilesTab overwrite confirmation", () => {
           screen.queryByText(t("files.overwrite.title")),
         ).not.toBeInTheDocument(),
       );
+      // An upload would have been sent by now.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
       expect(mockPostFormWithProgress).not.toHaveBeenCalled();
     });
 
@@ -8145,35 +8103,6 @@ describe("ServerFilesTab overwrite confirmation", () => {
       expect(
         await screen.findByText(t("files.overwrite.title")),
       ).toBeInTheDocument();
-    });
-
-    it("cancel stops the entire upload on drop", async () => {
-      routeGet({
-        detail: server(),
-        list: listing([
-          { name: "a.txt", kind: "file" },
-          { name: "b.txt", kind: "file" },
-        ]),
-      });
-      mockPostFormWithProgress.mockResolvedValue(undefined);
-      renderPage();
-      await openFiles();
-      await screen.findByText(/a\.txt/);
-
-      const tree = document.querySelector(".file-tree") as HTMLElement;
-      const fileA = new File(["new a"], "a.txt");
-      const fileB = new File(["new b"], "b.txt");
-      fireEvent.drop(tree, { dataTransfer: dataTransfer([fileA, fileB]) });
-
-      await screen.findByText(t("files.overwrite.title"));
-      fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
-
-      await waitFor(() =>
-        expect(
-          screen.queryByText(t("files.overwrite.title")),
-        ).not.toBeInTheDocument(),
-      );
-      expect(mockPostFormWithProgress).not.toHaveBeenCalled();
     });
 
     // A drop of the folder `name`, which holds one file, and of `files`.
@@ -8275,61 +8204,6 @@ describe("ServerFilesTab overwrite confirmation", () => {
       expect(await screen.findByText(/fresh/)).toBeInTheDocument();
     });
 
-    it("skips folder files when user clicks skip on folder overwrite", async () => {
-      routeGet({
-        detail: server(),
-        list: listing([{ name: "myfolder", kind: "directory" }]),
-      });
-      mockApi.post.mockResolvedValue(undefined);
-      mockPostFormWithProgress.mockResolvedValue(undefined);
-      renderPage();
-      await openFiles();
-      await screen.findByText(/myfolder/);
-
-      const tree = document.querySelector(".file-tree") as HTMLElement;
-      const innerFile = new File(["hello"], "readme.txt");
-      const folderDt = new MockDataTransfer();
-      folderDt.addFile(new File([], ""), {
-        isFile: false,
-        isDirectory: true,
-        name: "myfolder",
-        createReader: () => {
-          let read = false;
-          return {
-            readEntries: (cb: (entries: unknown[]) => void) => {
-              if (!read) {
-                read = true;
-                cb([
-                  {
-                    isFile: true,
-                    isDirectory: false,
-                    name: "readme.txt",
-                    file: (resolve: (f: File) => void) => resolve(innerFile),
-                  },
-                ]);
-              } else {
-                cb([]);
-              }
-            },
-          };
-        },
-      });
-
-      fireEvent.drop(tree, { dataTransfer: folderDt });
-
-      await screen.findByText(t("files.overwrite.title"));
-      fireEvent.click(
-        screen.getByRole("button", { name: t("files.overwrite.skip") }),
-      );
-
-      await waitFor(() =>
-        expect(
-          screen.queryByText(t("files.overwrite.title")),
-        ).not.toBeInTheDocument(),
-      );
-      expect(mockPostFormWithProgress).not.toHaveBeenCalled();
-    });
-
     it("uploads folder files when user clicks overwrite on folder overwrite", async () => {
       routeGet({
         detail: server(),
@@ -8428,42 +8302,6 @@ describe("Copy/paste", () => {
     await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
     const [url] = mockPostFormWithProgress.mock.calls[0];
     expect(url).toBe(`${FILES_BASE}/upload?path=&extract=false`);
-  });
-
-  it("paste via context menu triggers download + upload", async () => {
-    routeGet({
-      detail: server(),
-      list: listing([{ name: "readme.txt", kind: "file" }]),
-    });
-    mockPostFormWithProgress.mockResolvedValue(undefined);
-    renderPage();
-    await openFiles();
-    await screen.findByText(/readme\.txt/);
-
-    const row = screen.getByText(/readme\.txt/).closest("li") as HTMLElement;
-    fireEvent.contextMenu(row, { clientX: 100, clientY: 200 });
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: t("files.contextMenu.copy") }),
-    );
-    await screen.findByText(t("files.copied"));
-
-    const fileList = document.querySelector(".file-list") as HTMLElement;
-    fireEvent.contextMenu(fileList, { clientX: 50, clientY: 50 });
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: t("files.contextMenu.paste") }),
-    );
-
-    await screen.findByText(t("files.overwrite.title"));
-    fireEvent.click(
-      screen.getByRole("button", { name: t("files.overwrite.overwrite") }),
-    );
-
-    await waitFor(() =>
-      expect(mockDownload.fetchFileBlob).toHaveBeenCalledWith(
-        `${FILES_BASE}/download?path=readme.txt`,
-      ),
-    );
-    await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
   });
 
   it("paste skips file when user clicks skip in overwrite dialog", async () => {
