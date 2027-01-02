@@ -82,6 +82,7 @@ from mc_server_dashboard_api.servers.application.import_detection import (
     detected_server_type,
 )
 from mc_server_dashboard_api.servers.application.load_server import load_server
+from mc_server_dashboard_api.servers.application.log_cause import log_cause
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.application.plugin_cache import (
     ingest_into_cache,
@@ -1869,8 +1870,9 @@ async def publish_working_set(
         raise
     except Exception as exc:
         _logger.warning(
-            "working-set publish failed; server row committed but working set "
-            "is unpublished (delete it and create or import it again)",
+            "working-set publish failed (%s); server row committed but "
+            "working set is unpublished (delete it and create or import it again)",
+            log_cause(exc),
             extra={"server_id": str(server_id.value)},
         )
         raise WorkingSetSeedFailedError(str(server_id.value)) from exc

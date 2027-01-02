@@ -273,6 +273,12 @@ _STORE_UNAVAILABLE_ERRNOS = frozenset(
 # (``gc_pass``).
 _STORE_UNREACHABLE_ERRNOS = _STORE_UNAVAILABLE_ERRNOS - {errno.EBUSY, errno.EMFILE}
 
+# A failing disk or mount fails every operation until it recovers, so each errno
+# that :func:`_translating_io_faults` translates is logged at WARNING at most once
+# in this many seconds.
+_IO_FAULT_WARNING_INTERVAL_SECONDS = 30.0
+_io_fault_warnings: dict[int, float] = {}
+
 _R = TypeVar("_R")
 _C = TypeVar("_C", bound=type)
 
@@ -297,14 +303,42 @@ def _translating_io_faults() -> Iterator[None]:
     ``gzip.BadGzipFile`` is an ``OSError`` subclass with ``errno=None`` (a corrupt
     archive, not an outage), so the errno filter leaves it — and every other
     ``errno``-less ``OSError`` — untouched.
+
+    A translated fault is logged here (:func:`_log_io_fault`), so a nested use logs
+    it once: the outer one meets the storage type, not the ``OSError``. The storage
+    type's message leaves the fault out, so a caller that logs it does not name the
+    fault again.
     """
 
     try:
         yield
     except OSError as exc:
         if exc.errno in _STORE_UNAVAILABLE_ERRNOS:
-            raise StorageUnavailableError(f"fs storage unavailable: {exc}") from exc
+            _log_io_fault(exc.errno, exc)
+            raise StorageUnavailableError("fs storage unavailable") from exc
         raise
+
+
+def _log_io_fault(code: int, exc: OSError) -> None:
+    """Log ``exc``, of errno ``code``, as it is about to be answered as unavailable.
+
+    A route answers the storage type with a bare 503, so this line is where an
+    operator reads the cause. The path is the one the ``OSError`` names: a fault on
+    an open descriptor, such as a read, names none.
+    """
+
+    now = time.monotonic()
+    last = _io_fault_warnings.get(code)
+    if last is not None and now - last < _IO_FAULT_WARNING_INTERVAL_SECONDS:
+        return
+    _io_fault_warnings[code] = now
+    _LOG.warning(
+        "storage I/O fault, answered as storage unavailable (%s: %s): faults with "
+        "this errno are not logged again for %g s",
+        errno.errorcode[code],
+        exc,
+        _IO_FAULT_WARNING_INTERVAL_SECONDS,
+    )
 
 
 def _translating_io_faults_on(port: type[abc.ABC]) -> Callable[[_C], _C]:
@@ -2296,7 +2330,8 @@ class FsStorage(Storage):
         except OSError as exc:
             # A gone store, not this JAR: the GC ends its pass.
             if exc.errno in _STORE_UNREACHABLE_ERRNOS:
-                raise StorageUnreachableError(f"fs storage unreachable: {exc}") from exc
+                _log_io_fault(exc.errno, exc)
+                raise StorageUnreachableError("fs storage unreachable") from exc
             raise
 
     async def create_backup_from_current(
@@ -2661,8 +2696,9 @@ class FsStorage(Storage):
             # The caller's exclusion fence comes first.
             if fence is not None:
                 fence()
-            for sub in ("snapshots", "incoming", "versions"):
+            for sub in ("snapshots", "incoming"):
                 _rmtree(server_root / sub)
+            _remove_tree(server_root / "versions")
             _rmtree(server_root / "current")
             server_root.mkdir(parents=True, exist_ok=True)
             self._bump_marker(server_root, None)
@@ -2687,7 +2723,9 @@ class FsStorage(Storage):
                 _write_tar_gz(current, tmp, on_member=_packing)
             except Exception as exc:
                 # The delete refuses until the pack succeeds, and a file it cannot
-                # read keeps refusing it: the log names the file.
+                # read keeps refusing it: the log names the file. This line names
+                # the fault too, so a fault the Port would log as it translates it is
+                # translated here.
                 _LOG.warning(
                     "packing the final snapshot of a server being deleted stopped "
                     "at %r: %s; its working set is kept",
@@ -2695,6 +2733,8 @@ class FsStorage(Storage):
                     exc,
                     extra={"server_id": str(server_id.value)},
                 )
+                if isinstance(exc, OSError) and exc.errno in _STORE_UNAVAILABLE_ERRNOS:
+                    raise StorageUnavailableError("fs storage unavailable") from exc
                 raise
             # Make final.tar.gz durable BEFORE the ``current`` unlink below destroys
             # the only re-packable source: fsync the tar's data blocks (the tmp file)
@@ -2746,9 +2786,13 @@ class FsStorage(Storage):
         # never re-packs a half-removed snapshot tree over the good final.tar.gz.
         _rmtree(server_root / "current")
         # The final archive is durable and ``current`` is gone; reclaim the unpacked
-        # working-set tree. The generation marker stays (see the bump above).
-        for sub in ("snapshots", "incoming", "versions"):
+        # working-set tree. The generation marker stays (see the bump above). The
+        # sweep reclaims what is left of ``snapshots/`` and ``incoming/``, but
+        # nothing sweeps ``versions/``: a removal of it that fails raises, so the
+        # caller's retry, which takes the branch above, removes what is left.
+        for sub in ("snapshots", "incoming"):
             _rmtree(server_root / sub)
+        _remove_tree(server_root / "versions")
         self._drop_publisher(server_root)
 
     def _drop_publisher(self, server_root: Path) -> None:
@@ -4135,6 +4179,20 @@ def _rmtree(path: Path) -> None:
         path.unlink(missing_ok=True)
     elif path.is_dir():
         shutil.rmtree(path, ignore_errors=True)
+
+
+def _remove_tree(path: Path) -> None:
+    """:func:`_rmtree`, raising the first fault inside a directory it removes.
+
+    :func:`_rmtree` leaves what it could not remove and says nothing, which a
+    caller that must not lose track of a leftover cannot use.
+    """
+
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.is_dir():
+        # A fault on the top directory names the argument: a str logs as the path.
+        shutil.rmtree(os.fspath(path))
 
 
 def _log_staging_removal_fault(

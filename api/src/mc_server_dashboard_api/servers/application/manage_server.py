@@ -18,6 +18,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from mc_server_dashboard_api.servers.application.load_server import load_server
+from mc_server_dashboard_api.servers.application.log_cause import log_cause
 from mc_server_dashboard_api.servers.application.platform_properties import (
     assigned_resource_pack,
     read_assigned_resource_pack,
@@ -680,9 +681,10 @@ class CreateServer:
         except Exception as exc:
             # The committed row stays, unstartable.
             _logger.warning(
-                "initial working-set seeding failed; server row committed but "
-                "working set is unseeded (delete it and create or import it "
+                "initial working-set seeding failed (%s); server row committed "
+                "but working set is unseeded (delete it and create or import it "
                 "again)",
+                log_cause(exc),
                 extra={"server_id": str(server_id.value)},
             )
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
@@ -1189,8 +1191,9 @@ class UpdateServer:
             )
         except Exception as exc:
             _logger.warning(
-                "reading server.properties for a server update failed; the "
-                "update is committed and the file may be behind it",
+                "reading server.properties for a server update failed (%s); "
+                "the update is committed and the file may be behind it",
+                log_cause(exc),
                 extra={"server_id": str(server_id.value)},
             )
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
@@ -1239,8 +1242,9 @@ class UpdateServer:
             )
         except Exception as exc:
             _logger.warning(
-                "rewriting server.properties for a server update failed; the "
-                "update is committed and the file may not carry it",
+                "rewriting server.properties for a server update failed (%s); "
+                "the update is committed and the file may not carry it",
+                log_cause(exc),
                 extra={"server_id": str(server_id.value)},
             )
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
