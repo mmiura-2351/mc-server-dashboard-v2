@@ -19,7 +19,6 @@ import weakref
 import grpc
 import pytest
 from grpc import aio
-from grpc.aio._server import Server as ConcreteAioServer
 
 from mc_server_dashboard_api.app import create_app
 from mc_server_dashboard_api.fleet.adapters.drain_store import (
@@ -87,15 +86,22 @@ async def test_lifespan_starts_and_stops_grpc_server(
     # The server has no port getter; capture the OS-assigned port from the real
     # add_insecure_port return value so we can dial the running server.
     bound_port: int | None = None
-    real_add = ConcreteAioServer.add_insecure_port
+    real_server = aio.server
 
-    def _spy_add_insecure_port(self: aio.Server, address: str) -> int:
-        nonlocal bound_port
-        port = int(real_add(self, address))
-        bound_port = port
-        return port
+    def _spy_server(*args: object, **kwargs: object) -> aio.Server:
+        server = real_server(*args, **kwargs)
+        real_add = server.add_insecure_port
 
-    monkeypatch.setattr(ConcreteAioServer, "add_insecure_port", _spy_add_insecure_port)
+        def _spy_add_insecure_port(address: str) -> int:
+            nonlocal bound_port
+            port = int(real_add(address))
+            bound_port = port
+            return port
+
+        monkeypatch.setattr(server, "add_insecure_port", _spy_add_insecure_port)
+        return server
+
+    monkeypatch.setattr(aio, "server", _spy_server)
 
     app = create_app()
     async with app.router.lifespan_context(app):
@@ -167,13 +173,20 @@ async def test_lifespan_binds_plaintext_when_insecure_with_blank_tls_pair(
     monkeypatch.setenv("MCD_API_SERVER__HOST", "127.0.0.1")
 
     insecure_binds: list[str] = []
-    real_add = ConcreteAioServer.add_insecure_port
+    real_server = aio.server
 
-    def _spy_add_insecure_port(self: aio.Server, address: str) -> int:
-        insecure_binds.append(address)
-        return int(real_add(self, address))
+    def _spy_server(*args: object, **kwargs: object) -> aio.Server:
+        server = real_server(*args, **kwargs)
+        real_add = server.add_insecure_port
 
-    monkeypatch.setattr(ConcreteAioServer, "add_insecure_port", _spy_add_insecure_port)
+        def _spy_add_insecure_port(address: str) -> int:
+            insecure_binds.append(address)
+            return int(real_add(address))
+
+        monkeypatch.setattr(server, "add_insecure_port", _spy_add_insecure_port)
+        return server
+
+    monkeypatch.setattr(aio, "server", _spy_server)
 
     app = create_app()
     async with app.router.lifespan_context(app):

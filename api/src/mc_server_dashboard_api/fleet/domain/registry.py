@@ -110,8 +110,10 @@ class WorkerRegistry(abc.ABC):
 
         The caller owns the ONE invariant this map must never break: ``generation``
         must never be NEWER than the working set the Worker actually holds. An
-        understated entry only costs a hydrate that was not needed; an overstated one
-        makes the lifecycle SKIP a hydrate it needs and
+        understated entry makes a start hydrate when it need not, and the hydrate
+        replaces the scratch with the store's copy, so a scratch ahead of the store
+        (after a crash, or a stop whose final snapshot failed) loses the play since
+        that copy. An overstated one makes the lifecycle SKIP a hydrate it needs and
         boot a stale/absent working set, rolling the world back. So a caller must
         be able to PROVE retention, not merely expect it. Ignored for an
         unknown Worker, and superseded wholesale by the next :meth:`register` (the

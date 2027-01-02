@@ -1640,7 +1640,8 @@ within-session events the API can *prove* advance the Worker's scratch:
   while the session that carried the snapshot is still the Worker's current
   registration, and only above the generation already recorded. So a late answer
   never lowers the record, and never writes into a newer registration, which the
-  Worker's own scan seeded.
+  Worker's own scan seeded. A start that decided to hydrate before the late
+  answer arrived still hydrates.
 
 The asymmetry is the point: overstating what a Worker holds would make a start skip
 a hydrate it needs and boot a stale or absent world, while understating it makes a

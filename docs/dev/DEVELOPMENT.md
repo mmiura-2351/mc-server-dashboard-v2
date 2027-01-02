@@ -24,7 +24,7 @@ Install these once on your machine. Toolchain versions are pinned per module
 |---|---|---|
 | [uv](https://docs.astral.sh/uv/) 0.14.0 | `api/` Python toolchain + dependencies (Python is pinned in `api/.python-version`) | per the uv docs; select the exact version |
 | [Go](https://go.dev/dl/) ≥ 1.27.5 | `worker/` and `relay/` (minimum in each `go.mod`) | per the Go docs |
-| [Node.js](https://nodejs.org/) ≥ 24.15 + npm 11.13.0 exactly | `webui/` build, lint, and test (npm pinned in `engines.npm` in `webui/package.json`; the Node floor comes from dependencies, below) | per the Node.js docs, then `npm install -g npm@<engines.npm>` unless the bundled npm is that version |
+| [Node.js](https://nodejs.org/) `^24.15` or ≥ 26 (not 25) + npm 11.13.0 exactly | `webui/` build, lint, and test (npm pinned in `engines.npm` in `webui/package.json`; the Node floor comes from dependencies, below) | per the Node.js docs, then `npm install -g npm@<engines.npm>` unless the bundled npm is that version |
 | [buf](https://buf.build) 1.70.0 | `proto/` lint + code generation | see [`../../proto/README.md`](../../proto/README.md) |
 | GNU Make | the root unified commands | usually preinstalled; otherwise your OS package manager |
 
@@ -32,7 +32,8 @@ Install these once on your machine. Toolchain versions are pinned per module
 is raised by transitive dependencies (e.g. `jsdom`'s `^24.15.0` floor on the
 v24 line) and enforced by `engine-strict=true` in `webui/.npmrc`. A stale 24.x
 below 24.15 therefore fails `make bootstrap` hard at `npm ci` rather than
-warning.
+warning. So does any 25.x: the same ranges (`jsdom`'s is
+`^22.22.2 || ^24.15.0 || >=26.0.0`) leave out the 25 line.
 
 The same `engine-strict=true` holds npm to exactly the `engines.npm` version
 in `webui/package.json`: `npm ci` refuses any other npm with `EBADENGINE`. The
@@ -41,7 +42,8 @@ run `npm install -g npm@<engines.npm>`, as `webui/README.md`, CI and the image
 do.
 
 `golangci-lint` and the protoc plugins are **not** installed by hand — `make
-bootstrap` fetches the pinned versions into the gitignored `worker/.bin/`.
+bootstrap` fetches the pinned `golangci-lint`, and `make proto-gen` the pinned
+protoc plugins, into the gitignored `worker/.bin/`.
 
 `api/pyproject.toml` enforces the exact uv version above through
 `tool.uv.required-version`; a different executable fails before changing the
@@ -91,7 +93,7 @@ covered here.
 |---|---|---|
 | Format all modules | `make format` | ruff format + `ruff check --fix` (api), `gofmt -w` (worker, relay), biome (webui) |
 | Lint + typecheck | `make lint` | ruff, mypy, import-linter (api); gofmt-check, `go vet`, golangci-lint (worker, relay); `buf lint` (proto); biome + tsc (webui) |
-| Test | `make test` | `pytest` (api), `go test ./...` + `worker-e2e-compile` (worker), `go test ./...` + `relay-e2e-compile` (relay), vitest (webui) |
+| Test | `make test` | `pytest` (api), `go test ./...` + `worker-e2e-compile` (worker), `go test ./...` + `relay-e2e-compile` (relay), vitest (webui), `hooks-test` (the git hooks), `scripts-test` (`scripts/`) |
 | Full gate | `make check` | every `lint` and `test` target, `webui-build`, the repo guards and the stub drift checks — the header of [`scripts/check_parallel.sh`](../../scripts/check_parallel.sh) lists each step; what pre-push runs, and CI most of it, not the deploy helper suites of `scripts-test` |
 | Regenerate proto stubs | `make proto-gen` | regenerate the Go + Python control-plane stubs (Section 6) |
 | Check proto stubs are current | `make proto-check` | regenerate and fail if the committed stubs drift |
@@ -221,10 +223,11 @@ naming the exact files, with a comment saying what has to move for it to go.
 
 ## 6. Proto regeneration
 
-The control-plane stubs are **checked in** under each consumer so `api/` and
-`worker/` build without a proto toolchain present:
+The generated stubs are **checked in** under each consumer so `api/`,
+`worker/` and `relay/` build without a proto toolchain present:
 
-- Go: `worker/internal/controlplane/`
+- Go: `worker/internal/controlplane/`, and `relay/internal/genproto/` for the
+  relay's two packages (`mcsd.relay.v1`, `mcsd.bedrocktunnel.v1`)
 - Python: `api/src/mcsd/`
 
 Never edit the generated stubs by hand. When you change `proto/`, regenerate
