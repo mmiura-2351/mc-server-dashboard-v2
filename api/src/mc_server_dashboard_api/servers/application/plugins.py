@@ -142,6 +142,20 @@ async def _reconcile_working_set(
         return
 
     if desired_path is None:
+        # The file is the jar's only copy unless the cache holds its blob. The side
+        # change stored the blob before its commit, and a plugin-cache GC pass that
+        # read the rows and the blob's store time before that store can have
+        # deleted it since. From the commit on, the row keeps a blob stored again.
+        if sha256 is not None and not await holds_blob(cache, sha256):
+            try:
+                content = await file_store.read_file(
+                    community_id=community_id,
+                    server_id=server_id,
+                    rel_path=current_path,  # type: ignore[arg-type]
+                )
+            except ServerFileNotFoundError:
+                return
+            await ingest_into_cache(cache, content)
         # Remove the working-set file (the cached blob stays).
         try:
             await file_store.delete_file(
