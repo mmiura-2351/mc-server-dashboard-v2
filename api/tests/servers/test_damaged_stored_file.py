@@ -1,4 +1,4 @@
-"""Replacing a stored file that the object store has damaged (issue #6446).
+"""Replacing a stored file that the object store has damaged.
 
 SeaweedFS 4.59 answers ``CopyObject`` with a 500 for an object that lost a chunk,
 and keeps answering the rest of the store. An edit copies the content it replaces

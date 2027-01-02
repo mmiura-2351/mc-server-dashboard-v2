@@ -2587,7 +2587,8 @@ so it prunes right after its capture.
 `write_file` and `delete_file` mark the version they capture as pending, from
 before they copy it until the edit has succeeded, right before its prune, so
 the next capture of the file finds a mark only after an edit that failed, even
-one whose copy landed but reported a failure. When that version is still the
+one whose copy landed but got no answer. A copy the store answers with a fault
+leaves no mark (below). When that version is still the
 newest and the file still equals it, that edit changed nothing and the version
 records no change: the capture removes it (the origin first, as the prune does)
 before it keeps its own. The mark moves to the new version only after the

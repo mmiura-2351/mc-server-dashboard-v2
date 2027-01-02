@@ -2800,7 +2800,7 @@ class ObjectStorage(Storage):
             await client.delete_object(versions + pending)
         # The mark moves on only after the compare and any removal, so a capture
         # that fails at either leaves it to the next one; and before the copy, so
-        # a copy that lands but reports a failure is marked.
+        # a copy that lands but gets no answer is marked.
         version_id = _new_version_id()
         self._pending_versions[versions] = version_id
         version_key = versions + version_id
@@ -2809,7 +2809,8 @@ class ObjectStorage(Storage):
         except ObjectStoreUnreachableError:
             raise
         except ObjectStoreUnavailableError:
-            # Nothing was kept, so nothing is pending.
+            # Taken for a copy that did not land, as SeaweedFS's for a lost chunk
+            # does not, so nothing is marked.
             self._pending_versions.pop(versions, None)
             return False
         if origin is not None:
