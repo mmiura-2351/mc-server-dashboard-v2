@@ -720,10 +720,10 @@ async def restore_backup(
     nothing is restored and the answer is ``lifecycle_lock_lost``. The store itself can
     also fail after it published, answering ``publish_incomplete``, or fail to confirm
     whether it published, answering ``publish_unknown``; the steps still run over that
-    working set, and one of them that then fails on a store or database outage answers
-    ``publish_unknown`` too. Any other failure after the publish is a 500. Any failure
-    after the publish is audited ``error``, under ``backup:force_restore`` when a forced
-    corrupt backup was the one published.
+    working set, and one of them that then fails on a store or database outage, or a
+    lifecycle lock lost after it, answers ``publish_unknown`` too. Any other failure
+    after the publish is a 500. Any failure after the publish is audited ``error``,
+    under ``backup:force_restore`` when a forced corrupt backup was the one published.
     """
 
     try:
@@ -918,7 +918,11 @@ async def restore_backup(
             # after it were skipped. Unlike ``lifecycle_lock_lost``, which
             # publishes nothing, the restored working set is live: a mapped 503
             # the caller retries, since a re-run of the restore completes it.
-            raise _service_unavailable("restore_incomplete") from exc
+            # A lock check fails when its database does, so a publish the store
+            # could not confirm keeps its own answer, as for the outage below.
+            raise _service_unavailable(
+                "publish_unknown" if exc.publication_unknown else "restore_incomplete"
+            ) from exc
         if isinstance(
             exc.cause, ServerFileStorageUnavailableError
         ) or is_database_outage(exc.cause):

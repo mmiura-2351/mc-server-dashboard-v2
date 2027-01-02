@@ -1327,11 +1327,13 @@ def test_a_database_lost_at_the_clear_answers_restore_incomplete() -> None:
     assert recorder.events[0].outcome is Outcome.ERROR
 
 
+@pytest.mark.parametrize("lost_at", ["clear", "lock check"])
 def test_a_database_lost_after_an_unconfirmed_publish_answers_publish_unknown(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    lost_at: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # No read confirmed the pointer write, so the backup may not be live: the clear
-    # that fails after it does not make the answer say it was restored.
+    # No read confirmed the pointer write, so the backup may not be live: a database
+    # lost after it, at the clear or at the lifecycle lock's next check, does not make
+    # the answer say it was restored.
     community_id, server_id = uuid.uuid4(), uuid.uuid4()
     storage, storage_ref = _store_failing_its_restore(
         "object",
@@ -1349,7 +1351,10 @@ def test_a_database_lost_after_an_unconfirmed_publish_answers_publish_unknown(
         storage_ref=storage_ref,
         community_id=community_id,
         server_id=server_id,
-        servers=_ConnectionLostAtTheClear(),
+        servers=_ConnectionLostAtTheClear() if lost_at == "clear" else None,
+        lifecycle_lock=(
+            _lost_lock(checks_before_loss=1) if lost_at == "lock check" else None
+        ),
         force=False,
     )
 

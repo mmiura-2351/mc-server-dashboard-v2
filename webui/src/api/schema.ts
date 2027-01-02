@@ -1493,10 +1493,10 @@ export interface paths {
          *     nothing is restored and the answer is ``lifecycle_lock_lost``. The store itself can
          *     also fail after it published, answering ``publish_incomplete``, or fail to confirm
          *     whether it published, answering ``publish_unknown``; the steps still run over that
-         *     working set, and one of them that then fails on a store or database outage answers
-         *     ``publish_unknown`` too. Any other failure after the publish is a 500. Any failure
-         *     after the publish is audited ``error``, under ``backup:force_restore`` when a forced
-         *     corrupt backup was the one published.
+         *     working set, and one of them that then fails on a store or database outage, or a
+         *     lifecycle lock lost after it, answers ``publish_unknown`` too. Any other failure
+         *     after the publish is a 500. Any failure after the publish is audited ``error``,
+         *     under ``backup:force_restore`` when a forced corrupt backup was the one published.
          */
         post: operations["restore_backup_api_communities__community_id__servers__server_id__backups__backup_id__restore_post"];
         delete?: never;
