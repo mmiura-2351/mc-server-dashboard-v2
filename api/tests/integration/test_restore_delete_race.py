@@ -102,7 +102,6 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
 from mc_server_dashboard_api.storage.integrity.region import WorkingSetReport
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.integration.test_lifecycle_lock_lost_session import terminate_lock_session
 from tests.servers.fakes import FakeClock, FakeFileStore, FakeVersionValidator
 from tests.storage.fake_s3 import FakeS3Client, FakeS3Store
@@ -232,19 +231,17 @@ def _fs_storage(tmp_path: Path, hold: _Hold) -> Storage:
 
 
 @pytest.fixture
-async def engine(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[AsyncEngine]:
+async def engine(
+    monkeypatch: pytest.MonkeyPatch, migrated_database: str
+) -> AsyncIterator[AsyncEngine]:
     # The delete's acquire gives up while the held restore still has the lock.
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_BUDGET_SECONDS", 0.3)
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_POLL_SECONDS", 0.05)
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
+    eng = create_async_engine(migrated_database)
     try:
         yield eng
     finally:
         await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _publish(

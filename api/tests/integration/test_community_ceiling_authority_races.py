@@ -122,9 +122,8 @@ _GRANT_MANAGE = Permission("grant:manage")
 
 
 @pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    async with race_database(_DB_URL) as eng:
+async def engine(migrated_database: str) -> AsyncIterator[AsyncEngine]:
+    async with race_database(migrated_database) as eng:
         yield eng
 
 

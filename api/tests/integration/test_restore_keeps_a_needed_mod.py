@@ -28,7 +28,6 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from mc_server_dashboard_api.app import create_app
@@ -54,7 +53,6 @@ from mc_server_dashboard_api.versions.domain.value_objects import (
 )
 from tests.client_utils import enter_client
 from tests.identity.fakes import make_user
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import FakeCatalogProvider
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 
@@ -178,11 +176,12 @@ class _OneVersionCatalog(VersionCatalog):
 
 
 @pytest.fixture
-async def _admin(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[User]:
+async def _admin(
+    monkeypatch: pytest.MonkeyPatch, migrated_database: str
+) -> AsyncIterator[User]:
     """The real test DB at head, holding one platform admin; the object backend."""
 
-    assert _DB_URL is not None
-    monkeypatch.setenv("MCD_API_DATABASE__URL", _DB_URL)
+    monkeypatch.setenv("MCD_API_DATABASE__URL", migrated_database)
     monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "object")
     for key, value in {
         "ENDPOINT": "http://s3.invalid",
@@ -196,21 +195,15 @@ async def _admin(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[User]:
         "mc_server_dashboard_api.app.make_s3_client_factory",
         lambda **_kwargs: fake_s3_factory(backing),
     )
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
     admin = make_user(is_platform_admin=True)
-    engine = create_async_engine(_DB_URL)
+    engine = create_async_engine(migrated_database)
     try:
         async with SqlAlchemyUnitOfWork(create_session_factory(engine)) as uow:
             await uow.users.add(admin)
             await uow.commit()
         yield admin
     finally:
-        # An early migration's downgrade refuses a Fabric server.
-        async with engine.begin() as connection:
-            await connection.execute(text("DELETE FROM server"))
         await engine.dispose()
-        await downgrade_base(_DB_URL)
 
 
 class _Server:

@@ -129,7 +129,6 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 )
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from tests.audit.fakes import RecordingAuditRecorder
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.contract_table import worker_message, worker_status
 from tests.servers.fakes import (
     FakeControlPlane,
@@ -240,19 +239,6 @@ class _PublishingControlPlane(FakeControlPlane):
         if outcome.success:
             self._store.generation += 1
         return outcome
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _seed_community(engine: AsyncEngine) -> uuid.UUID:

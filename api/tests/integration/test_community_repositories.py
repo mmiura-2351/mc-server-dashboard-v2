@@ -1,8 +1,8 @@
 """Integration tests for the community repositories + UnitOfWork on PostgreSQL.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
-skipped otherwise (TESTING.md Section 5). The schema is created and torn down per
-test via the real migrations so the adapters run against the documented
+skipped otherwise (TESTING.md Section 5). Each test gets a copy of a database the
+real migrations built, so the adapters run against the documented
 shape (DATABASE.md Sections 5-6, 10). Users are inserted with raw SQL because the
 community context does not own user creation; the FK to ``user.id`` is exercised
 through them.
@@ -13,11 +13,10 @@ from __future__ import annotations
 import datetime as dt
 import os
 import uuid
-from collections.abc import AsyncIterator
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork,
@@ -46,7 +45,6 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     UserId,
 )
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
-from tests.integration.migrate import downgrade_base, upgrade_head
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -55,19 +53,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _insert_user(engine: AsyncEngine, user_id: uuid.UUID, username: str) -> None:

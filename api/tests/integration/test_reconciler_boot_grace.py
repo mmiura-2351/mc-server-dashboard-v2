@@ -16,7 +16,7 @@ import asyncio
 import os
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 
 import pytest
 from fastapi.testclient import TestClient
@@ -27,7 +27,6 @@ from mc_server_dashboard_api.app import create_app
 from mc_server_dashboard_api.core.adapters.metrics import (
     reconciler_last_success_timestamp_seconds,
 )
-from tests.integration.migrate import downgrade_base, upgrade_head
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -37,20 +36,8 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture
-async def database() -> AsyncIterator[None]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    try:
-        yield
-    finally:
-        await downgrade_base(_DB_URL)
-
-
-@pytest.fixture
-def control_plane_env(monkeypatch: pytest.MonkeyPatch, database: None) -> None:
-    assert _DB_URL is not None
-    monkeypatch.setenv("MCD_API_DATABASE__URL", _DB_URL)
+def control_plane_env(monkeypatch: pytest.MonkeyPatch, migrated_database: str) -> None:
+    monkeypatch.setenv("MCD_API_DATABASE__URL", migrated_database)
     monkeypatch.setenv("MCD_API_CONTROL__ENABLED", "true")
     monkeypatch.setenv("MCD_API_CONTROL__WORKER_CREDENTIAL", "shared-worker-secret")
     monkeypatch.setenv("MCD_API_CONTROL__TLS__INSECURE", "true")

@@ -30,7 +30,6 @@ from mc_server_dashboard_api.core.adapters.api_process_lock import (
     ApiProcessLockHeldError,
     take_api_process_lock,
 )
-from tests.integration.migrate import downgrade_base, upgrade_head
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -80,15 +79,13 @@ def _must_not_stop() -> None:
 
 
 async def test_a_second_api_refuses_to_start_and_the_cli_runs_alongside(
+    migrated_database: str,
     admin: AsyncEngine,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    monkeypatch.setenv("MCD_API_DATABASE__URL", _DB_URL)
+    monkeypatch.setenv("MCD_API_DATABASE__URL", migrated_database)
     monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "fs")
     monkeypatch.setenv("MCD_API_STORAGE__FS__ROOT", str(tmp_path))
     monkeypatch.setattr(
@@ -99,33 +96,30 @@ async def test_a_second_api_refuses_to_start_and_the_cli_runs_alongside(
     # Staging only the first process pins: any sweep in another process
     # deletes it.
     staging = tmp_path / "communities" / "c" / "servers" / "s" / "incoming" / "t"
-    try:
-        first = create_app()
-        async with first.router.lifespan_context(first):
-            staging.mkdir(parents=True)
+    first = create_app()
+    async with first.router.lifespan_context(first):
+        staging.mkdir(parents=True)
 
-            second = create_app()
-            with caplog.at_level(logging.ERROR, logger=api_process_lock.__name__):
-                with pytest.raises(ApiProcessLockHeldError):
-                    async with second.router.lifespan_context(second):
-                        pass
+        second = create_app()
+        with caplog.at_level(logging.ERROR, logger=api_process_lock.__name__):
+            with pytest.raises(ApiProcessLockHeldError):
+                async with second.router.lifespan_context(second):
+                    pass
 
-            assert staging.is_dir()
-            first_pid = await _holder_pid(admin)
-            assert first_pid is not None
-            [error] = [
-                r
-                for r in caplog.records
-                if r.name == api_process_lock.__name__ and r.levelno == logging.ERROR
-            ]
-            assert f"pg_terminate_backend({first_pid})" in error.getMessage()
-            await integrity_sweep_cli.run(load_settings(None), server_id=None)
+        assert staging.is_dir()
+        first_pid = await _holder_pid(admin)
+        assert first_pid is not None
+        [error] = [
+            r
+            for r in caplog.records
+            if r.name == api_process_lock.__name__ and r.levelno == logging.ERROR
+        ]
+        assert f"pg_terminate_backend({first_pid})" in error.getMessage()
+        await integrity_sweep_cli.run(load_settings(None), server_id=None)
 
-        third = create_app()
-        async with third.router.lifespan_context(third):
-            assert await _holder_pid(admin) is not None
-    finally:
-        await downgrade_base(_DB_URL)
+    third = create_app()
+    async with third.router.lifespan_context(third):
+        assert await _holder_pid(admin) is not None
 
 
 async def test_a_lock_lost_with_its_session_is_taken_again(

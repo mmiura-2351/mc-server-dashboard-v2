@@ -12,12 +12,10 @@ import io
 import json
 import os
 import zipfile
-from collections.abc import AsyncIterator
 from dataclasses import replace
 
 import pytest
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
 from mc_server_dashboard_api.servers.adapters.unit_of_work import (
@@ -34,7 +32,6 @@ from mc_server_dashboard_api.servers.domain.backup import (
     BackupId,
     BackupSource,
 )
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.integration.test_backup_plugin_reconcile import (
     _plugin,
     _rows,
@@ -65,22 +62,6 @@ def _jar(**manifest: object) -> bytes:
             "fabric.mod.json", json.dumps({"schemaVersion": 1, **manifest})
         )
     return buf.getvalue()
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        # An early migration's downgrade refuses a Fabric server.
-        async with eng.begin() as connection:
-            await connection.execute(text("DELETE FROM server"))
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 def _uow(engine: AsyncEngine) -> SqlAlchemyUnitOfWork:

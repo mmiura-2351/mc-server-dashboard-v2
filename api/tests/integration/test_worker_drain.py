@@ -20,7 +20,7 @@ import datetime as dt
 import os
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 import pytest
@@ -44,7 +44,6 @@ from mcsd.controlplane.v1.control_plane_pb2_grpc import WorkerServiceStub
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.fleet.fakes import FakeClock, make_worker, register_rebuilt
 from tests.identity.fakes import make_user
-from tests.integration.migrate import downgrade_base, upgrade_head
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -56,19 +55,6 @@ _T0 = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _T1 = _T0 + dt.timedelta(hours=1)
 _WORKER_ID = str(uuid.uuid4())
 _CREDENTIAL = "shared-worker-secret"
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 @pytest.fixture

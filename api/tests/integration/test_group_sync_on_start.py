@@ -14,12 +14,11 @@ import datetime as dt
 import json
 import os
 import uuid
-from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as CommunityUnitOfWork,
@@ -80,7 +79,6 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.contract_table import worker_status
 from tests.servers.fakes import FakeClock, FakeControlPlane, FakeJarProvisioner
 from tests.storage.helpers import drain, read_tar
@@ -93,19 +91,6 @@ pytestmark = pytest.mark.skipif(
 
 _NOW = dt.datetime(2026, 10, 5, 12, 0, tzinfo=dt.timezone.utc)
 _WORKER = WorkerId(uuid.uuid4())
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _seed_server(engine: AsyncEngine) -> tuple[CommunityId, ServerId]:

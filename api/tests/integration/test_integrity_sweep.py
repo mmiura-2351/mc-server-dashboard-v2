@@ -23,7 +23,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api import integrity_sweep_cli
 from mc_server_dashboard_api.audit.adapters.clock import SystemClock as AuditSystemClock
@@ -83,7 +83,6 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
 from tests.audit.fakes import RecordingAuditRecorder
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import (
     FakeClock,
     FakeControlPlane,
@@ -105,19 +104,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 _NOW = dt.datetime(2026, 6, 9, 12, 0, tzinfo=dt.timezone.utc)
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _seed_server(
@@ -605,8 +591,7 @@ async def test_cli_exits_3_when_the_database_goes_down_mid_sweep(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    # Last, so the app's handler comes off before ``capsys`` closes its stream and
-    # ``engine``'s teardown logs the downgrade.
+    # Last, so the app's handler comes off before ``capsys`` closes its stream.
     app_log_handler_restored: None,
 ) -> None:
     """Postgres going down while the sweep holds no lifecycle lock stops the pass at its

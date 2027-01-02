@@ -79,7 +79,6 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import FakeClock, FakeFileStore, FakeVersionValidator
 from tests.storage.helpers import tar_stream
 
@@ -147,19 +146,17 @@ class _HookedBackupStore(StorageBackupStoreAdapter):
 
 
 @pytest.fixture
-async def engine(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[AsyncEngine]:
+async def engine(
+    monkeypatch: pytest.MonkeyPatch, migrated_database: str
+) -> AsyncIterator[AsyncEngine]:
     # The waiting delete must outlast the held lock rather than give up with
     # ServerBusyError; pytest-timeout is the hang guard.
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_BUDGET_SECONDS", 600.0)
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
+    eng = create_async_engine(migrated_database)
     try:
         yield eng
     finally:
         await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _create_server(factory: async_sessionmaker[AsyncSession]) -> Server:
