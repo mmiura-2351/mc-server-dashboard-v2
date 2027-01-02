@@ -16,7 +16,6 @@ import dataclasses
 import logging
 import os
 import uuid
-from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +34,6 @@ from mc_server_dashboard_api.identity.domain.entities import User
 from mc_server_dashboard_api.logging import TextFormatter
 from tests.client_utils import enter_client
 from tests.identity.fakes import make_user
-from tests.integration.migrate import downgrade_base, upgrade_head
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -67,26 +65,25 @@ async def _execute(*statements: str) -> None:
 
 
 @pytest.fixture
-async def admin(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AsyncIterator[User]:
+async def admin(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, migrated_database: str
+) -> User:
     """A platform admin and ``alice``, after which every user and refresh-token
     insert fails."""
 
-    assert _DB_URL is not None
-    monkeypatch.setenv("MCD_API_DATABASE__URL", _DB_URL)
+    monkeypatch.setenv("MCD_API_DATABASE__URL", migrated_database)
     monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "fs")
     monkeypatch.setenv("MCD_API_STORAGE__FS__ROOT", str(tmp_path / "store"))
     # bcrypt rather than argon2: the login verifies alice's password, and an
     # argon2 verify fails now and then on this suite's hosts (docs/dev/AGENTS.md
     # Section 3).
     monkeypatch.setenv("MCD_API_AUTH__PASSWORD__HASH", "bcrypt")
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
     admin = make_user(username="root", email="root@example.com", is_platform_admin=True)
     alice = dataclasses.replace(
         make_user(),
         password_hash=bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt()).decode(),
     )
-    engine = create_async_engine(_DB_URL)
+    engine = create_async_engine(migrated_database)
     try:
         async with SqlAlchemyUnitOfWork(create_session_factory(engine)) as uow:
             await uow.users.add(admin)
@@ -95,11 +92,7 @@ async def admin(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AsyncIterato
     finally:
         await engine.dispose()
     await _execute(*_FAIL_INSERTS)
-    try:
-        yield admin
-    finally:
-        await _execute("DROP FUNCTION disk_full() CASCADE")
-        await downgrade_base(_DB_URL)
+    return admin
 
 
 def _bound_to_inserts(app: FastAPI) -> list[tuple[str, Any]]:

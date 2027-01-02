@@ -13,7 +13,6 @@ skipped otherwise (TESTING.md Section 5).
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator
 
 import pytest
 from fastapi.testclient import TestClient
@@ -32,7 +31,6 @@ from mc_server_dashboard_api.dependencies import (
     get_unassign_resource_pack,
 )
 from tests.identity.fakes import make_user
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.test_resource_pack_endpoints import (
     _ASSIGN_PATH,
     _COMMUNITY_ID,
@@ -49,17 +47,10 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture
-async def _database(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
-    """Point the app at the real test DB and bring the schema to head."""
+def _database(monkeypatch: pytest.MonkeyPatch, migrated_database: str) -> None:
+    """Point the app at the real test DB, at head."""
 
-    assert _DB_URL is not None
-    monkeypatch.setenv("MCD_API_DATABASE__URL", _DB_URL)
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    try:
-        yield
-    finally:
-        await downgrade_base(_DB_URL)
+    monkeypatch.setenv("MCD_API_DATABASE__URL", migrated_database)
 
 
 class _AlwaysMember(MembershipVisibility):

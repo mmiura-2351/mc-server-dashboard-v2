@@ -1739,6 +1739,14 @@ class PruneScheduledBackups:
     or deletes anything, with a WARNING that names the backup, rather than rank on
     partial information; the next run retries.
 
+    Before each deletion the prune reads the policy again, in a unit of work of its own,
+    so a policy saved or cleared during the prune applies from its next deletion: it
+    deletes a row only while the policy then stored, applied to the rows left, selects
+    it, and it stops once the server has no policy. It never deletes a row it did not
+    select at the start, so the rows a stricter policy saved meanwhile adds are left to
+    the prune that write starts (:class:`RetentionPrunes`). A write committed after a
+    re-read does not stop the deletion that re-read let through.
+
     Runs under the same per-server :class:`LifecycleLock` that :class:`RestoreBackup` /
     :class:`DeleteBackup` hold, so a backup can never be deleted while a restore of it
     is in flight; each deletion reuses the archive-first/row-last
@@ -1747,7 +1755,7 @@ class PruneScheduledBackups:
     retention cause is logged. Each deletion is isolated: one that fails is logged at
     WARNING and audited as ``backup:delete`` with outcome ``error``, its row stays for
     the next run, and the prune goes on with the next row. It returns the rows it
-    deleted, with a WARNING when that is fewer than it selected. A lost lifecycle lock
+    deleted, with a WARNING when a deletion failed. A lost lifecycle lock
     is not isolated: it stops the prune. Prune emits nothing on the notification stream,
     and its triggers (the schedule runner, the policy write) isolate a prune failure so
     it never fails the operation that fired it.
@@ -1765,18 +1773,8 @@ class PruneScheduledBackups:
             async with self.uow:
                 server = await load_server(self.uow, community_id, server_id)
                 rows = await self.uow.backups.list_for_server(server_id)
-            if server.backup_retention is None:
-                return []
-            try:
-                policy = RetentionPolicy.from_json(server.backup_retention)
-            except InvalidRetentionPolicyError:
-                # Should be impossible (the write path validates), but if a bad value
-                # slips in, skip rather than prune the wrong set; log it for an operator
-                # to fix.
-                _LOG.warning(
-                    "server %s has an invalid backup retention policy; skipping prune",
-                    server_id.value,
-                )
+            policy = _stored_policy(server)
+            if policy is None:
                 return []
             scheduled = [b for b in rows if b.source is BackupSource.SCHEDULED]
             sizes: dict[BackupId, int] = {}
@@ -1810,7 +1808,40 @@ class PruneScheduledBackups:
                 if b.size_bytes is not None
             ]
             deleted: list[Backup] = []
+            failed = 0
+            # What the policy selects changes only with the policy: deleting a row it
+            # selects leaves the rows it keeps as they were.
+            selected = {b.id for b in pruned}
             for backup in pruned:
+                # A unit of work of its own, so the read sees the latest committed
+                # policy. Scheduled backups are added and deleted only under the
+                # lifecycle lock, so the rows left are the ones listed less the ones
+                # deleted.
+                async with self.uow:
+                    current = _stored_policy(
+                        await load_server(self.uow, community_id, server_id)
+                    )
+                if current != policy:
+                    _LOG.info(
+                        "retention prune of server %s: its policy changed from %s to "
+                        "%s during the prune; from here on the prune deletes only "
+                        "what the new policy selects",
+                        server_id.value,
+                        policy.to_json(),
+                        None if current is None else current.to_json(),
+                    )
+                    if current is None:
+                        break
+                    policy = current
+                    gone = {b.id for b in deleted}
+                    selected = {
+                        b.id
+                        for b in backups_to_prune(
+                            policy, [b for b in scheduled if b.id not in gone]
+                        )
+                    }
+                if backup.id not in selected:
+                    continue
                 try:
                     await _delete_archive_then_row(
                         self.uow,
@@ -1845,6 +1876,7 @@ class PruneScheduledBackups:
                             target_id=backup.id.value,
                         )
                     )
+                    failed += 1
                     continue
                 deleted.append(backup)
                 _LOG.info(
@@ -1866,16 +1898,34 @@ class PruneScheduledBackups:
                         target_id=backup.id.value,
                     )
                 )
-            if len(deleted) < len(pruned):
+            if failed:
                 _LOG.warning(
                     "retention prune of server %s was partial: deleted %d of the "
                     "%d scheduled backups it selected; the next run retries the "
                     "rest",
                     server_id.value,
                     len(deleted),
-                    len(pruned),
+                    len(deleted) + failed,
                 )
             return deleted
+
+
+def _stored_policy(server: Server) -> RetentionPolicy | None:
+    """The server's retention policy, or ``None`` when it has none to prune by."""
+
+    if server.backup_retention is None:
+        return None
+    try:
+        return RetentionPolicy.from_json(server.backup_retention)
+    except InvalidRetentionPolicyError:
+        # Should be impossible (the write path validates), but if a bad value
+        # slips in, skip rather than prune the wrong set; log it for an operator
+        # to fix.
+        _LOG.warning(
+            "server %s has an invalid backup retention policy; skipping prune",
+            server.id.value,
+        )
+        return None
 
 
 @dataclass(frozen=True)
@@ -2151,7 +2201,8 @@ class ClearBackupRetention:
 
     Writes ``None`` to ``backup_retention``, which the column binds as a JSON null; like
     a SQL NULL it means no policy, so scheduled backups then accumulate unbounded.
-    Nothing to prune on clear.
+    Nothing to prune on clear, and a prune running then stops before its next deletion
+    (:class:`PruneScheduledBackups`).
     """
 
     uow: UnitOfWork

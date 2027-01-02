@@ -1,8 +1,8 @@
 """Integration tests for game-session ingestion + read/prune on PostgreSQL.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
-skipped otherwise (TESTING.md Section 5). The schema is created/torn down per
-test via the real migrations. Exercises the ``ServersSessionSink`` ingestion
+skipped otherwise (TESTING.md Section 5). Each test gets a copy of a database the
+real migrations built. Exercises the ``ServersSessionSink`` ingestion
 (idempotent start/end, end-before-start, orphan healing) and the
 ``GameSessionRepository`` read/prune (newest-first pagination, retention window),
 plus the server-delete cascade (RELAY.md Sections 6, 8, 14).
@@ -13,11 +13,10 @@ from __future__ import annotations
 import datetime as dt
 import os
 import uuid
-from collections.abc import AsyncIterator
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as CommunityUnitOfWork,
@@ -43,7 +42,6 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import FakeClock, FakeFileStore, FakeVersionValidator
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
@@ -53,19 +51,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 _NOW = dt.datetime(2026, 6, 12, 12, 0, tzinfo=dt.timezone.utc)
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _seed_server(engine: AsyncEngine) -> uuid.UUID:

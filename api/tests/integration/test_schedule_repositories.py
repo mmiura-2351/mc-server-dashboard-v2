@@ -1,11 +1,11 @@
 """Integration tests for the schedule repositories on PostgreSQL.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
-skipped otherwise (TESTING.md Section 5). The schema is created and torn down
-per test via the real migrations so the adapters run against the documented
-shape. A community + server are seeded through the existing adapters; schedules
-and runs are round-tripped under the unit of work, and the delete cascades are
-verified (a server's schedules go with it; a schedule's runs go with it).
+skipped otherwise (TESTING.md Section 5). Each test gets a copy of a database the
+real migrations built, so the adapters run against the documented shape. A
+community + server are seeded through the existing adapters; schedules and runs are
+round-tripped under the unit of work, and the delete cascades are verified (a
+server's schedules go with it; a schedule's runs go with it).
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ import datetime as dt
 import logging
 import os
 import uuid
-from collections.abc import AsyncIterator
 from dataclasses import replace
 
 import pytest
@@ -26,7 +25,6 @@ from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
-    create_async_engine,
 )
 
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
@@ -77,7 +75,6 @@ from mc_server_dashboard_api.servers.domain.schedule import (
 )
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 from tests.identity.fakes import make_user
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import (
     FakeClock,
     FakeFileStore,
@@ -98,19 +95,6 @@ async def _allow(_code: str) -> bool:
     """Allow-all authorizer: the write gate is not what these tests exercise."""
 
     return True
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _seed_server(engine: AsyncEngine) -> uuid.UUID:

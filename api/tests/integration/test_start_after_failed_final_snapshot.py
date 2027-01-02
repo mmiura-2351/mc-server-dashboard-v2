@@ -18,12 +18,11 @@ from __future__ import annotations
 import datetime as dt
 import os
 import uuid
-from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
 from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
@@ -60,7 +59,6 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from tests.fleet.fakes import FakeClock as FleetClock
 from tests.fleet.fakes import make_worker
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import FakeClock, FakeJarProvisioner
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
@@ -74,19 +72,6 @@ _NOW = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
 # ``_OTHER``: only the record can send the start to ``_HOLDER``.
 _HOLDER = uuid.UUID("ffffffff-0000-4000-8000-000000000001")
 _OTHER = uuid.UUID("11111111-0000-4000-8000-000000000002")
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _seed_stopped_server(engine: AsyncEngine) -> tuple[CommunityId, ServerId]:
