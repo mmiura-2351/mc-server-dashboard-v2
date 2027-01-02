@@ -1600,12 +1600,14 @@ it; the passes then refuse until this reset.
 `write_file` (Section 3.4) also publishes atomically, at file granularity. On
 fs / remote-fs it writes a file staged under the server's `incoming/`, fsyncs
 it, atomically renames it over the target, then fsyncs the target's directory.
-On object it uploads the new object over the target's key under the live
-prefix, in one PUT or, for a longer file, a multipart upload, either of which the
-store completes whole at once; that upload publishes it, and the pointer is then
-written back unchanged. This keeps a concurrent `read_file` from ever seeing a
-torn file, and a listing from ever showing the write's bytes under a name other than the target's. Capturing
-the prior version into `versions/` (Section 5) happens **before** the overwrite,
+On object, for a server with a live prefix, it uploads the new object over the
+target's key under that prefix, in one PUT or, for a longer file, a multipart
+upload, either of which the store completes whole at once; that upload publishes
+it, and the pointer is then written back unchanged. A server that has never
+published gets a first prefix holding only that file, published by the pointer
+flip (Section 4.2). This keeps a concurrent `read_file` from ever seeing a
+torn file, and a listing from ever showing the write's bytes under a name other
+than the target's. Capturing the prior version into `versions/` (Section 5) happens **before** the overwrite,
 so a crash mid-write leaves both the old `current/` content and the retained
 version consistent.
 

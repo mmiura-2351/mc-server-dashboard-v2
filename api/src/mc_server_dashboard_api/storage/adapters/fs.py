@@ -2148,11 +2148,10 @@ class FsStorage(Storage):
         try:
             raw = self._marker_path(server_root).read_text()
         except FileNotFoundError:
-            # No marker yet (nothing has published or pruned the server; a prune
-            # writes one even for a server that never published): generation 0, no
-            # publisher — matching the Worker's "nothing held" default so the
-            # reconciler's worker-gen < store-gen comparison treats both
-            # consistently.
+            # No marker yet: generation 0, no publisher — matching the Worker's
+            # "nothing held" default so the reconciler's worker-gen < store-gen
+            # comparison treats both consistently. A prune writes one even for a
+            # server that never published.
             return GenerationStamp(0)
         return _parse_generation_marker(raw)
 
