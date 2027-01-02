@@ -66,14 +66,14 @@ all of them, a snapshot of a running server the ones it read before it was taken
 does an at-rest write of the file while no group of its kind is attached.
 
 The mark is what tells a file a group change made stale from one no group ever
-managed. A server with no mark keeps its ``ops.json`` / ``whitelist.json``
-exactly as the game and the operator left them. A change that removes a server's
-last group of a kind and writes the empty list at rest clears that mark, and so
-does a Files write of the file at rest while no group of the kind is attached
-(:func:`clear_marks_of_unmanaged_files`): a file saved after either is the one the
-next start launches. So does such a change that finds the store's file already
-empty and writes nothing, but it leaves an unpublished file recorded. While a group
-of the kind is attached, only a launch clears the mark.
+managed. A server with no mark and no unpublished file keeps its ``ops.json`` /
+``whitelist.json`` exactly as the game and the operator left them. A change that
+removes a server's last group of a kind and writes the empty list at rest clears
+that mark, and so does a Files write of the file at rest while no group of the
+kind is attached (:func:`clear_marks_of_unmanaged_files`): a file saved after
+either is the one the next start launches. So does such a change that finds the
+store's file already empty and writes nothing, but it leaves an unpublished file
+recorded. While a group of the kind is attached, only a launch clears the mark.
 
 A backup restore records the mark too, for each kind that has a group attached
 when it runs, since it republishes the backup's files. It writes no file, so the

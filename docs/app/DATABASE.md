@@ -1003,9 +1003,11 @@ Pushing live changes to a running server via the Worker (EditFile + RCON reload)
 is deferred: not implemented.
 
 The row is also what separates a file a group change made stale from one no
-group ever managed: a server with no row keeps its `ops.json` / `whitelist.json`
-exactly as the game and the operator left them, including changes made in-game
-(`/op`, `/whitelist add`). Detaching or deleting a server's last group of a kind
+group ever managed: a server with no row, here or in
+`server_group_sync_unpublished`, keeps its `ops.json` / `whitelist.json` exactly
+as the game and the operator left them, including changes made in-game (`/op`,
+`/whitelist add`). While a file a launch wrote is still recorded there, every
+launch writes it again over what the game changed since. Detaching or deleting a server's last group of a kind
 records a row too, and its regeneration is the empty list.
 
 When the write at the time of that change lands, because the server is at rest
