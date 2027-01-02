@@ -1645,6 +1645,76 @@ dependencies:
 
         assert result.missing_deps == []
 
+    def test_a_flow_mapping_entry_is_read(self) -> None:
+        plugin = _paper_plugin(
+            """\
+name: Shop
+version: 1.0.0
+main: example.shop.Shop
+api-version: '1.21'
+dependencies:
+  server:
+    Vault: {required: true}
+    Economy: {load: BEFORE, required: false}
+"""
+        )
+        result = validate_plugin_set(
+            server_type="paper", mc_version="1.21.4", plugins=[plugin]
+        )
+
+        assert [(f.mod_id, f.depends_on) for f in result.missing_deps] == [
+            ("Shop", "Vault")
+        ]
+
+    def test_the_legacy_list_is_read_as_paper_migrates_it(self) -> None:
+        # Paper migrates this form (``LegacyPaperMeta``), and there an entry without
+        # ``required`` is optional.
+        plugin = _paper_plugin(
+            """\
+name: Shop
+version: 1.0.0
+main: example.shop.Shop
+api-version: '1.21'
+dependencies:
+  - name: eco
+    required: true
+  - name: Vault
+"""
+        )
+        result = validate_plugin_set(
+            server_type="paper", mc_version="1.21.4", plugins=[plugin]
+        )
+
+        assert [(f.mod_id, f.depends_on) for f in result.missing_deps] == [
+            ("Shop", "eco")
+        ]
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            '    Vault:\n      "required": false\n',
+            "    Vault:\n      {required: false}\n",
+        ],
+        ids=["quoted-key", "flow-mapping-next-line"],
+    )
+    def test_other_spellings_of_required_false_are_read(self, entry: str) -> None:
+        plugin = _paper_plugin(
+            """\
+name: Shop
+version: 1.0.0
+main: example.shop.Shop
+api-version: '1.21'
+dependencies:
+  server:
+"""
+            + entry
+        )
+        result = validate_plugin_set(
+            server_type="paper", mc_version="1.21.4", plugins=[plugin]
+        )
+
+        assert result.missing_deps == []
+
 
 class TestFullyValidSet:
     def test_no_findings(self) -> None:
