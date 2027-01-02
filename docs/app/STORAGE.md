@@ -396,8 +396,8 @@ answers 500: a 503 would invite a retry that never succeeds.
 spools, log each fault they translate at WARNING, naming the errno and the path
 the `OSError` names, at most once every 30 seconds for each errno, since a
 failing disk fails every request and the 503 names no cause. The
-`StorageUnavailableError` leaves the fault out of its message, so a caller that
-logs it does not name it again:
+`StorageUnavailableError` this translation raises leaves the fault out of its
+message, so a caller that logs it does not name it again:
 
 ```text
 storage I/O fault, answered as storage unavailable (EIO: [Errno 5] Input/output error: '<root>/communities/<id>/servers/<id>/current'): faults with this errno are not logged again for 30 s
