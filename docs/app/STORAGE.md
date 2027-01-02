@@ -2896,8 +2896,8 @@ extract's members included; overwriting a file costs none. An outage or a kill
 between the put and the last delete leaves the empty `<key>/`. No file's key
 ends in `/`, so listings, hydrates, archives and the checks whether a name is
 taken all pass over it (issue #6051): a folder that holds nothing else is
-absent, so an extract, a rename or a file may take its name, and its parent
-still shows everything else it holds. A later write at `<key>` removes it, and
+absent, and its parent still shows everything else it holds. A later write at
+`<key>` removes it, and
 so does the reclaim of the old snapshot prefix after the next snapshot or
 restore. Snapshots and restores write
 under a fresh prefix and need none. SeaweedFS does not document this behaviour.

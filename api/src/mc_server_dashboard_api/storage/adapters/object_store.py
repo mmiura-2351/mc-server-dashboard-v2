@@ -3109,16 +3109,12 @@ async def _forget_removed_folder(client: S3Client, key: str) -> None:
 async def _holds_a_key(client: S3Client, folder: str) -> bool:
     """Whether the store holds a file's key below ``folder``, which ends in ``/``.
 
-    A key that ends in ``/`` is no file's: :func:`_forget_removed_folder` can leave
-    one at any depth, the folder's own included. The listings pass over it, so this
-    does too, one more request for each such key before the first file's.
+    It answers as the folder's listing does (:meth:`S3Client.list_level`), where a
+    key that ends in ``/`` is no file's: :func:`_forget_removed_folder` can leave one
+    at any depth, the folder's own included.
     """
 
-    key: str | None = folder
-    while (key := await client.first_key(folder, start_after=key)) is not None:
-        if not key.endswith("/"):
-            return True
-    return False
+    return bool(await client.list_level(folder))
 
 
 def _lists_a_file(objs: list[S3Object]) -> bool:
