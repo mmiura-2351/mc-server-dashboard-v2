@@ -28,8 +28,9 @@ publishes. A refused row whose retry was then left unanswered keeps its refusal,
 and stays releasable once nothing is in flight: that retry did not settle the
 snapshot it is held for.
 
-It touches only the database and sends the Worker no command. What it leaves
-behind:
+It closes the server's Bedrock tunnel, as every release does, so its tunnel token
+stops validating. Beyond that it touches only the database and sends the Worker no
+command. What it leaves behind:
 
 - The Worker keeps its scratch, so the progression since the last snapshot is
   lost once the server starts on another Worker, or once a write to its files
@@ -52,6 +53,7 @@ from mc_server_dashboard_api.servers.application.stop_convergence import (
 from mc_server_dashboard_api.servers.application.unannounced_refusals import (
     UnannouncedRefusals,
 )
+from mc_server_dashboard_api.servers.domain.bedrock_tunnel import BedrockTunnelSync
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     InvalidLifecycleTransitionError,
@@ -82,13 +84,15 @@ class ReleaseHeldServer:
     row awaiting its hydrate and forgets.
     ``store_generation`` reads the data plane's count of the uploads in flight,
     so the release refuses while one of the server from its Worker is still
-    being received or committed.
+    being received or committed. ``bedrock_tunnel_sync`` closes the server's
+    Bedrock tunnel once the release lands.
     """
 
     uow: UnitOfWork
     stop_convergence: StopConvergenceGuard
     unannounced_refusals: UnannouncedRefusals
     store_generation: StoreGenerationReader
+    bedrock_tunnel_sync: BedrockTunnelSync
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId
@@ -156,6 +160,15 @@ class ReleaseHeldServer:
         # Its frame clears the refusal, so no later refusal is owed one for a
         # write whose COMMIT failed.
         self.unannounced_refusals.forget(server_id)
+        # Close the Bedrock tunnel with the release, as every release does. A server
+        # held while it reads unknown had no report of its process gone, which
+        # would have closed it.
+        await self.bedrock_tunnel_sync.sync_observed(
+            server_id=server_id,
+            worker_id=worker_id,
+            bedrock_port=server.bedrock_port,
+            running=False,
+        )
         # The release wrote these, and nothing else but the record of the hold
         # above.
         server.assigned_worker_id = None

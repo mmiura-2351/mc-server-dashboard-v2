@@ -102,6 +102,7 @@ from mc_server_dashboard_api.servers.domain.groups import (
     GroupName,
     PendingGroupSync,
     PlayerGroup,
+    UnpublishedGroupFile,
 )
 from mc_server_dashboard_api.servers.domain.jar_provisioner import (
     JarProvisioner,
@@ -1726,6 +1727,10 @@ class FakeGroupRepository(GroupRepository):
         self.by_id: dict[GroupId, PlayerGroup] = {}
         self.attachments: set[tuple[GroupId, ServerId]] = set()
         self.sync_pending: dict[tuple[ServerId, GroupKind], uuid.UUID] = {}
+        # (token, the Worker named as the holder) per (server, kind).
+        self.unpublished: dict[
+            tuple[ServerId, GroupKind], tuple[uuid.UUID, WorkerId | None]
+        ] = {}
 
     def seed(self, group: PlayerGroup) -> None:
         self.by_id[group.id] = self._copy(group)
@@ -1887,6 +1892,47 @@ class FakeGroupRepository(GroupRepository):
         for pending in applied:
             if self.sync_pending.get((server_id, pending.kind)) == pending.token:
                 del self.sync_pending[(server_id, pending.kind)]
+
+    async def mark_unpublished(
+        self, server_id: ServerId, kinds: Iterable[GroupKind], worker_id: WorkerId
+    ) -> None:
+        # A server whose row is gone is not skipped, as in ``mark_sync_pending``.
+        for kind in kinds:
+            self.unpublished[(server_id, kind)] = (uuid.uuid4(), worker_id)
+
+    async def list_unpublished(self, server_id: ServerId) -> list[UnpublishedGroupFile]:
+        return sorted(
+            (
+                UnpublishedGroupFile(kind=kind, token=token, worker_id=holder)
+                for (marked, kind), (token, holder) in self.unpublished.items()
+                if marked == server_id
+            ),
+            key=lambda record: record.kind.value,
+        )
+
+    async def hold_unpublished(
+        self,
+        server_id: ServerId,
+        held: list[UnpublishedGroupFile],
+        worker_id: WorkerId,
+    ) -> None:
+        for record in held:
+            current = self.unpublished.get((server_id, record.kind))
+            if current is not None and current[0] == record.token:
+                self.unpublished[(server_id, record.kind)] = (record.token, worker_id)
+
+    async def release_unpublished(self, server_id: ServerId) -> None:
+        for (marked, kind), (token, _) in list(self.unpublished.items()):
+            if marked == server_id:
+                self.unpublished[(marked, kind)] = (token, None)
+
+    async def clear_unpublished(
+        self, server_id: ServerId, published: list[UnpublishedGroupFile]
+    ) -> None:
+        for record in published:
+            current = self.unpublished.get((server_id, record.kind))
+            if current is not None and current[0] == record.token:
+                del self.unpublished[(server_id, record.kind)]
 
 
 class FakePluginRepository(PluginRepository):

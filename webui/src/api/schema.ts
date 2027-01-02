@@ -2933,7 +2933,7 @@ export interface paths {
          *     Not a ``/stop`` parameter: ``force`` only cuts the shutdown short (it skips the
          *     flush and the RCON stop), while this gives up the progression since the last
          *     snapshot, so it has its own route, audit operation and confirmation. It sends the
-         *     Worker nothing.
+         *     Worker nothing but the close of the server's Bedrock tunnel, as every release does.
          */
         post: operations["release_server_without_snapshot_api_communities__community_id__servers__server_id__release_without_snapshot_post"];
         delete?: never;
@@ -2964,15 +2964,15 @@ export interface paths {
          *
          *     A ``server.properties`` the pack keys would take past 4 MiB, the most the
          *     Worker reads at start, as written or once the server's next start writes
-         *     its port and RCON settings over it, is 413 ``file_too_large``, before the
-         *     assignment changes.
+         *     its port, RCON and resource-pack settings over it, is 413 ``file_too_large``,
+         *     before the assignment changes.
          *
          *     A ``server.properties`` that a Java the server may run on would read, once its next
-         *     start writes its port and RCON settings over it, with a pack key other than the one
-         *     the assign writes, or with another platform-managed key otherwise than before, is
-         *     422 ``platform_managed_key`` naming the key, before the assignment changes. Java 7
-         *     and 8 read some crafted lines otherwise than later Javas do; the files API repairs
-         *     such a file.
+         *     start writes its port, RCON and resource-pack settings over it, with a pack key
+         *     other than the one the assign writes, or with another platform-managed key
+         *     otherwise than before, is 422 ``platform_managed_key`` naming the key, before the
+         *     assignment changes. Java 7 and 8 read some crafted lines otherwise than later Javas
+         *     do; the files API repairs such a file.
          */
         post: operations["assign_resource_pack_api_communities__community_id__servers__server_id__resource_pack_post"];
         /**

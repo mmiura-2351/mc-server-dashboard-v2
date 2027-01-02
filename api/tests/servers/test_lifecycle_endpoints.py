@@ -73,6 +73,7 @@ from mc_server_dashboard_api.servers.application.stop_convergence import (
 from mc_server_dashboard_api.servers.application.unannounced_refusals import (
     UnannouncedRefusals,
 )
+from mc_server_dashboard_api.servers.domain.bedrock_tunnel import NullBedrockTunnelSync
 from mc_server_dashboard_api.servers.domain.control_plane import (
     MAX_CONSOLE_LINE_BYTES,
     CommandOutcome,
@@ -1854,6 +1855,7 @@ def test_a_release_of_another_communitys_converging_server_is_404_unaudited() ->
         stop_convergence=guard,
         unannounced_refusals=UnannouncedRefusals(),
         store_generation=FakeStoreGenerationReader(),
+        bedrock_tunnel_sync=NullBedrockTunnelSync(),
     )
     app, recorder = _release_app(use_case)
 

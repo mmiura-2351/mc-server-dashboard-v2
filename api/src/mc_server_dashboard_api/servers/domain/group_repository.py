@@ -10,6 +10,7 @@ attachments are the many-to-many join between groups and servers. Lookups return
 from __future__ import annotations
 
 import abc
+from collections.abc import Iterable
 
 from mc_server_dashboard_api.servers.domain.groups import (
     GroupId,
@@ -17,8 +18,13 @@ from mc_server_dashboard_api.servers.domain.groups import (
     GroupName,
     PendingGroupSync,
     PlayerGroup,
+    UnpublishedGroupFile,
 )
-from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    CommunityId,
+    ServerId,
+    WorkerId,
+)
 
 
 class GroupRepository(abc.ABC):
@@ -189,3 +195,50 @@ class GroupRepository(abc.ABC):
         A mark recorded again since ``applied`` was read is left in place: the
         change behind it may not be in the file the caller regenerated.
         """
+
+    @abc.abstractmethod
+    async def mark_unpublished(
+        self, server_id: ServerId, kinds: Iterable[GroupKind], worker_id: WorkerId
+    ) -> None:
+        """Record that a launch on ``worker_id`` wrote each ``kind`` file into its set.
+
+        One record per ``(server, kind)``, naming ``worker_id`` as the holder;
+        recording it again gives it a fresh token, so :meth:`clear_unpublished` and
+        :meth:`hold_unpublished` called with a token read earlier leave it as it is.
+        A server that no longer exists is skipped. The server row is locked
+        ``FOR KEY SHARE`` until this transaction ends, as :meth:`mark_sync_pending`
+        locks it.
+        """
+
+    @abc.abstractmethod
+    async def list_unpublished(self, server_id: ServerId) -> list[UnpublishedGroupFile]:
+        """Return the files ``server_id``'s launches wrote that no snapshot published.
+
+        Ordered by kind.
+        """
+
+    @abc.abstractmethod
+    async def hold_unpublished(
+        self,
+        server_id: ServerId,
+        held: list[UnpublishedGroupFile],
+        worker_id: WorkerId,
+    ) -> None:
+        """Name ``worker_id`` as the holder of the records in ``held``.
+
+        Only of those that still carry the token ``held`` names: the working set of
+        ``worker_id`` holds the files a launch there carried or kept.
+        """
+
+    @abc.abstractmethod
+    async def release_unpublished(self, server_id: ServerId) -> None:
+        """Name no holder for any record of ``server_id``.
+
+        For a hydrate about to replace a Worker's working set with the store's.
+        """
+
+    @abc.abstractmethod
+    async def clear_unpublished(
+        self, server_id: ServerId, published: list[UnpublishedGroupFile]
+    ) -> None:
+        """Clear the records in ``published`` that still carry the token it names."""

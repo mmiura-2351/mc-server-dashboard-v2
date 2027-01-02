@@ -1128,7 +1128,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # SUCCESS — releases the held assignment immediately instead of waiting out
         # the reconciler grace. The sink runs the same guarded
         # clear the final-snapshot path uses; its control-plane dependency is only
-        # the StopServer constructor's (the clear dispatches no command). A late
+        # the StopServer constructor's (the clear dispatches no command through it;
+        # the syncer closes the Bedrock tunnel). A late
         # failure releases nothing while the data plane still commits an upload
         # of the server from that Worker, which the sink reads in the
         # count the data plane keeps. Injected
@@ -1149,6 +1150,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 stop_convergence=app.state.stop_convergence,
                 unrecorded_stops=app.state.unrecorded_stops,
                 unannounced_refusals=app.state.unannounced_refusals,
+                bedrock_tunnel_sync=bedrock_tunnel_syncer,
             )
         )
         logging.getLogger(__name__).info(

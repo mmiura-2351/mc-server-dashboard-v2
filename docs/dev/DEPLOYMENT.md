@@ -1608,8 +1608,11 @@ port in the `server.properties` seed the API sends, and before the container is
 created the worker writes the seed's `server-port` and RCON settings, with a
 fresh RCON password, into the server's `server.properties` over whatever the file
 said, keeping every other line (issue #4769). The seed of a server with a
-resource pack also carries its `resource-pack` URL, which the worker writes the
-same way (issue #6177). So a `server-port` written into the
+resource pack also carries the pack's keys as its assignment sets them, the
+`resource-pack` URL built on the current `server.public_base_url` (issue
+#6177). The worker writes them the same way, and drops any resource-pack key
+the seed has no line for, so a server with no pack starts with none (issues
+#6314, #6349). So a `server-port` written into the
 file by hand, by a plugin or by an installer never decides the published port:
 the server is back on its assigned port at its next start. A restart writes the
 same values again, with a fresh RCON password of its own. Players connect
@@ -1625,7 +1628,7 @@ The seed grows the file: the worker writes its lines both before and after
 the file's other lines (issue #5050), so a file that already holds them grows
 by one more copy, 109 bytes with a five-digit port, by the difference where
 its RCON password is shorter than the seed's 43 characters, by one more copy of
-the `resource-pack` line of a server with a pack, and by up to 3 bytes that
+the resource-pack lines of a server with a pack, and by up to 3 bytes that
 close its last line. So the API refuses a write
 that would leave the file over 4 MiB, as written or once that seed is written
 over it, before it changes anything (issues #5115, #5125, #5127): a settings

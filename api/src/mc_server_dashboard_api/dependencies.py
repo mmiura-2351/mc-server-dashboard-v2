@@ -2400,7 +2400,8 @@ def get_release_held_server(request: Request) -> ReleaseHeldServer:
     its release on the app's event bus. It forgets the release's server in the
     stops' record of a refusal written unannounced. It reads the
     app's one count of snapshot uploads, so it refuses while the data plane
-    still commits an upload of the server from its Worker.
+    still commits an upload of the server from its Worker. It closes the
+    server's Bedrock tunnel through the app's one syncer.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2412,6 +2413,7 @@ def get_release_held_server(request: Request) -> ReleaseHeldServer:
             storage=get_storage(request),
             uploads=get_snapshot_uploads(request),
         ),
+        bedrock_tunnel_sync=get_bedrock_tunnel_sync(request),
     )
 
 
@@ -2512,6 +2514,7 @@ def get_write_file(
         control_plane=control_plane,
         file_store=file_store,
         lifecycle_lock=get_lifecycle_lock(request),
+        public_base_url=get_settings(request).server.public_base_url or "",
     )
 
 
@@ -2553,6 +2556,7 @@ def get_rollback_file(
         uow=ServersUnitOfWork(session_factory),
         file_store=file_store,
         lifecycle_lock=get_lifecycle_lock(request),
+        public_base_url=get_settings(request).server.public_base_url or "",
     )
 
 
@@ -2567,6 +2571,7 @@ def get_upload_file(
         uow=ServersUnitOfWork(session_factory),
         file_store=file_store,
         lifecycle_lock=get_lifecycle_lock(request),
+        public_base_url=get_settings(request).server.public_base_url or "",
     )
 
 
@@ -2743,6 +2748,7 @@ def get_rename_file(
         uow=ServersUnitOfWork(session_factory),
         file_store=file_store,
         lifecycle_lock=get_lifecycle_lock(request),
+        public_base_url=get_settings(request).server.public_base_url or "",
     )
 
 
@@ -3398,6 +3404,7 @@ def get_unassign_resource_pack(
         uow=ServersUnitOfWork(session_factory),
         file_store=file_store,
         lifecycle_lock=get_lifecycle_lock(request),
+        public_base_url=get_settings(request).server.public_base_url or "",
     )
 
 
