@@ -36,6 +36,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
 )
+from mc_server_dashboard_api.storage.adapters import fs
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
@@ -131,6 +132,8 @@ async def test_an_io_error_removing_versions_fails_the_delete_and_the_retry_remo
         ownership=FakeStoreOwnership(),
     )
 
+    # No fault of an earlier test in this process holds back the line.
+    monkeypatch.setattr(fs, "_io_fault_warnings", {})
     _fail_listing_once(monkeypatch, versions)
     with caplog.at_level(logging.WARNING):
         with pytest.raises(ServerDeleteIncompleteError):
