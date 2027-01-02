@@ -48,10 +48,14 @@ containers. `SECURITY.md` Section 6 states the full residual, including what
 
 ### CPU priority for game-server containers
 
-The worker creates every Minecraft container with an elevated CPU weight
-(`CpuShares` 2048, double the Docker default of 1024), so a game server wins CPU
-contention against batch workloads — CI builds, test suites, image builds —
-sharing the same host. Without it, a server starves under heavy host load: the
+The worker gives the Minecraft container of a server with no CPU allocation an
+elevated CPU weight (`CpuShares` 2048, double the Docker default of 1024), so
+a game server wins CPU contention against batch workloads — CI
+builds, test suites, image builds — sharing the same host. A server with an
+allocation (`cpu_millis`, [`../app/CONFIGURATION.md`](../app/CONFIGURATION.md)
+Section 6.3) gets `cpu_millis * 1024 / 1000` instead, rounded: 2000 gives 2048,
+and anything below 1000 gives less than Docker's default. Without the elevated
+weight, a server starves under heavy host load: the
 MC server thread stalls for tens of seconds (the server logs "Running … ticks
 behind") and players keepalive-drop. Shares are a **relative weight, not a
 cap** (the Engine translates them to `cpu.weight` on cgroup v2): they only
@@ -608,32 +612,45 @@ proves the config was accepted and persisted, not that anything executes it.
 
 ### Opting back to the fs backend
 
-To run the local-volume **`fs`** backend instead (STORAGE.md Section 2), set
-both of these in `.env` — clear `COMPOSE_PROFILES` and pin the
-backend:
+To run the local-volume **`fs`** backend instead (STORAGE.md Section 2), first
+stop SeaweedFS, while `COMPOSE_PROFILES` still selects `object` (the end of
+this subsection says why):
 
 ```sh
-# in .env
-COMPOSE_PROFILES=
+docker compose stop seaweedfs
+```
+
+Then make both of these changes in `.env` — remove `object` from
+`COMPOSE_PROFILES`, keeping any other profile it lists, and pin the backend:
+
+```sh
+# in .env: COMPOSE_PROFILES=object,tunnel becomes COMPOSE_PROFILES=tunnel,
+# and COMPOSE_PROFILES=object becomes COMPOSE_PROFILES=
 MCD_API_STORAGE__BACKEND=fs
 ```
 
-Clearing `COMPOSE_PROFILES` drops the `seaweedfs` service entirely (it is gated
-behind the `object` profile), so the stack neither runs nor waits on a
+Removing `object` drops the `seaweedfs` service entirely (it is gated behind
+the `object` profile), so the stack neither runs nor waits on a
 SeaweedFS instance it does not use; the api's dependency on it is `required: false`,
 so the api starts cleanly. With the service gone, the S3 credential keys
-(`MCD_API_STORAGE__OBJECT__*`) are **not required** and may stay blank.
+(`MCD_API_STORAGE__OBJECT__*`) are **not required** and may stay blank. Remove
+`object` alone: emptying `COMPOSE_PROFILES` would also drop any `relay` or
+`tunnel` it listed, and later deploys would then no longer manage those
+services.
 
 The fs root (`MCD_API_STORAGE__FS__ROOT=/data/storage`) and its `api-storage`
 volume stay wired in `compose.yaml`, so no other change is needed. Recreate the
 stack to apply:
 
 ```sh
-docker compose up -d --remove-orphans
+docker compose up -d
 ```
 
-`--remove-orphans` clears the deselected `seaweedfs` container if it was
-running before the opt-out (its `seaweedfs-data` volume is left intact).
+Once `object` is deselected, Compose leaves the `seaweedfs` container as it
+is, `--remove-orphans` included: it does not count a service of an inactive
+profile as an orphan (checked on Compose 5.1.4). Hence the stop first: a
+container left running would keep running. Its `seaweedfs-data` volume is left
+intact.
 
 ### Caveat: switching an existing deployment is a data cutover
 
@@ -2252,6 +2269,13 @@ network the worker can reach. It is still an inbound listener on the relay host
 
 ## 9. Upgrade
 
+Back up first, with the backup block of Section 10, and note down the run
+directory its `backup complete` line names. Keep that run for as long as you
+might roll back: a rollback across a migration restores the database, the
+store and the scratch dir from it ("Rolling back a release" below).
+[`RELEASING.md`](RELEASING.md) Section 4.5 takes the same backup before a
+release deploy.
+
 Pull the new revision and rebuild; `migrate` re-runs `alembic upgrade head`
 before the new `api` starts, so the schema is brought current automatically:
 
@@ -2787,11 +2811,14 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > its servers, snapshots, and backups live in the `api-storage` (fs) volume and
 > do **not** move across automatically (Section 5 "data cutover" caveat). To
 > keep the fs data, pin the backend and drop the SeaweedFS service **before**
-> rebuilding (Section 5 "Opting back to the fs backend"):
+> rebuilding (Section 5 "Opting back to the fs backend"). Pin the backend:
 >
 > ```sh
-> printf 'COMPOSE_PROFILES=\nMCD_API_STORAGE__BACKEND=fs\n' >> .env
+> echo 'MCD_API_STORAGE__BACKEND=fs' >> .env
 > ```
+>
+> and, if `.env` has a `COMPOSE_PROFILES` line that lists `object`, remove
+> `object` from it and keep any other profile it lists.
 >
 > To deliberately adopt the object backend on an existing fs deployment, treat
 > it as a cutover: back up both volumes first, then expect an empty store until
@@ -3274,9 +3301,9 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > line here needs `-p <that name>` to address it. `docker volume ls` shows the
 > exact names. Naming `relay`/`cloudflared` is harmless when
 > those profiles are inactive. `-T` on the dump matters: without it Compose
-> allocates a TTY and the redirected SQL is line-ending mangled. `mcsd` above is
-> `POSTGRES_USER` / `POSTGRES_DB` from your `.env` — substitute yours in all
-> four places.)
+> allocates a TTY and the redirected SQL is line-ending mangled. `mcsd` above,
+> where it names a user or a database, is `POSTGRES_USER` / `POSTGRES_DB` from
+> your `.env` — substitute yours in every such place.)
 >
 > For a large cluster, `pg_upgrade --link` converts in place much faster, but it
 > needs both majors' binaries in one image and is not covered here.
@@ -3377,8 +3404,8 @@ name `compose.yaml` pins — `mcsd` — unless you override it with
 
 ## 10. Backups
 
-Three pieces of persistent state matter, two Docker named volumes and one host
-directory:
+Three pieces of persistent state hold the data, two Docker named volumes and
+one host directory:
 
 - `db-data` — the PostgreSQL data (all metadata).
 - The storage volume holding server files, backups, and snapshots — which volume
@@ -3387,6 +3414,13 @@ directory:
   (`MCD_API_STORAGE__FS__ROOT`).
 - The worker scratch dir (`MCSD_SCRATCH_DIR`), a host bind mount. Only a few
   entries in it hold what the store does not (below).
+
+The files that configure the deployment are in none of them, and the block
+below does not copy them: `.env`, a `compose.override.yaml` beside
+`compose.yaml`, and the certificate files, the relay's in `MCD_RELAY_TLS_DIR`
+(Section 12) and, for a cross-host worker, the control plane's certificate,
+key and CA bundle (Section 8). Keep a copy of them off the host too. They can
+be recreated, but every setting must then be entered again.
 
 Back up the database with a logical dump, archive the storage volume, and copy
 the scratch entries below, with the `api` service stopped for all three, and
@@ -3420,7 +3454,9 @@ which holds `.generation-key`.
 `STORE` names the storage volume: `mcsd_seaweedfs-data` for the
 default object backend, or `mcsd_api-storage` for the `fs` backend. `SCRATCH`
 is your `MCSD_SCRATCH_DIR`, and `KEEP` lists the scratch directories to keep
-(below). The steps are chained with `&&`, so the first one that fails stops the
+(below). Where this section's blocks name a database user or a database,
+`mcsd` is the `POSTGRES_USER` and `POSTGRES_DB` of `.env`: substitute yours.
+The steps are chained with `&&`, so the first one that fails stops the
 rest, and the last line starts SeaweedFS and the API again either way. For the
 `fs` backend, drop `seaweedfs` from the `docker compose stop` line and from the
 last line. The backup is whole only when it ends with `backup complete`, which
