@@ -1643,8 +1643,10 @@ class ImportServer:
         in the archive are never used: a catalog install finds a cached jar by any
         community's row, so a row names no jar this import did not read. A row whose
         jar the archive lacks has no hash. A blob already cached is written
-        again, so that the cache's garbage collection does not take it for an old one
-        before the rows commit. A jar the cache cannot store leaves its row with no
+        again, which restarts its store time, the age the GC's safety window reads
+        (``plugin_cache_gc``). A GC pass that re-read that time before the write can
+        still delete the blob after it, and the row then names a blob the cache does
+        not hold. A jar the cache cannot store leaves its row with no
         ``sha256``, as a restore does. The next restore stores it, but for a
         client-only mod's, which the working set does not hold.
         """

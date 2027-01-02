@@ -1,8 +1,9 @@
 /* Design tokens ported from docs/ui/mockup/assets/style.css.
  *
  * Theme-agnostic tokens (typography, spacing, radii) live on :root.
- * Theme-specific color tokens live under a [data-theme] selector so a light
- * theme later is a token swap, not a rewrite (WEBUI_SPEC.md Section 7.5).
+ * Theme-specific color tokens live under a [data-theme] selector. shell.css
+ * also sets colors as literals, outside these tokens, so a light theme is not
+ * a token swap alone (WEBUI_SPEC.md Section 7.5).
  * Dark is the shipped theme and the default when no data-theme is set.
  */
 

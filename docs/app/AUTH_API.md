@@ -525,9 +525,9 @@ the transfer is one no log, browser history or `Referer` ever saw.
 - **No interaction with the SPA session.** The Web UI keeps its access token in
   memory and its refresh token in an `HttpOnly` cookie on `/api/auth`
   ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 7.1). The download cookie's path
-  scope disjoins it from both: it is never sent to an auth endpoint or to any JSON
-  API call, JS cannot read it, and a token refresh neither needs nor is able to
-  touch it.
+  scope disjoins it from both: it is never sent to an auth endpoint, the only
+  JSON API call it reaches is an export's own mint, which ignores it (above),
+  JS cannot read it, and a token refresh neither needs nor is able to touch it.
 
 Each mint endpoint is gated by the same permission its download is, and runs the
 same pre-flight, so it returns the download's own errors: an unknown or

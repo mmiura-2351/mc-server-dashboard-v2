@@ -976,6 +976,11 @@ to servers, per-server attached-group view.
 **Resource packs** — global pack library page (list, upload, download,
 delete), per-server assign/change/remove on the Settings tab.
 
+**Plugins & mods** — per-server Plugins/Mods tab, hidden for vanilla:
+installed list, local jar upload, Modrinth catalog search/install, update
+checks + update, enable/disable, remove, a mod's server/client side,
+dependency checklist + auto-resolve, client mods download (ZIP / `.mrpack`).
+
 **Membership & access** — members list/add/remove, member role changes,
 role editor over the 35-code catalog, per-server grants editor.
 
@@ -2579,8 +2584,12 @@ any community. A server's pack is assigned on its Settings tab (6.9).
     transparent refresh like any REST 401 — a rotated token reconnects the
     socket, an auth-definitive failure hard-logs-out; a 403 / 404 stops the
     client as above; success, a network error or a 5xx keeps the backoff. The
-    count restarts after each probe and on every successful open, so a long
-    outage costs one REST read per three reconnect attempts.
+    count restarts after each probe and on every successful open, so the probe
+    adds one REST read per three reconnect attempts. The pages read on their
+    own too while the socket is down: the server page refetches the server at
+    the drop and after every failed attempt, each read retried as any failed
+    read is (Section 7.4), and the dashboard polls its servers list every 10s
+    (Section 6.2).
 - **Authenticated downloads.** An in-memory access token cannot ride a plain
   `<a href>`, so single-file / resource-pack / plugin downloads fetch the URL
   with the Authorization header and buffer the response as a Blob, capped at
@@ -3217,8 +3226,9 @@ any community. A server's pack is assigned on its Settings tab (6.9).
   An English count gives its noun the form the count takes, "1 file" and
   "2 files", never "file(s)": a `{count:file|files}` token picks it by the
   language's plural rules, and Japanese writes its one form (#6092).
-  Dark theme via CSS custom properties (a light theme later is a
-  token swap, not a rewrite).
+  Dark theme via CSS custom properties. A light theme is not a token swap
+  alone: `shell.css` sets colours as literals, outside the tokens, in 43
+  places.
 
 ### 7.6 Tech stack
 - SPA: **React + TypeScript + Vite**, TanStack Query (REST cache +
