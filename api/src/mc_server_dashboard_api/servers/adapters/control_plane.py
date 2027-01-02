@@ -586,16 +586,20 @@ class FleetControlPlaneAdapter(ControlPlane):
         )
         # Mirror the Worker's retention declaration into the held inventory. Every
         # snapshot dispatch — the periodic cadence tick, the on-demand backup, and the
-        # post-stop final — funnels through here, so this one site covers them all, and
-        # it runs with no await between reading the declaration and writing the
-        # inventory.
+        # post-stop final — funnels through here, so this one site covers every answer
+        # that comes in time, and it runs with no await between reading the declaration
+        # and writing the inventory.
         #
         # ``None`` records nothing, which is what a stopped-id publish reports: that
         # branch DELETES the scratch (``removeScratch``) right after publishing, and
         # recording a generation for a working set the Worker no longer has would make a
-        # later start skip the hydrate it needs. A lost declaration (dropped stream,
-        # dispatch timeout — both raise before this line) is likewise safe: the
-        # inventory stays stale and the next start hydrates.
+        # later start skip the hydrate it needs. A declaration whose answer comes after
+        # the dispatch timed out (which raises before this line) is recorded by the
+        # fleet control plane as it arrives, unless it is a final snapshot's. Left
+        # unrecorded, it would make the next start hydrate over a scratch newer than
+        # the store, which after a crash or a failed final save loses the play since
+        # the store's copy. One lost with a dropped stream is not recorded; the
+        # Worker's next registration advertises the marker it carries instead.
         #
         # A success that declares nothing also forgets the entry from earlier in the
         # session, which named the scratch it packed. That publish declared the entry as

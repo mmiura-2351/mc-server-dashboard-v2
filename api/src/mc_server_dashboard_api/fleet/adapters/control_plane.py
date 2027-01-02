@@ -67,7 +67,7 @@ from mc_server_dashboard_api.fleet.domain.late_snapshot_sink import (
     LateSnapshotResultSink,
 )
 from mc_server_dashboard_api.fleet.domain.late_stop_sink import LateStopResultSink
-from mc_server_dashboard_api.fleet.domain.registry import SessionToken
+from mc_server_dashboard_api.fleet.domain.registry import SessionToken, WorkerRegistry
 from mc_server_dashboard_api.fleet.domain.value_objects import DriverKind, WorkerId
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 
@@ -83,6 +83,10 @@ _SnapshotRecord = tuple[WorkerId, str, dt.datetime | None]
 
 # A stop's record: the Worker it was dispatched to, and its server.
 _StopRecord = tuple[WorkerId, str]
+
+# A periodic or on-demand snapshot's record: the Worker it was dispatched to, its
+# server, and the Worker's session that carried it.
+_DeclarationRecord = tuple[WorkerId, str, SessionToken | None]
 
 # The largest encoded control-plane message either side sends or accepts,
 # inclusive (CONTROL_PLANE.md Section 3.1). It is the file cap (MAX_EDIT_BYTES,
@@ -207,6 +211,12 @@ class ControlPlaneState:
     the stop counts as refused, so the reconciler replays it after the short
     refused-stop grace. Only the server's latest stop dispatch is credited: a stop
     or final-snapshot dispatch of the server drops every older stop's record.
+
+    ``registry`` is the optional write-back for a periodic or on-demand snapshot's
+    success that arrives after its dispatch timed out or was cancelled: the held
+    generation it declares goes into the registry's held-working-set map, as the
+    snapshot's caller records one that arrives in time (CONTROL_PLANE.md Section
+    5.1).
     """
 
     def __init__(
@@ -214,6 +224,7 @@ class ControlPlaneState:
         *,
         late_snapshot_sink: LateSnapshotResultSink | None = None,
         late_stop_sink: LateStopResultSink | None = None,
+        registry: WorkerRegistry | None = None,
     ) -> None:
         self._outbound: dict[WorkerId, asyncio.Queue[pb.ApiMessage]] = {}
         # worker -> the SessionToken that currently owns its outbound stream. A
@@ -264,6 +275,15 @@ class ControlPlaneState:
         self._stop_servers: dict[str, _StopRecord] = {}
         self._late_stops: dict[str, _StopRecord] = {}
         self._late_stop_sink = late_stop_sink
+        # command_id -> (dispatched worker, server id, session) for an IN-FLIGHT
+        # periodic or on-demand snapshot, and for one whose pending future was
+        # discarded on a dispatch timeout or cancellation. They mirror
+        # ``_snapshot_servers`` and ``_late_snapshots``, apart from them because
+        # no assignment is held for such a snapshot, so that a late success still
+        # records the held generation it declares in ``registry``.
+        self._snapshot_declarations: dict[str, _DeclarationRecord] = {}
+        self._late_snapshot_declarations: dict[str, _DeclarationRecord] = {}
+        self._registry = registry
         # Monotonic high-water mark of the latest session token opened per worker.
         # A stale session that resumes its awaits after a newer one
         # already called open_session is refused, preventing it from overwriting the
@@ -339,6 +359,7 @@ class ControlPlaneState:
         snapshot_server_id: str | None = None,
         hold: dt.datetime | None = None,
         stop_server_id: str | None = None,
+        declaring_server_id: str | None = None,
         budget: float | None = None,
     ) -> asyncio.Future[_Answer]:
         """Create and track a future awaiting the result for ``command_id``.
@@ -362,6 +383,11 @@ class ControlPlaneState:
         late records of the server's older stops: their answers no longer say that
         nothing is in flight.
 
+        ``declaring_server_id`` is set only for a snapshot that is not a stop's final
+        one and names its server; it is retained with the worker's current session
+        on a timeout or cancellation, so a late success can record the held
+        generation it declares (:meth:`_record_late_declaration`).
+
         ``budget`` is how long, from now, the caller waits for the result. It is
         kept as a deadline so :meth:`stamp_expiry` can tell the Worker how long it
         may still hold the command. ``None`` means the command never
@@ -383,6 +409,12 @@ class ControlPlaneState:
             self._snapshot_servers[command_id] = (worker_id, snapshot_server_id, hold)
         if stop_server_id is not None:
             self._stop_servers[command_id] = (worker_id, stop_server_id)
+        if declaring_server_id is not None:
+            self._snapshot_declarations[command_id] = (
+                worker_id,
+                declaring_server_id,
+                self._sessions.get(worker_id),
+            )
         return future
 
     def discard_pending(self, command_id: str) -> None:
@@ -395,8 +427,9 @@ class ControlPlaneState:
         SUCCESS — is recognised in :meth:`resolve` and handed to the late-snapshot sink,
         which decides whether to release the held assignment. A STOP command keeps a
         (worker, server) record the
-        same way, so a late ``EXPIRED`` answer is credited to it. Other commands are
-        simply forgotten.
+        same way, so a late ``EXPIRED`` answer is credited to it, and a periodic or
+        on-demand snapshot, so a late success records the held generation it
+        declares. Other commands are simply forgotten.
         """
 
         self._pending.pop(command_id, None)
@@ -406,6 +439,9 @@ class ControlPlaneState:
         stop = self._stop_servers.pop(command_id, None)
         if stop is not None:
             self._late_stops[command_id] = stop
+        declaration = self._snapshot_declarations.pop(command_id, None)
+        if declaration is not None:
+            self._late_snapshot_declarations[command_id] = declaration
 
     async def resolve(
         self,
@@ -425,9 +461,11 @@ class ControlPlaneState:
         A result for an unknown/already-resolved command is ignored, so a late
         or duplicate ``CommandResult`` never crashes the inbound loop — except a
         late final-snapshot result, which :meth:`_clear_on_late_snapshot` hands to the
-        sink that can release the held assignment, and a late
+        sink that can release the held assignment, a late
         ``EXPIRED`` answer to a stop, which :meth:`_credit_late_stop` records as
-        the stop's refusal. Async only for that
+        the stop's refusal, and a late success of a periodic or on-demand snapshot,
+        whose declared held generation :meth:`_record_late_declaration` records.
+        Async only for that
         late-snapshot seam (the sink write is awaited like the status sink); the
         common match path stays synchronous, non-blocking dict work.
 
@@ -445,9 +483,10 @@ class ControlPlaneState:
         entry = self._pending.get(command_id)
         if entry is None:
             # No pending future: either an already-resolved/forged command, or a
-            # late result of a final snapshot or a stop whose
+            # late result of a snapshot or a stop whose
             # dispatch timed out or was cancelled.
             self._credit_late_stop(command_id, worker_id, result, received_at)
+            self._record_late_declaration(command_id, worker_id, result)
             await self._clear_on_late_snapshot(
                 command_id, worker_id, result, received_at=received_at, retry=retry
             )
@@ -466,16 +505,21 @@ class ControlPlaneState:
         del self._pending[command_id]
         snapshot = self._snapshot_servers.pop(command_id, None)
         stop = self._stop_servers.pop(command_id, None)
+        declaration = self._snapshot_declarations.pop(command_id, None)
         if not future.done():
             future.set_result((result, received_at))
             return
         # The future was cancelled by asyncio.wait_for between the cancellation
         # and discard_pending running. Promote the snapshot record
-        # so the late-snapshot sink can release the held assignment, and the stop
-        # record so a late EXPIRED is credited.
+        # so the late-snapshot sink can release the held assignment, the stop
+        # record so a late EXPIRED is credited, and the declaration record so a
+        # late success records its held generation.
         if future.cancelled() and stop is not None:
             self._late_stops[command_id] = stop
             self._credit_late_stop(command_id, worker_id, result, received_at)
+        if future.cancelled() and declaration is not None:
+            self._late_snapshot_declarations[command_id] = declaration
+            self._record_late_declaration(command_id, worker_id, result)
         if future.cancelled() and snapshot is not None:
             self._late_snapshots[command_id] = snapshot
             await self._clear_on_late_snapshot(
@@ -521,6 +565,51 @@ class ControlPlaneState:
             self._late_stop_sink.record_late_expired_stop(
                 server_id=server_id, received_at=received_at
             )
+
+    def _record_late_declaration(
+        self, command_id: str, worker_id: WorkerId, result: pb.CommandResult
+    ) -> None:
+        """Record the held generation a late periodic or on-demand snapshot declares.
+
+        Acts only when ``command_id`` is such a snapshot whose dispatch timed out or
+        was cancelled (its record survives in ``_late_snapshot_declarations``). A
+        report from any worker other than the one the snapshot was dispatched to
+        leaves the record and is ignored. Any other answer consumes the record, and
+        only a success that declares a held generation writes it, the same fact the
+        snapshot's caller records from an answer in time. Left unrecorded, the
+        held-working-set map understates the Worker's scratch, and a start there
+        can hydrate over a world newer than the store's (CONTROL_PLANE.md Section
+        5.1).
+
+        Two guards keep the write from naming more than the Worker holds. The
+        session that carried the snapshot must still be the Worker's current
+        registration: a newer one replaced the map with the Worker's own scan,
+        which a declaration from before it must not overwrite. And the map's entry
+        must be below the declared generation, so a late answer never lowers an
+        entry a newer event wrote.
+        """
+
+        declaration = self._late_snapshot_declarations.get(command_id)
+        if declaration is None:
+            return
+        dispatched_worker, server_id, session = declaration
+        if dispatched_worker != worker_id:
+            return
+        del self._late_snapshot_declarations[command_id]
+        if (
+            self._registry is None
+            or not result.success
+            or not result.HasField("held_generation")
+            or session is None
+            or not self._registry.is_current_session(worker_id, session)
+        ):
+            return
+        held = self._registry.held_generation(worker_id, server_id)
+        if held is not None and held >= result.held_generation:
+            return
+        self._registry.record_held_generation(
+            worker_id, server_id, result.held_generation
+        )
 
     async def _clear_on_late_snapshot(
         self,
@@ -651,6 +740,7 @@ class ControlPlaneState:
             # A stop queued for it was discarded with the stream, so it goes too.
             self._snapshot_servers.pop(command_id, None)
             self._stop_servers.pop(command_id, None)
+            self._snapshot_declarations.pop(command_id, None)
             if not future.done():
                 future.set_exception(error)
         # Drop any already-promoted late-snapshot records for this worker too: its
@@ -670,6 +760,14 @@ class ControlPlaneState:
             cid for cid, (wid, _) in self._late_stops.items() if wid == worker_id
         ]:
             del self._late_stops[command_id]
+        # Nor for a periodic or on-demand snapshot, and a newer session's
+        # registration replaces the held map such a result would write.
+        for command_id in [
+            cid
+            for cid, (wid, _, _) in self._late_snapshot_declarations.items()
+            if wid == worker_id
+        ]:
+            del self._late_snapshot_declarations[command_id]
 
     def discard_if_stale(self, command_id: str) -> bool:
         """Return True when ``command_id``'s dispatch was abandoned.
@@ -679,15 +777,17 @@ class ControlPlaneState:
         before yielding a dequeued ``ApiMessage`` so stale commands are dropped
         instead of being replayed when a stalled worker reader resumes.
 
-        Also cleans up any promoted late-snapshot or late-stop record for the
-        command so a stale message that carried a final-snapshot or stop payload
-        does not leave an orphan entry in ``_late_snapshots`` or ``_late_stops``.
+        Also cleans up any promoted late-snapshot, late-stop or late-declaration
+        record for the command so a stale message that carried a snapshot or stop
+        payload does not leave an orphan entry in ``_late_snapshots``,
+        ``_late_stops`` or ``_late_snapshot_declarations``.
         """
 
         if command_id in self._pending:
             return False
         self._late_snapshots.pop(command_id, None)
         self._late_stops.pop(command_id, None)
+        self._late_snapshot_declarations.pop(command_id, None)
         return True
 
     def stamp_expiry(self, msg: pb.ApiMessage) -> bool:
@@ -701,8 +801,9 @@ class ControlPlaneState:
         could not be answered in time, so it is dropped unsent like a stale one,
         and its pending entry goes with it. So is one whose remainder is under a
         nanosecond: it would encode as the zero Duration that means no expiry.
-        A stop dropped here loses its record too, which the caller's timeout would
-        otherwise keep for an answer that cannot come.
+        A stop or a periodic or on-demand snapshot dropped here loses its record
+        too, which the caller's timeout would otherwise keep for an answer that
+        cannot come.
         A command with no deadline (a fire-and-forget one, or a final snapshot)
         is sent as it is, so a final snapshot's record is never dropped here,
         where nothing could answer it any more and the record would hold the
@@ -723,6 +824,7 @@ class ControlPlaneState:
         if expires_after_ns <= 0:
             del self._pending[command_id]
             self._stop_servers.pop(command_id, None)
+            self._snapshot_declarations.pop(command_id, None)
             return False
         msg.api_command.expires_after.FromNanoseconds(expires_after_ns)
         return True
@@ -989,12 +1091,18 @@ class GrpcControlPlane(ControlPlane):
         # failure, canonically a TRANSFER_FAILED once the worker's transfer bound
         # aborts the upload but potentially any failure, or a SUCCESS —
         # be matched to the held assignment. Only the stop-flow final snapshot
-        # (``final``) is tracked: it is the only one a stopped server's assignment is
-        # held for. A stale late result of a periodic or on-demand snapshot must NOT
-        # clear a subsequent final-snapshot hold, so they are untracked.
+        # (``final``) is tracked for that: it is the only one a stopped server's
+        # assignment is held for. A stale late result of a periodic or on-demand
+        # snapshot must NOT clear a subsequent final-snapshot hold, so theirs is
+        # tracked apart, only to record the held generation a late success declares.
         snapshot_server_id = (
             server_id
             if isinstance(command, SnapshotCommand) and command.final
+            else None
+        )
+        declaring_server_id = (
+            server_id
+            if isinstance(command, SnapshotCommand) and not command.final
             else None
         )
         # Every other command is sent with what is left of this budget as its
@@ -1021,6 +1129,7 @@ class GrpcControlPlane(ControlPlane):
             stop_server_id=(
                 server_id if isinstance(command, StopServerCommand) else None
             ),
+            declaring_server_id=declaring_server_id,
             budget=expiry_budget,
         )
         await queue.put(msg)

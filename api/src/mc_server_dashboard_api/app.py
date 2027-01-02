@@ -1023,9 +1023,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # dispatches through it. The lifecycle use cases reach it via the adapter.
         # An EXPIRED answer to a server's latest stop that arrives after the
         # dispatch timed out goes into the shared refusal journal, so the
-        # reconciler replays that stop on the short grace.
+        # reconciler replays that stop on the short grace. A periodic or
+        # on-demand snapshot's success that arrives that late records its
+        # declared held generation in the registry.
         control_plane_state = ControlPlaneState(
-            late_stop_sink=ServersLateStopResultSink(app.state.stop_dispatch_refusals)
+            late_stop_sink=ServersLateStopResultSink(app.state.stop_dispatch_refusals),
+            registry=registry,
         )
         # Process-wide per-server exclusion over the stop convergence flows:
         # every StopServer — HTTP, schedule runner, reconciler, and the

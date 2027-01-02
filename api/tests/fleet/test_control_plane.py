@@ -72,6 +72,7 @@ from tests.fleet.fakes import (
     FakeDatabasePing,
     FakeServerStateSink,
     RecordingRealTimeEvents,
+    make_worker,
 )
 
 _T0 = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
@@ -983,6 +984,47 @@ async def test_a_late_snapshot_result_reaches_the_sink_with_the_instant_it_was_r
     assert sink.received == [read_at]
 
 
+@pytest.mark.parametrize(
+    ("meanwhile", "held_after"),
+    [(None, 8), ("registered_again", 5), ("newer_record", 9)],
+    ids=["in-its-session", "after-a-newer-registration", "below-a-newer-record"],
+)
+async def test_a_late_snapshot_success_records_its_declared_generation(
+    meanwhile: str | None, held_after: int
+) -> None:
+    # A periodic or on-demand snapshot answered after its dispatch timed out still
+    # says what the Worker's scratch holds: the held note takes it. Only in the
+    # registration that sent the snapshot, though: one made since carries the
+    # Worker's own scan. And never below a generation the note took meanwhile.
+    registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
+    worker = make_worker(worker_id=_WORKER, at=_T0)
+    state = ControlPlaneState(registry=registry)
+    queue = state.open_session(
+        worker.id, registry.register(worker, held_servers={_SERVER: 5})
+    )
+    control_plane = GrpcControlPlane(state, clock=FakeClock(_T0), timeout_seconds=0.05)
+    with pytest.raises(CommandTimedOutError):
+        await control_plane.dispatch(
+            worker_id=worker.id,
+            server_id=_SERVER,
+            command=SnapshotCommand(transfer_url="u", transfer_token="t"),
+        )
+    command_id = queue.get_nowait().correlation_id
+    if meanwhile == "registered_again":
+        registry.register(worker, held_servers={_SERVER: 5})
+    elif meanwhile == "newer_record":
+        registry.record_held_generation(worker.id, _SERVER, 9)
+
+    await state.resolve(
+        command_id,
+        worker.id,
+        pb.CommandResult(success=True, held_generation=8),
+        received_at=_T0,
+    )
+
+    assert registry.held_generation(worker.id, _SERVER) == held_after
+
+
 async def test_unmatched_non_snapshot_result_is_dropped() -> None:
     # An unmatched result that is NOT a timed-out snapshot (a non-snapshot command,
     # or a snapshot that resolved on time) leaves the sink untouched — just a dropped
@@ -1108,7 +1150,8 @@ async def test_periodic_snapshot_timeout_does_not_clear_final_snapshot_hold() ->
     #   2. The user stops S; the stop flow holds the row, then dispatches the FINAL
     #      snapshot (final=True), which also times out and HOLDS the assignment.
     #   3. The periodic's late TRANSFER_FAILED arrives — it must clear NOTHING (only
-    #      the final snapshot is tracked); the final's own late result clears.
+    #      the final snapshot is tracked for the hold); the final's own late result
+    #      clears.
     sink = _RecordingLateSnapshotSink()
     # Just past the expiry margin, so both snapshots are sent before they time
     # out: a budget inside the margin is dropped unsent.
@@ -1145,8 +1188,8 @@ async def test_periodic_snapshot_timeout_does_not_clear_final_snapshot_hold() ->
             )
         final_cmd = (await call.read()).api_command.command_id
 
-        # Step 3a: the PERIODIC command's late result arrives. It was never tracked
-        # (only the final snapshot is), so it must clear NOTHING.
+        # Step 3a: the PERIODIC command's late result arrives. Only the final
+        # snapshot is tracked for the hold, so it must clear NOTHING.
         await harness.state.resolve(
             periodic_cmd, worker, _failed_transfer_result(), received_at=_T0
         )
@@ -1204,9 +1247,9 @@ async def test_cancelled_final_snapshot_dispatch_clears_on_late_result() -> None
     ]
 
 
-async def test_cancelled_periodic_snapshot_dispatch_leaves_no_late_record() -> None:
-    # Only the stop-flow FINAL snapshot promotes a record. A cancelled PERIODIC snapshot
-    # dispatch is simply forgotten — its late result clears nothing.
+async def test_cancelled_periodic_snapshot_dispatch_clears_no_hold() -> None:
+    # Only the stop-flow FINAL snapshot promotes a record the sink reads. A cancelled
+    # PERIODIC snapshot dispatch's late result clears nothing.
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
     control_plane = GrpcControlPlane(state, clock=FakeClock(_T0), timeout_seconds=5.0)
