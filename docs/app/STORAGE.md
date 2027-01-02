@@ -2517,11 +2517,12 @@ puts its own origin on that version instead (above). However often an edit
 fails that way, the edit that lands leaves the ring that a single edit leaves,
 and until then the ring holds one version more. An edit that fails after its
 change landed, as when the object pointer rewrite fails, leaves the file
-unequal to that version, so its repeat captures the new content too: one
-version more than a single edit leaves, however often it is repeated. On the
-object backend the check costs a `LIST` of the ring, a `HEAD` of the file when
-the ring holds a version, and a `GET` of both when their sizes match. A skip
-then costs a `PUT` or a `DELETE` of the sidecar in place of the copy.
+unequal to that version, so its repeat keeps the new content as a version too.
+That evicts one more of the oldest versions than a single edit does, however
+often it is repeated. On the object backend the check costs a `LIST` of the
+ring, a `HEAD` of the file when the ring holds a version, and a `GET` of both
+when their sizes match. A skip then costs a `PUT` or a `DELETE` of the sidecar
+in place of the copy.
 
 **Crash-safe capture.** The version capture keeps its temp inside
 `versions/`: the prior content is streamed into a dot-prefixed temp sibling
