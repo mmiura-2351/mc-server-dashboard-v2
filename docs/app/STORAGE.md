@@ -3032,8 +3032,9 @@ upload request, body and answer included, must therefore end within
 `connect_timeout_seconds + read_timeout_seconds`, 70 s at the defaults. An
 attempt that does not fails as a read timeout, which is retried like any other;
 when the attempts run out, the caller gets the store outage. A part of a
-multipart upload is 8 MiB, so at the defaults a store reached at less than about
-120 KiB/s fails every part: raise `read_timeout_seconds` for such a store.
+multipart upload is 8 MiB, or slightly more, so at the defaults a store reached
+at less than about 120 KiB/s fails every part: raise `read_timeout_seconds` for
+such a store.
 
 **At-rest integrity sweep limitation.** The at-rest **structural**
 fsck of a published snapshot (`check_current_health`, Section 3.1) does not
