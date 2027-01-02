@@ -2803,13 +2803,25 @@ async def test_a_running_report_that_adopts_a_kept_servers_instance_audits_it(
 ) -> None:
     """start whose hydrate the Worker refuses BUSY: the server is kept on that
     Worker and awaits its hydrate -> the Worker reports the instance it runs as
-    running: the report adopts that instance, so it clears the mark and records
-    one ``server:adopt_instance`` row, with no actor.
+    running: the report adopts that instance, so it clears the mark, owes the file
+    of the server's op group, and records one ``server:adopt_instance`` row, with
+    no actor.
     """
 
     clock = _AdvancingClock(_NOW)
     server = await _create_server(engine, FakeFileStore(), clock)
     worker = WorkerId(uuid.uuid4())
+    async with ServersUnitOfWork(create_session_factory(engine)) as uow:
+        group = PlayerGroup(
+            id=GroupId.new(),
+            community_id=server.community_id,
+            name=GroupName("ops"),
+            kind=GroupKind.OP,
+            players=[Player(uuid.uuid4(), "kept")],
+        )
+        await uow.groups.add(group)
+        await uow.groups.attach(group.id, server.id)
+        await uow.commit()
     refusing = FakeControlPlane(
         place_to=worker,
         outcomes={
@@ -2848,6 +2860,9 @@ async def test_a_running_report_that_adopts_a_kept_servers_instance_audits_it(
         ObservedState.RUNNING,
         False,
     )
+    async with ServersUnitOfWork(create_session_factory(engine)) as uow:
+        owed = await uow.groups.list_sync_pending(server.id)
+    assert [mark.kind for mark in owed] == [GroupKind.OP]
     assert recorder.events == [
         AuditEvent(
             operation=ops.SERVER_ADOPT_INSTANCE,
