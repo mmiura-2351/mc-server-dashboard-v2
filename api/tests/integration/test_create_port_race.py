@@ -31,10 +31,9 @@ from mc_server_dashboard_api.servers.application.manage_server import CreateServ
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
-from tests.integration.test_create_start_race import (  # noqa: F401
+from tests.integration.test_create_start_race import (
     _FixedClock,
     _seed_community,
-    engine,
 )
 from tests.servers.fakes import FakeVersionValidator
 
@@ -69,7 +68,7 @@ class _BarrierUnitOfWork(ServersUnitOfWork):
 
 
 async def test_two_creates_without_a_port_both_get_one(
-    engine: AsyncEngine,  # noqa: F811
+    engine: AsyncEngine,
     tmp_path: Path,
 ) -> None:
     community_id = await _seed_community(engine)

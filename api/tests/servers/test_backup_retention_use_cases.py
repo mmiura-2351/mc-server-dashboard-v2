@@ -391,6 +391,73 @@ async def test_policy_writes_during_a_prune_coalesce_into_one_more_prune() -> No
     assert set(env.uow.backups.by_id) == {newest.id}
 
 
+class _HoldAfterFirstDeleteStore(FakeBackupArchiveStore):
+    """Deletes the first archive, then holds the prune until ``release`` opens."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.held = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def delete(
+        self, *, community_id: CommunityId, server_id: ServerId, storage_ref: str
+    ) -> None:
+        await super().delete(
+            community_id=community_id, server_id=server_id, storage_ref=storage_ref
+        )
+        if not self.held.is_set():
+            self.held.set()
+            await self.release.wait()
+
+
+async def test_clearing_the_policy_during_a_prune_keeps_every_backup_left() -> None:
+    # A policy cleared while the prune of a wrong one runs stops that prune before
+    # its next deletion.
+    store = _HoldAfterFirstDeleteStore()
+    env = _Env(store=store)
+    backups = [_backup(env.server.id, _NOW - dt.timedelta(days=d)) for d in range(6)]
+    for backup in backups:
+        env.seed_backup(backup)
+
+    async with asyncio.timeout(10):
+        await env.set_retention(
+            community_id=_COMMUNITY, server_id=env.server.id, keep_last=1
+        )
+        await store.held.wait()
+        await env.clear_retention(community_id=_COMMUNITY, server_id=env.server.id)
+        store.release.set()
+        await _background_prunes_done()
+
+    # The selection is newest-first, so the one deletion took the second-newest.
+    assert store.deleted == [(env.server.id, backups[1].storage_ref)]
+    assert set(env.uow.backups.by_id) == {b.id for b in backups} - {backups[1].id}
+    assert [e.target_id for e in env.audit.events] == [backups[1].id.value]
+
+
+async def test_raising_the_policy_during_a_prune_keeps_what_it_keeps() -> None:
+    # A policy raised while the prune of a wrong one runs applies from that prune's
+    # next deletion, to the backups left then.
+    store = _HoldAfterFirstDeleteStore()
+    env = _Env(store=store)
+    backups = [_backup(env.server.id, _NOW - dt.timedelta(days=d)) for d in range(6)]
+    for backup in backups:
+        env.seed_backup(backup)
+
+    async with asyncio.timeout(10):
+        await env.set_retention(
+            community_id=_COMMUNITY, server_id=env.server.id, keep_last=1
+        )
+        await store.held.wait()
+        await env.set_retention(
+            community_id=_COMMUNITY, server_id=env.server.id, keep_last=3
+        )
+        store.release.set()
+        await _background_prunes_done()
+
+    # The first deletion took the second-newest; keep-3 keeps the three newest left.
+    assert set(env.uow.backups.by_id) == {b.id for b in backups[0:1] + backups[2:4]}
+
+
 async def test_clear_retention_nulls_the_policy() -> None:
     env = _Env()
     await env.seed_retention({"keep_last": 3})

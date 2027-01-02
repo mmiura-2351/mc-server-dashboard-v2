@@ -12,11 +12,10 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import os
-from collections.abc import AsyncIterator
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
 from mc_server_dashboard_api.identity.adapters.clock import SystemClock
@@ -66,7 +65,6 @@ from tests.identity.fakes import (
     make_brute_force_config,
     make_user,
 )
-from tests.integration.migrate import downgrade_base, upgrade_head
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -80,19 +78,6 @@ _REUSE_GRACE = dt.timedelta(seconds=60)
 # The unknown-user verify path's dummy hash (login timing equalization): built
 # by the module's first login, then shared by its later ones.
 _DUMMY_HASH = DummyPasswordHash(Argon2PasswordHasher(), "dummy")
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 def _tokens() -> JwtTokenService:

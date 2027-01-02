@@ -14,13 +14,10 @@ import dataclasses
 import datetime as dt
 import os
 from collections.abc import AsyncIterator
-from pathlib import Path
 
 import argon2
 import pytest
 import pytest_asyncio
-from alembic import command
-from alembic.config import Config
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api.core.adapters.database import (
@@ -85,34 +82,13 @@ def _policy() -> PasswordPolicy:
     )
 
 
-_ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
-
-
-def _alembic_config() -> Config:
-    # migrations/env.py reads MCD_API_DATABASE__URL; the conftest fixture points
-    # it at the test database, so the migrations build the real schema there.
-    cfg = Config(str(_ALEMBIC_INI))
-    cfg.set_main_option("script_location", str(_ALEMBIC_INI.parent / "migrations"))
-    return cfg
-
-
 @pytest_asyncio.fixture
-async def engine(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    # Build the production schema via the migrations (not metadata.create_all),
-    # so constraint names and DDL match what the app runs against. The alembic
-    # env runs its own asyncio.run, so drive it in a worker thread to avoid
-    # nesting it inside the test's running event loop.
-    monkeypatch.setenv("MCD_API_DATABASE__URL", _DB_URL)
-    config = _alembic_config()
-    await asyncio.to_thread(command.downgrade, config, "base")
-    await asyncio.to_thread(command.upgrade, config, "head")
-    eng = create_engine(_DB_URL)
+async def engine(migrated_database: str) -> AsyncIterator[AsyncEngine]:
+    eng = create_engine(migrated_database)
     try:
         yield eng
     finally:
         await eng.dispose()
-        await asyncio.to_thread(command.downgrade, config, "base")
 
 
 def _register(engine: AsyncEngine) -> RegisterUser:

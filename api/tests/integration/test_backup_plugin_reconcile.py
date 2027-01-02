@@ -21,10 +21,9 @@ import io
 import os
 import uuid
 import zipfile
-from collections.abc import AsyncIterator
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as CommunityUnitOfWork,
@@ -59,7 +58,6 @@ from mc_server_dashboard_api.servers.domain.plugin import (
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import (
     FakeClock,
     FakeFileStore,
@@ -73,19 +71,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 _NOW = dt.datetime(2026, 8, 20, 12, 0, tzinfo=dt.timezone.utc)
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _seed_server(engine: AsyncEngine, server_type: str = "paper") -> Server:

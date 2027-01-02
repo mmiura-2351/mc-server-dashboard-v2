@@ -114,7 +114,6 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     bound_status_detail,
 )
 from tests.fleet.fakes import FakeClock as FleetFakeClock
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.integration.test_lifecycle_scenarios import (
     _AdvancingClock,
     _load,
@@ -301,11 +300,8 @@ class _WorldFleetClock(FleetFakeClock):
 
 
 @pytest.fixture
-async def world() -> AsyncIterator[_World]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    engine = create_async_engine(_DB_URL)
+async def world(migrated_database: str) -> AsyncIterator[_World]:
+    engine = create_async_engine(migrated_database)
     journal: list[str] = []
     locking_selects: list[str] = []
 
@@ -342,7 +338,6 @@ async def world() -> AsyncIterator[_World]:
         )
     finally:
         await engine.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _received(subscription: EventSubscription) -> list[RealTimeEvent]:

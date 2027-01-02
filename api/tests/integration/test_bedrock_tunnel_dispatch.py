@@ -28,12 +28,11 @@ import asyncio
 import datetime as dt
 import os
 import uuid
-from collections.abc import AsyncIterator
 from typing import Any
 
 import grpc
 import pytest
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as CommunityUnitOfWork,
@@ -95,7 +94,6 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 from mcsd.relay.v1 import relay_pb2 as relay_pb
 from tests.fleet.fakes import FakeClock as FleetFakeClock
-from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import FakeClock, FakeFileStore, FakeVersionValidator
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
@@ -130,19 +128,6 @@ class _AdvancingClock(Clock):
 
     def monotonic(self) -> float:
         return 0.0
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _seed_community(engine: AsyncEngine) -> uuid.UUID:

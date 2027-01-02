@@ -13,17 +13,15 @@ from __future__ import annotations
 import datetime as dt
 import os
 import uuid
-from collections.abc import AsyncIterator
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api.audit.adapters.name_resolver import SqlAlchemyNameResolver
 from mc_server_dashboard_api.community.adapters.models import CommunityModel
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
 from mc_server_dashboard_api.identity.adapters.models import UserModel
 from mc_server_dashboard_api.servers.adapters.models import ServerModel
-from tests.integration.migrate import downgrade_base, upgrade_head
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -32,19 +30,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 _T0 = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 def _community(community_id: uuid.UUID, name: str) -> CommunityModel:

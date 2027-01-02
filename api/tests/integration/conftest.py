@@ -1,5 +1,10 @@
 """Shared fixtures for ``tests/integration``.
 
+``migrated_database`` hands a test the run's scratch database at head without running
+the migration chain: it copies a template that is migrated once per test process.
+``engine`` is an engine on it. The tests of a migration, and the others that call
+``upgrade_to``, run the real chain instead.
+
 ``assert_max_queries`` lets a DB-integration test pin a repository's or endpoint's SQL
 query budget directly, rather than only through call-shape assertions against a stubbed
 repository.
@@ -7,12 +12,67 @@ repository.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+import asyncio
+import os
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 
 import pytest
-from sqlalchemy import event
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy import event, make_url
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+
+from tests.integration.migrate import upgrade_head
+from tests.integration.scratch_db import (
+    create_scratch_database,
+    derive_scratch_url,
+    drop_scratch_database,
+    recreate_database,
+)
+
+
+@pytest.fixture(scope="session")
+def migrated_template() -> Iterator[str]:
+    """The name of a database at head, migrated once per test process.
+
+    A copy fails while its template has a session, so the Alembic URL that the
+    migration sets is put back, and nothing in this process dials the template
+    afterwards. The template is dropped at the end of the session.
+    """
+    base_url = os.environ["MCD_TEST_DATABASE_URL_BASE"]
+    template_url = derive_scratch_url(os.environ["MCD_TEST_DATABASE_URL"], "template")
+    create_scratch_database(base_url, template_url)
+    try:
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            monkeypatch.setenv("MCD_API_DATABASE__URL", template_url)
+            asyncio.run(upgrade_head(template_url))
+        name = make_url(template_url).database
+        assert name is not None
+        yield name
+    finally:
+        drop_scratch_database(base_url, template_url)
+
+
+@pytest.fixture
+async def migrated_database(migrated_template: str) -> AsyncIterator[str]:
+    """The URL of the run's scratch database, made a fresh copy of the template.
+
+    It is left empty afterwards: a test on the real chain starts with
+    ``downgrade base``, which the rows another test left can refuse.
+    """
+    base_url = os.environ["MCD_TEST_DATABASE_URL_BASE"]
+    url = os.environ["MCD_TEST_DATABASE_URL"]
+    await recreate_database(base_url, url, template=migrated_template)
+    yield url
+    await recreate_database(base_url, url)
+
+
+@pytest.fixture
+async def engine(migrated_database: str) -> AsyncIterator[AsyncEngine]:
+    eng = create_async_engine(migrated_database)
+    try:
+        yield eng
+    finally:
+        await eng.dispose()
 
 
 @pytest.fixture
