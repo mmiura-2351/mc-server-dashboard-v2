@@ -3,13 +3,17 @@ package instancemanager
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/adapters/datatransfer"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/adapters/regionfsck"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/scratchformat"
@@ -198,6 +202,52 @@ func TestStoppedSnapshotFailureRetainsScratch(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatalf("scratch dir removed after a FAILED snapshot (world would be lost, issue #841): %v", err)
+	}
+}
+
+// The API answers a published snapshot with 204 alone, and no URL it hands the
+// Worker redirects. A page that something in front of it serves with 200, directly
+// or at the end of a redirect, is no publish: the final snapshot fails, with the
+// real transfer client, and keeps the scratch, the only copy of the world.
+func TestFinalSnapshotAnsweredByAPageKeepsTheScratch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edge func(t *testing.T) http.HandlerFunc
+	}{
+		{"200", func(*testing.T) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				_, _ = io.WriteString(w, "<html>Back soon</html>")
+			}
+		}},
+		{"redirect to a 200 page", func(t *testing.T) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/login" {
+					t.Error("the snapshot followed the redirect")
+					_, _ = io.WriteString(w, "<html>Sign in</html>")
+					return
+				}
+				_, _ = io.Copy(io.Discard, r.Body)
+				http.Redirect(w, r, "/login", http.StatusFound)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(tc.edge(t))
+			t.Cleanup(srv.Close)
+			m := newManager(t, &fakeDriver{}, nil).WithTransfer(datatransfer.New(srv.Client()))
+			dir := seedScratch(t, m, s1)
+			snapshot := finalSnapshotCmd()
+			snapshot.TransferURL = srv.URL + "/snapshot"
+
+			res := m.Handle(context.Background(), snapshot)
+			if res.Success || res.ErrorCode != session.CommandErrorTransferFailed {
+				t.Fatalf("final snapshot = %+v, want TRANSFER_FAILED", res)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "level.dat")); err != nil {
+				t.Fatalf("the scratch is gone after a final snapshot the API never published: %v", err)
+			}
+		})
 	}
 }
 
