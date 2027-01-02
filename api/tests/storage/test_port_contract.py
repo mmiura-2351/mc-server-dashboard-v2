@@ -3551,6 +3551,69 @@ async def test_a_capture_given_an_origin_lists_it_on_its_version(
     assert older.origin is None
 
 
+_ALICE = uuid.uuid4()
+
+
+async def _delete_and_roll_back(
+    storage: Storage, community: CommunityId, server: ServerId
+) -> None:
+    await storage.delete_file(
+        community, server, _CFG, origin=VersionOrigin(_ALICE, "file:delete")
+    )
+    (deleted,) = await storage.list_file_versions(community, server, _CFG)
+    await storage.rollback_file(
+        community,
+        server,
+        _CFG,
+        deleted.version_id,
+        origin=VersionOrigin(_ALICE, "file:rollback"),
+    )
+
+
+async def _write_the_same_bytes(
+    storage: Storage, community: CommunityId, server: ServerId
+) -> None:
+    await storage.write_file(
+        community, server, _CFG, b"A", origin=VersionOrigin(_ALICE, "file:upload")
+    )
+
+
+_LEAVING_THE_FILE_AS_ITS_NEWEST_VERSION: dict[
+    str, Callable[[Storage, CommunityId, ServerId], Awaitable[None]]
+] = {
+    "delete-and-roll-back": _delete_and_roll_back,
+    "same-bytes-again": _write_the_same_bytes,
+}
+
+
+# 20 fsyncs on the fs backend, at 10 s each plus 30 s.
+@pytest.mark.timeout(20 * 10 + 30)
+@pytest.mark.parametrize(
+    "next_origin",
+    [VersionOrigin(uuid.uuid4(), "file:write"), None],
+    ids=["an-origin", "no-origin"],
+)
+@pytest.mark.parametrize("landed", sorted(_LEAVING_THE_FILE_AS_ITS_NEWEST_VERSION))
+async def test_an_edit_over_a_landed_change_leaves_that_change_its_row(
+    harness: StorageHarness, landed: str, next_origin: VersionOrigin | None
+) -> None:
+    # A change that landed leaves the file equal to the version it kept. The next
+    # edit keeps a version of its own: the landed change keeps its id, and so its
+    # date, and its origin.
+    community, server = new_scope()
+    await harness.publish(community, server, {"cfg": b"A"})
+    await _LEAVING_THE_FILE_AS_ITS_NEWEST_VERSION[landed](
+        harness.storage, community, server
+    )
+    kept = await harness.storage.list_file_versions(community, server, _CFG)
+
+    await harness.storage.write_file(community, server, _CFG, b"B", origin=next_origin)
+
+    newest, *older = await harness.storage.list_file_versions(community, server, _CFG)
+    assert older == kept
+    assert newest.origin == next_origin
+
+
 # 18 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(18 * 10 + 30)
 async def test_a_listed_version_carries_the_size_of_its_content(
