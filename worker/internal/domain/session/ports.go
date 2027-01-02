@@ -128,11 +128,12 @@ type Command struct {
 	// working set right before it launches; empty writes nothing.
 	LaunchEdits []FileEdit
 	// PropertiesSeed is the server.properties seed a StartServer applies to the
-	// working set before it launches: whole when the set has none, as its port
-	// and RCON lines, and its resource-pack line when it has one, over a regular
-	// file. Empty writes nothing. A RestartServer's relaunch applies its own on
-	// the same terms, or its start's when it carries none. It holds the RCON
-	// password, so it is never logged.
+	// working set before it launches: whole when the set has none, and over a
+	// regular file as its port, RCON and resource-pack lines, the file's
+	// resource-pack keys it has no line for dropped. Empty writes nothing. A
+	// RestartServer's relaunch applies its own on the same terms, or its
+	// start's when it carries none. It holds the RCON password, so it is never
+	// logged.
 	PropertiesSeed []byte
 	// TunnelEndpoint is the relay tunnel endpoint to dial for a TunnelDial,
 	// host:port (RELAY.md Section 5).
