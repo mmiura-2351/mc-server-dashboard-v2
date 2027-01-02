@@ -573,8 +573,9 @@ func (d *Driver) Start(ctx context.Context, spec execution.InstanceSpec) (execut
 
 // launchContainer creates and starts the server launch container, returning its
 // id. It publishes the game (and, off-network, RCON) ports specPorts gives, and
-// off-network Geyser's UDP port, and runs the launch argv in exec form. It heals the deterministic-name conflict via
-// createContainer (its wait-for-name-free loop).
+// off-network Geyser's UDP port, and runs the launch argv in exec form. It heals
+// the deterministic-name conflict via createContainer (its wait-for-name-free
+// loop).
 func (d *Driver) launchContainer(ctx context.Context, spec execution.InstanceSpec, image string, launchArgs []string) (string, error) {
 	gamePort, rconPort, err := specPorts(spec)
 	if err != nil {
