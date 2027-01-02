@@ -719,8 +719,9 @@ async def restore_backup(
     lifecycle lock lost after the publish, which skips the steps; lost before it,
     nothing is restored and the answer is ``lifecycle_lock_lost``. The store itself can
     also fail after it published, answering ``publish_incomplete``, or fail to confirm
-    whether it published, answering ``publish_unknown``; the steps still run over that
-    working set. Any other failure after the publish is a 500. Any failure after the
+    whether it published, answering ``publish_unknown``, which every failure after it
+    answers too, in place of any answer above; the steps still run over that working
+    set. Any other failure after a confirmed publish is a 500. Any failure after the
     publish is audited ``error``, under ``backup:force_restore`` when a forced corrupt
     backup was the one published.
     """
@@ -873,6 +874,19 @@ async def restore_backup(
             backup_id,
             forced_corrupt_count=exc.forced_corrupt_count,
         )
+        if exc.publication_unknown:
+            # The store's flip failed and no read could confirm it: the backup
+            # may be live or not, whatever failed after it, so no answer that
+            # says it was restored fits. A mapped 503 the caller retries; a re-run
+            # of the restore settles it either way.
+            if not isinstance(exc.cause, BackupRestorePublicationUnknownError):
+                _logger.warning(
+                    "restore of backup %s: a step after a publish the store could "
+                    "not confirm failed",
+                    backup_id,
+                    exc_info=exc.cause,
+                )
+            raise _service_unavailable("publish_unknown") from exc
         if isinstance(exc.cause, WorkingSetSeedFailedError):
             # Re-applying the platform-managed server.properties keys to the
             # restored file failed. The world data IS restored; what
@@ -899,11 +913,6 @@ async def restore_backup(
             # The UNIQUE(bedrock_port) backstop fired on a concurrent allocation,
             # as on an install: a re-run re-picks a free port.
             raise _conflict("bedrock_port_taken") from exc
-        if isinstance(exc.cause, BackupRestorePublicationUnknownError):
-            # The store's flip failed and no read could confirm it:
-            # the backup may be live. A mapped 503 the caller retries; a re-run of
-            # the restore settles it either way.
-            raise _service_unavailable("publish_unknown") from exc
         if isinstance(exc.cause, BackupRestorePartiallyPublishedError) and isinstance(
             exc.cause.cause, BackupStorageUnavailableError
         ):
