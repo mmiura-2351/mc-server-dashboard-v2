@@ -126,7 +126,8 @@ async def _reconcile_working_set(
 ) -> None:
     """Drive the working-set file from its current location to the desired one.
 
-    * desired absent, currently present -> remove.
+    * desired absent, currently present -> remove, once the cache holds the jar's
+      blob: a gone one is stored again from the file first.
     * desired present, currently absent -> materialize the cached bytes.
     * desired present elsewhere         -> rename (no content buffering).
     * already at the desired path / both absent -> noop.
@@ -1240,8 +1241,12 @@ class SetPluginSide:
     The side (``server`` / ``client`` / ``both``) governs working-set presence: the
     server holds exactly the enabled jars with side in {``server``, ``both``}, so
     changing the side may materialize the jar from the content-addressed cache or
-    remove its file. A jar to be removed that the cache does not hold is stored there
-    first, before the row changes, so the change never deletes its only copy.
+    remove its file. A jar to be removed that the cache does not hold for its row is
+    stored there first, before the row changes, and written again if the cache holds
+    the blob anyway, which restarts the blob's store time. After the commit, and
+    before the file is removed, the cache is checked again, and a blob the
+    plugin-cache GC took in between is stored again from the file. A store that
+    cannot take it undoes the change.
 
     A side that makes the server load a Geyser allocates its Bedrock port, as an install
     does; the ``client`` side keeps the port.

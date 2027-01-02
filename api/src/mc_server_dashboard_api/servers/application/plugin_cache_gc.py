@@ -2,7 +2,8 @@
 
 Reclaims cached plugin and mod jars that no ``server_plugin`` row references. The
 JAR-pool GC (``versions``) and the resource-pack GC have the same structure and
-safety model.
+safety model, except that they do not re-read an object's store time before its
+delete.
 
 **Reference model.** A cached blob, keyed by its SHA-256, is live iff some
 ``server_plugin`` row records it as its ``sha256``. Several rows may name one
@@ -10,14 +11,22 @@ blob.
 
 **Safety window.** An install caches the jar before it commits the
 ``server_plugin`` row, and in between the blob looks like an orphan. A pass lists
-the blobs once, at its start, and spares each one whose store time in that listing
-is less than :data:`GC_SAFETY_WINDOW` old; one hour is far more than a normal
-install needs. A blob first stored after the listing is not in the pass. One the
-listing shows older than the window is judged by that time even when an install
-reuses it, or writes it again (``rewrite``), during the pass. Such a blob is kept
-only when its row has committed by the time the pass re-reads the references,
-immediately before its delete. Otherwise it is deleted, even under an install that
-has not committed its row yet.
+the blobs once, at its start, and spares each one whose store time is less than
+:data:`GC_SAFETY_WINDOW` old; one hour is far more than a normal install needs. A
+blob first stored after the listing is not in the pass. Immediately before it
+deletes a blob, the pass re-reads the references and then the blob's store time,
+and keeps the blob if a row now names it or if it was stored again within the
+window. A producer that writes a cached blob again (``rewrite``) restarts its
+store time, so a pass that re-reads the time after that write keeps the blob. An
+install that reuses a cached blob without writing it again leaves the time old:
+its blob is kept only when its row has committed by the re-read of the references,
+and otherwise it is deleted, even under an install that has not committed its row
+yet.
+
+A write that lands between the pass's re-read of the store time and its delete
+is lost with the blob. A backup restore and a side change to ``client`` write a
+blob they reuse again, and once the row naming it has committed they check that
+the cache still holds it and store it again if it does not.
 
 **Ownership.** The reference model holds only if the bucket belongs to this
 database: in a bucket another database also uses, that database's blobs are named
@@ -58,8 +67,8 @@ from mc_server_dashboard_api.servers.domain.store_ownership import StoreOwnershi
 
 _LOG = logging.getLogger(__name__)
 
-# A pass spares a blob its listing shows stored less than this long ago. See module
-# docstring.
+# A pass spares a blob stored less than this long ago, by its listing or by the re-read
+# before its delete. See module docstring.
 GC_SAFETY_WINDOW = dt.timedelta(hours=1)
 
 

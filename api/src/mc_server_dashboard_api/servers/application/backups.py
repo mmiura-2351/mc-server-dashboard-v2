@@ -1216,6 +1216,12 @@ async def _reconcile_plugins(
        holds none, and a held port is freed when no Geyser is left. A server that keeps
        Geyser keeps its port. The port commits with the rows.
 
+    Steps 2 and 3 write each jar they store into the plugin cache even when the cache
+    already holds its blob, which restarts the blob's store time for the plugin-cache
+    GC. Once the rows have committed, each blob they stored is checked, and one the GC
+    took in between is stored again from its jar. One that cannot be leaves its rows
+    naming no blob, as a failed store in step 3 does.
+
     A ghost whose ingestion fails is logged and skipped, and a jar whose manifest cannot
     be read, a ghost or a shifted one, leaves its row with empty manifest fields (the
     restore must not fail for a bad jar). A listed jar gone by its read (the typed miss)
