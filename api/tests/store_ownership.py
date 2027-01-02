@@ -6,7 +6,7 @@ must not. It also stands in for the app's real marker (``tests/conftest.py``),
 so it takes the claim and the blocking read the storage adapters make.
 
 Beside it, the database side of the real claim: one whose rows a test sets, and one the
-claim must not ask at all.
+claim must not ask about what the store holds.
 """
 
 from __future__ import annotations
@@ -54,8 +54,10 @@ class FakeStoreDatabase:
     """The database side of the startup claim, with rows a test sets.
 
     ``rows`` answers whether any row names a stored object; ``communities`` and
-    ``resource_packs`` are the ids that are rows. Every question asked is
+    ``resource_packs`` are the ids that are rows. Every question about them is
     recorded in ``asked``, so a test can pin which ones the claim asks.
+    ``marked`` is whether the installation has had a store that carried its
+    marker; the claim sets it once the marker names the installation.
     """
 
     def __init__(
@@ -64,11 +66,19 @@ class FakeStoreDatabase:
         rows: bool = False,
         communities: Iterable[uuid.UUID] = (),
         resource_packs: Iterable[uuid.UUID] = (),
+        marked: bool = False,
     ) -> None:
         self.rows = rows
         self.communities = frozenset(communities)
         self.resource_packs = frozenset(resource_packs)
+        self.marked = marked
         self.asked: list[tuple[str, ...]] = []
+
+    async def store_marked(self) -> bool:
+        return self.marked
+
+    async def record_store_marked(self) -> None:
+        self.marked = True
 
     async def names_stored_objects(self) -> bool:
         self.asked.append(("names_stored_objects",))
@@ -87,7 +97,14 @@ class FakeStoreDatabase:
 
 
 class UnaskedStoreDatabase:
-    """A database the claim must not ask anything: the store has a marker."""
+    """A database the claim must not ask about what the store holds: the store has
+    a marker, or is empty. It has never had a marked store, and takes the record."""
+
+    async def store_marked(self) -> bool:
+        return False
+
+    async def record_store_marked(self) -> None:
+        pass
 
     async def names_stored_objects(self) -> bool:
         raise AssertionError("asked the database about a store that has a marker")

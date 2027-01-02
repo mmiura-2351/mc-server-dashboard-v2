@@ -18,6 +18,10 @@ this database's.
   its plugin-cache blob (each by a non-null foreign key to ``server``), and the
   server row's ``config`` its pooled JAR. A ``resource_packs`` row, which belongs
   to no server, names its uploaded pack.
+
+The claim also asks, of a store with no marker, whether this installation has had a
+store that carried its marker, and records it once the marker names this
+installation. That record is the ``installation`` row's (DATABASE.md Section 1.1).
 """
 
 from __future__ import annotations
@@ -29,6 +33,10 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mc_server_dashboard_api.community.adapters.models import CommunityModel
+from mc_server_dashboard_api.core.adapters.installation import (
+    read_store_marked,
+    record_store_marked,
+)
 from mc_server_dashboard_api.servers.adapters.models import ServerModel
 from mc_server_dashboard_api.servers.adapters.resource_pack_models import (
     ResourcePackModel,
@@ -40,6 +48,16 @@ class SqlAlchemyStoreDatabase:
     """Answer the store owner claim from this database's rows."""
 
     session_factory: async_sessionmaker[AsyncSession]
+
+    async def store_marked(self) -> bool:
+        """Whether this installation has had a store that carried its marker."""
+
+        return await read_store_marked(self.session_factory)
+
+    async def record_store_marked(self) -> None:
+        """Record that this installation's store carries its marker."""
+
+        await record_store_marked(self.session_factory)
 
     async def names_stored_objects(self) -> bool:
         """Whether a ``server`` or ``resource_packs`` row exists."""

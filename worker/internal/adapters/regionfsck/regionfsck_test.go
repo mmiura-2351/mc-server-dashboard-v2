@@ -295,6 +295,37 @@ func TestInteriorChunkOverrunningSectorAllocationIsTruncated(t *testing.T) {
 	}
 }
 
+// forgeOversizedRegion builds a region holding one chunk of more than 255
+// sectors, as Forge for Minecraft 1.12.2-1.14.4 saves it. For n compressed bytes
+// the writer stores length = n + 1 (the scheme byte counts), allocates
+// (n+5)/4096 + 1 sectors and caps the location entry's count at 255. Here n is
+// 1.5 MiB, so the chunk takes 385 sectors.
+func forgeOversizedRegion() []byte {
+	const compressed = 1536 * 1024
+	sectors := (compressed+5)/testSector + 1
+	return buildRegion(map[int][2]int{0: {2, min(sectors, 255)}}, 2+sectors, compressed+1, 2)
+}
+
+func TestForgeChunkOver255SectorsIsClean(t *testing.T) {
+	path := write(t, filepath.Join(t.TempDir(), "r.0.0.mca"), forgeOversizedRegion())
+	reason, err := CheckRegionFile(path)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if reason != regioncheck.ReasonNone {
+		t.Fatalf("reason = %v, want ReasonNone", reason)
+	}
+}
+
+func TestForgeChunkOver255SectorsOverrunningEOFIsTruncated(t *testing.T) {
+	// The same chunk in a file torn 100 sectors before the chunk's data ends.
+	image := forgeOversizedRegion()
+	path := write(t, filepath.Join(t.TempDir(), "r.0.0.mca"), image[:len(image)-100*testSector])
+	if reason, _ := CheckRegionFile(path); reason != regioncheck.ReasonTruncatedChunk {
+		t.Fatalf("reason = %v, want ReasonTruncatedChunk", reason)
+	}
+}
+
 func TestShortPrefixReadIsTruncatedChunk(t *testing.T) {
 	// A tail torn 1-4 bytes into a referenced chunk's first sector: the bounds check
 	// proves only the chunk's first byte is inside the file, so the 5-byte prefix

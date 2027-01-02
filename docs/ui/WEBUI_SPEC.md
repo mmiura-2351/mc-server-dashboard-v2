@@ -1852,8 +1852,8 @@ MC Dashboard`).
   published the backup and then failed or skipped a follow-up step, so its
   message says the backup was restored and asks the user to retry the restore.
   A restore answering 503 `publish_unknown` (the store could not confirm whether
-  it published, #3564) says the backup may have been restored and asks the user
-  to retry. A restore answering 500 `working_set_corrupt` (the backup's world
+  it published, #3564, whatever failed after that, #6437) says the backup may
+  have been restored and asks the user to retry. A restore answering 500 `working_set_corrupt` (the backup's world
   is damaged; the API marked it `quarantined`) says the backup was not
   restored because it is damaged, reads the list again, and turns the open
   dialog to the force-acknowledge `?force=true` restore (#4547). A restore
@@ -2219,7 +2219,8 @@ MC Dashboard`).
   delete some JARs names their count in an error toast; a `409
   store_not_owned` says nothing was deleted and gives the steps of
   [`STORAGE.md`](../app/STORAGE.md) Section 4.3, with the API's `detail` under
-  it (#3887). Before the first step it says what they lead to, the API's
+  it (#3887). It first says to bring back a storage that is missing and
+  restart the API. Before the first step it says what they lead to, the API's
   clean-ups deleting every file in the storage that the database does not
   list, and that they are only for a storage this database should own and
   no other dashboard uses (#5979).
