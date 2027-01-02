@@ -207,6 +207,10 @@ async def _resolve_catalog_content(
     off the event loop, since that takes over half a second for one near the
     512 MiB cap. The SHA-512 is the jar's for both: GeyserMC publishes none, so it
     is computed from the bytes.
+
+    Both write the jar to the cache even when the cache already holds its blob,
+    which restarts the blob's store time, so that the plugin-cache GC does not take
+    it for an old orphan before the row naming it commits.
     """
 
     if file.sha256:
@@ -246,7 +250,7 @@ async def _resolve_sha256_content(
 
     The published SHA-256 *is* the content-cache key, so the cache lookup needs no
     SHA-512 indirection. A cached blob is re-verified against the published hash,
-    which guards against tampering in storage.
+    which guards against tampering in storage, and then written again.
     """
 
     cached = await _read_cached(cache, file.sha256)
@@ -256,6 +260,7 @@ async def _resolve_sha256_content(
             raise CatalogChecksumMismatchError(
                 f"cached blob {file.sha256} failed SHA-256 re-verification"
             )
+        await ingest_into_cache(cache, cached, rewrite=True)
         return cached, file.sha256
 
     content = await catalog.download_file(file.url)
@@ -274,7 +279,6 @@ async def _resolve_sha512_content(
     catalog: CatalogProvider,
     cache: PluginCacheStore,
     file: CatalogFile,
-    rewrite: bool = False,
 ) -> tuple[bytes, str]:
     """Resolve a file whose published integrity hash is SHA-512 (Modrinth).
 
@@ -282,9 +286,8 @@ async def _resolve_sha512_content(
     SHA-256 whose blob still exists and has that SHA-512, the bytes are served from
     the cache and the HTTP download is skipped. A blob with another SHA-512 is a
     cache miss: the row may be any community's, and the blob may have been corrupted
-    in object storage since it was cached. The download is then written over any
-    blob cached under its key. With ``rewrite`` the blob is written either way,
-    which restarts its store time.
+    in object storage since it was cached. Either way the jar is written to the
+    cache, over any blob cached under its key, which restarts its store time.
 
     The published SHA-512 must be the catalog's own word. One a user sends is no
     proof that they may read the jar, which another community may have uploaded:
@@ -301,13 +304,11 @@ async def _resolve_sha512_content(
         if cached is not None:
             cached_hash = (await asyncio.to_thread(hashlib.sha512, cached)).hexdigest()
             if cached_hash == file.sha512:
-                if rewrite:
-                    await ingest_into_cache(cache, cached, rewrite=True)
+                await ingest_into_cache(cache, cached, rewrite=True)
                 return cached, cached_sha256
-            rewrite = True
 
     return await _download_sha512_content(
-        catalog=catalog, cache=cache, file=file, rewrite=rewrite
+        catalog=catalog, cache=cache, file=file, rewrite=True
     )
 
 

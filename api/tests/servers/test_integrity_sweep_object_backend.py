@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
 
 import pytest
 
@@ -51,7 +52,11 @@ from tests.servers.fakes import (
     FakeUnitOfWork,
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
-from tests.storage.helpers import healthy_region_bytes, region_targz
+from tests.storage.helpers import (
+    healthy_region_bytes,
+    mode_invariant_corrupt_region_bytes,
+    region_targz,
+)
 from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 9, 12, 0, tzinfo=dt.timezone.utc)
@@ -95,8 +100,10 @@ def _backup(server: Server, storage_ref: str) -> Backup:
     )
 
 
-async def _store_archive(storage: ObjectStorage, server: Server, ref: str) -> str:
-    archive = region_targz({"world/region/r.0.0.mca": healthy_region_bytes()})
+async def _store_archive(
+    storage: ObjectStorage, server: Server, ref: str, region: bytes | None = None
+) -> str:
+    archive = region_targz({"world/region/r.0.0.mca": region or healthy_region_bytes()})
 
     async def _stream() -> AsyncIterator[bytes]:
         yield archive
@@ -143,3 +150,33 @@ async def test_an_object_that_delivers_nothing_is_condemned_then_revised() -> No
     await sweep()
 
     assert backups.by_id[dead.id].health is BackupHealth.HEALTHY
+
+
+@pytest.mark.parametrize("health", [BackupHealth.QUARANTINED, BackupHealth.UNKNOWN])
+async def test_a_torn_world_never_reads_healthy_after_a_sweep(
+    health: BackupHealth,
+) -> None:
+    # A restore's region check quarantined the backup, or nothing has checked an
+    # uploaded one yet. Its archive reads back in full, so only its regions can tell.
+    s3 = FakeS3Store()
+    storage = ObjectStorage(fake_s3_factory(s3))
+    server = _server(CommunityId(uuid.uuid4()))
+    torn = replace(_backup(server, "torn"), health=health)
+    await _store_archive(
+        storage, server, torn.storage_ref, mode_invariant_corrupt_region_bytes()
+    )
+    servers = FakeServerRepository()
+    servers.seed(server)
+    backups = FakeBackupRepository()
+    backups.seed(torn)
+    sweep = IntegritySweep(
+        uow=FakeUnitOfWork(servers=servers, backups=backups),
+        backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
+        audit=RecordingAuditRecorder(),
+    )
+
+    summary = await sweep()
+
+    assert backups.by_id[torn.id].health is BackupHealth.QUARANTINED
+    assert summary.backups_quarantined == 1

@@ -214,8 +214,8 @@ class BackupArchiveStore(abc.ABC):
 
         On the fs backend the probe extracts the archive into throwaway staging and
         walks it for corrupt ``.mca`` region files. On the object
-        backend it instead streams the stored archive end to end to prove the store
-        can still produce it, returning ``0`` when it can. Either
+        backend it streams the stored archive end to end to prove the store
+        can still produce it, and checks each ``.mca`` member as it walks them. Either
         backend raises :class:`BackupUnreadableError` for an archive whose bytes
         cannot be read back, or that restore would refuse for an
         unsafe member or the decompressed-size cap.

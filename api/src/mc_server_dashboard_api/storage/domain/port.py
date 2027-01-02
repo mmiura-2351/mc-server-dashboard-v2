@@ -799,8 +799,7 @@ class BackupStore(abc.ABC):
         persists the verdict (HEALTHY/QUARANTINED) in the DB. Re-running yields the
         same report. Raises :class:`~.errors.NotFoundError` for an unknown key.
 
-        What is checked is backend-specific, because the two backends can answer
-        different questions cheaply:
+        How it is checked is backend-specific:
 
         - The **fs** adapter extracts the archive into throwaway staging under the
           decompressed-byte cap (the restore extractor), walks it for corrupt
@@ -812,8 +811,9 @@ class BackupStore(abc.ABC):
         - The **object** adapter streams the stored object end to end and proves the
           store can still *produce* the archive — the precondition
           restore depends on, which a ``HEAD`` alone never tested — then walks its
-          members as restore does, without staging them. It does not
-          region-fsck, so its report is always empty; an archive the store cannot
+          members as restore does, without staging them. It reads each ``.mca``
+          member whole, checks it by the same region rules, and reports the
+          findings as fs does. An archive the store cannot
           reproduce, or holding a member restore refuses, raises
           :class:`~.errors.ArchiveUnreadableError`, and a backend outage during the
           read raises :class:`~.errors.ObjectStoreUnavailableError` (no verdict
