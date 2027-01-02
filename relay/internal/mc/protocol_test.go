@@ -3,6 +3,7 @@ package mc
 import (
 	"bufio"
 	"bytes"
+	"strings"
 	"testing"
 )
 
@@ -72,20 +73,29 @@ func TestReadHandshakeStatusAndTransfer(t *testing.T) {
 }
 
 func TestReadHandshakeMalformed(t *testing.T) {
-	cases := map[string][]byte{
-		"empty":                {},
-		"length only":          {0x05},
-		"oversize length":      append([]byte{0xff, 0xff, 0xff, 0xff, 0x7f}, 0x00),
-		"wrong packet id":      buildPacket(0x01, []byte{0x00}),
-		"truncated body":       {0x10, 0x00, 0x01},
-		"varint too long":      {0x05, 0xff, 0xff, 0xff, 0xff, 0xff},
-		"length exceeds 1 KiB": append(appendVarInt(nil, 2000), make([]byte, 3)...),
+	// wantErr, where set, is text the error must hold. Each such row lacks the
+	// bytes its length promises, so it would fail on the missing bytes even if
+	// the length check were gone: only the text shows the check refused it.
+	cases := map[string]struct {
+		raw     []byte
+		wantErr string
+	}{
+		"empty":                   {raw: []byte{}},
+		"length only":             {raw: []byte{0x05}},
+		"negative length":         {raw: append([]byte{0xff, 0xff, 0xff, 0xff, 0x7f}, 0x00)},
+		"oversize length":         {raw: append(appendVarInt(nil, 1<<31-1), 0x00), wantErr: "out of range"},
+		"wrong packet id":         {raw: buildPacket(0x01, []byte{0x00})},
+		"truncated body":          {raw: []byte{0x10, 0x00, 0x01}},
+		"varint too long":         {raw: []byte{0x05, 0xff, 0xff, 0xff, 0xff, 0xff}},
+		"length exceeds 1 KiB":    {raw: append(appendVarInt(nil, 2000), make([]byte, 3)...), wantErr: "out of range"},
+		"negative address length": {raw: buildPacket(0x00, appendVarInt(appendVarInt(nil, 765), -1))},
+		"oversize address length": {raw: buildPacket(0x00, appendVarInt(appendVarInt(nil, 765), 1<<31-1)), wantErr: "out of range"},
 	}
-	for name, raw := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			r := bufio.NewReader(bytes.NewReader(raw))
-			if _, err := ReadHandshake(r); err == nil {
-				t.Errorf("expected error for malformed %q", name)
+			r := bufio.NewReader(bytes.NewReader(tc.raw))
+			if _, err := ReadHandshake(r); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("err = %v, want an error holding %q", err, tc.wantErr)
 			}
 		})
 	}
