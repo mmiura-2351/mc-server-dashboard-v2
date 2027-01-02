@@ -1314,7 +1314,7 @@ export const en = {
   // Files tab (WEBUI_SPEC.md 6.6).
   "files.denied": "You do not have permission to view this server's files.",
   "files.runningNotice":
-    "While the server is running, file edits apply to it immediately. Uploading, downloading, creating folders, renaming, moving, deleting, extracting, pasting and rolling back need the server stopped.",
+    "While the server is running, file edits apply to it immediately. Uploading, downloading, searching, creating folders, renaming, moving, deleting, extracting, pasting and rolling back need it stopped.",
   "files.root": "/",
   "files.loading": "Loading…",
   // A stop holds the server, and the tab has not read this during its run.
