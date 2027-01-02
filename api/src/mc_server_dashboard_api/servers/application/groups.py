@@ -124,6 +124,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
+from mc_server_dashboard_api.servers.domain.group_repository import GroupRepository
 from mc_server_dashboard_api.servers.domain.groups import (
     GroupId,
     GroupKind,
@@ -679,6 +680,39 @@ async def drop_published_group_files(
     if published:
         await uow.groups.clear_unpublished(server_id, published)
         await uow.commit()
+
+
+async def owe_group_files_of_adopted_instance(
+    groups: GroupRepository,
+    server_id: ServerId,
+    read: Iterable[PendingGroupSync] = (),
+) -> None:
+    """Owe again the player files of an instance of ``server_id`` it adopts.
+
+    Run inside the caller's unit of work, by the write of ``running`` that clears
+    the server's ``awaiting_hydrate``: that of a start, placement or re-sent start
+    whose hydrate the Worker refused because it runs the server, or the Worker's
+    ``running`` report. No launch of the store's working set started that
+    instance. It keeps its own working set, and its snapshots publish that set's
+    player files over the store. So two sets of files are owed: those of the marks
+    the caller read (``read``), and every file a group manages, since the launch of
+    another instance may have cleared a mark this one never applied. A file no group
+    manages is left as the game left it. That includes one whose last group was
+    detached or deleted, once the mark that change left is cleared: by its own write
+    at rest, by a Files write of the file, or by the launch of another instance.
+
+    A start that keeps a Worker which may run an instance owes nothing more until
+    then. While the mark stands nothing publishes from that Worker, and a start
+    there that hydrates launches the store's files as the last snapshot published
+    them, with what the game changed in them.
+    """
+
+    attached = await groups.list_groups_for_server(server_id)
+    owed = {mark.kind for mark in read}
+    owed |= {group.kind for group in attached}
+    for kind in GroupKind:
+        if kind in owed:
+            await groups.mark_sync_pending([server_id], kind)
 
 
 @dataclass(frozen=True)

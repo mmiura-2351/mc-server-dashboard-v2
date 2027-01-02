@@ -885,8 +885,11 @@ async def test_an_adopted_instance_owes_every_group_managed_file(
     if attached:
         await _with_op_group_attached(uow, server)
     store = _VersionedFileStore()
+    # Later than the row was last observed, so the write of running lands.
+    later = FakeClock(_NOW + dt.timedelta(minutes=1))
+    use_case = _start(uow, store, _WorkerAlreadyRunningIt(store), clock=later)
 
-    await _adopt(entry, _start(uow, store, _WorkerAlreadyRunningIt(store)), server.id)
+    await _adopt(entry, use_case, server.id)
 
     assert [p.kind for p in await uow.groups.list_sync_pending(server.id)] == owed
 
