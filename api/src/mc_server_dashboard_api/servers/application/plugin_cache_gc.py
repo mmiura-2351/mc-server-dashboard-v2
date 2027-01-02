@@ -9,9 +9,15 @@ safety model.
 blob.
 
 **Safety window.** An install caches the jar before it commits the
-``server_plugin`` row, and in between the blob looks like an orphan. So a blob
-younger than :data:`GC_SAFETY_WINDOW` is never deleted; one hour is far more than
-a normal install needs.
+``server_plugin`` row, and in between the blob looks like an orphan. A pass lists
+the blobs once, at its start, and spares each one whose store time in that listing
+is less than :data:`GC_SAFETY_WINDOW` old; one hour is far more than a normal
+install needs. A blob first stored after the listing is not in the pass. One the
+listing shows older than the window is judged by that time even when an install
+reuses it, or writes it again (``rewrite``), during the pass. Such a blob is kept
+only when its row has committed by the time the pass re-reads the references,
+immediately before its delete. Otherwise it is deleted, even under an install that
+has not committed its row yet.
 
 **Ownership.** The reference model holds only if the bucket belongs to this
 database: in a bucket another database also uses, that database's blobs are named
@@ -52,7 +58,8 @@ from mc_server_dashboard_api.servers.domain.store_ownership import StoreOwnershi
 
 _LOG = logging.getLogger(__name__)
 
-# Never delete a blob younger than this. See module docstring.
+# A pass spares a blob its listing shows stored less than this long ago. See module
+# docstring.
 GC_SAFETY_WINDOW = dt.timedelta(hours=1)
 
 
