@@ -16,6 +16,8 @@ The tests cover:
   it no longer validates;
 - a stop that releases the server from a disconnected Worker leaves its token
   invalid too;
+- so does a release without the final snapshot, also when the database fails
+  just after its COMMIT or the COMMIT's answer is lost;
 - a non-Bedrock server, and a Bedrock-enabled server whose only Geyser copy is disabled,
   dispatch neither.
 
