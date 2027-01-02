@@ -47,6 +47,17 @@ function edit(
   fireEvent.input(box, { inputType });
 }
 
+// Text typed or pasted over the selection, as the browser inserts it.
+function type(box: HTMLTextAreaElement, text: string, inputType: string) {
+  const { value, selectionStart, selectionEnd } = box;
+  edit(
+    box,
+    value.slice(0, selectionStart) + text + value.slice(selectionEnd),
+    selectionStart + text.length,
+    inputType,
+  );
+}
+
 function textBox(): HTMLTextAreaElement {
   return screen.getByRole("textbox", {
     name: t("motd.label"),
@@ -75,6 +86,24 @@ describe("MotdEditor", () => {
     // Type = after the green =: it is green too.
     edit(textBox(), "===", 2);
     expect(onWrite).toHaveBeenLastCalledWith("§a==§c=");
+  });
+
+  it("types the letter after a § typed mid-text where the § went", () => {
+    render(<Harness initial="Hello World" onWrite={() => {}} />);
+    const box = textBox();
+    select(box, 5, 5);
+    type(box, "§", "insertText");
+    type(box, "c", "insertText");
+    expect(box.value).toBe("Helloc World");
+  });
+
+  it("types the letter after §aX pasted mid-text after the X", () => {
+    render(<Harness initial="Hello World" onWrite={() => {}} />);
+    const box = textBox();
+    select(box, 5, 5);
+    type(box, "§aX", "insertFromPaste");
+    type(box, "c", "insertText");
+    expect(box.value).toBe("HelloaXc World");
   });
 
   it("applies an input method's composition when it ends, not its partial text", () => {
