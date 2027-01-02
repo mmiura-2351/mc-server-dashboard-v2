@@ -3,9 +3,10 @@
 Wraps :func:`fake_s3_factory` so a test can pick, per call, where the store stops
 answering — by operation name and by the key the call addresses — and so drive
 the production adapters through an outage at an exact step of a multi-call
-operation. The injected failure is, by default, the type the real object client
-raises for a backend 5xx; a test that sets ``Faults.error`` to
-``ObjectStoreUnreachableError`` gets its transport failure instead.
+operation. The injected failure, and the one a call whose answer is lost raises, is
+by default the type the real object client raises for a backend 5xx; a test that
+sets ``Faults.error`` to ``ObjectStoreUnreachableError`` gets its transport failure
+instead.
 """
 
 from __future__ import annotations
@@ -38,9 +39,10 @@ class Faults:
 
     def __init__(self) -> None:
         self.when: Fault = lambda op, key: False
-        # What a failed call raises: by default the object client's type for a
-        # store that answered with a fault of its own. A test sets another to
-        # model a store that gave no answer, or a cancelled call.
+        # What a failed call, or one whose answer is lost, raises: by default the
+        # object client's type for a store that answered with a fault of its own.
+        # A test sets another to model a store that gave no answer, or a
+        # cancelled call.
         self.error: type[BaseException] = ObjectStoreUnavailableError
         # The calls the store APPLIES and then answers with an outage: a write
         # whose response was lost after it landed.
@@ -85,7 +87,7 @@ class _FaultyClient:
                 raise self._faults.error(f"injected outage: {name}")
             result = await method(*args, **kwargs)
             if self._faults.lose_response(name, key):
-                raise ObjectStoreUnavailableError(f"injected lost response: {name}")
+                raise self._faults.error(f"injected lost response: {name}")
             if name == "get_object" and self._faults.stall_body(str(args[0])):
                 return _stalling(result, self._faults)
             return result

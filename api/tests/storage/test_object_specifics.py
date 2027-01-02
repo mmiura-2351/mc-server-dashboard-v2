@@ -1410,7 +1410,7 @@ async def test_retain_file_version_survives_concurrent_pointer_flip() -> None:
         # Wait for the concurrent publish to complete. With the lock: publish
         # is blocked by the same lock, so this times out and the prefix is
         # intact. Without the lock: publish completes and GCs the
-        # old prefix, so the copy in _capture_version would crash.
+        # old prefix, so the copy retain makes next would crash.
         try:
             await asyncio.wait_for(publish_done.wait(), timeout=1.0)
         except asyncio.TimeoutError:
