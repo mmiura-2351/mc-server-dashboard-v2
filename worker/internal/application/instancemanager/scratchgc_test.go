@@ -242,7 +242,7 @@ func TestFinalSnapshotAnsweredByAPageKeepsTheScratch(t *testing.T) {
 
 			res := m.Handle(context.Background(), snapshot)
 			if res.Success || res.ErrorCode != session.CommandErrorTransferFailed {
-				t.Fatalf("final snapshot = %+v, want TRANSFER_FAILED", res)
+				t.Errorf("final snapshot = %+v, want TRANSFER_FAILED", res)
 			}
 			if _, err := os.Stat(filepath.Join(dir, "level.dat")); err != nil {
 				t.Fatalf("the scratch is gone after a final snapshot the API never published: %v", err)
