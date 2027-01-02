@@ -9,7 +9,9 @@ the communities and resource packs its keys name, a few sampled per namespace,
 are all rows of this database; one holding only JARs and plugin blobs is if the
 database has rows that name stored objects. Before every destructive pass the
 marker is read again, and the pass is refused unless the marker names this
-installation. The operator's claim writes a marker whatever the store holds, but
+installation. Once a marker names this installation, the database records that it
+has had a marked store, and from then on the startup claim leaves a store without a
+marker unclaimed. The operator's claim writes a marker whatever the store holds, but
 never replaces one.
 
 The same rules hold on both backends: a marker object in the bucket, and a marker
@@ -183,16 +185,20 @@ async def _assert_refused(
     return error
 
 
-async def test_an_empty_store_is_claimed_without_asking_the_database(
+async def test_a_fresh_database_claims_an_empty_store_and_records_it(
     backend: _Backend,
 ) -> None:
-    # A fresh deployment: nothing in the store can be another database's.
+    # A fresh deployment: nothing in the store can be another database's, so no
+    # row is asked about.
     ownership = backend.make()
+    database = FakeStoreDatabase()
 
-    await ownership.claim(_OURS, database=_UNASKED)
+    await ownership.claim(_OURS, database=database)
 
     assert _named(backend.read()) == str(_OURS)
     assert await ownership.refusal() is None
+    assert database.asked == []
+    assert database.marked
 
 
 async def test_a_store_of_this_databases_community_is_claimed(
