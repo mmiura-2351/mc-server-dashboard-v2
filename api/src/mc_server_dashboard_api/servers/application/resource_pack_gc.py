@@ -7,7 +7,7 @@ writes so a failure leaves an unserved blob rather than a row whose blob is gone
 store outage there leaves the blob. ``UploadResourcePack`` stores the blob before
 it commits the row, so a failed commit, or an upload the store completed but could
 not acknowledge, leaves the blob with no row. The plugin-cache GC has the same
-structure and safety model.
+structure and safety model, and also re-reads a blob's store time before its delete.
 
 **Reference model.** A stored blob is live iff a ``resource_packs`` row carries
 the pack id it is stored under. Every upload mints a fresh id, so a blob under an

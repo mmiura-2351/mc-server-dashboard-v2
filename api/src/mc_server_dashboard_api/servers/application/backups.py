@@ -1216,6 +1216,12 @@ async def _reconcile_plugins(
        holds none, and a held port is freed when no Geyser is left. A server that keeps
        Geyser keeps its port. The port commits with the rows.
 
+    Steps 2 and 3 write each jar they store into the plugin cache even when the cache
+    already holds its blob, which restarts the blob's store time for the plugin-cache
+    GC. Once the rows have committed, each blob they stored is checked, and one the GC
+    took in between is stored again from its jar. One that cannot be leaves its rows
+    naming no blob, as a failed store in step 3 does.
+
     A ghost whose ingestion fails is logged and skipped, and a jar whose manifest cannot
     be read, a ghost or a shifted one, leaves its row with empty manifest fields (the
     restore must not fail for a bad jar). A listed jar gone by its read (the typed miss)
@@ -1289,6 +1295,8 @@ async def _reconcile_plugins(
         matched = set(jar_of.values())
 
         changed = False
+        # The blobs stored below, each with the jar it was read from.
+        stored: dict[str, str] = {}
 
         # 1. Drop orphans: DB rows whose file is gone.  Client-only plugins (side ==
         #    "client") are excluded: they have no working-set file, so they cannot be
@@ -1319,7 +1327,7 @@ async def _reconcile_plugins(
                 # statement would fail with a PendingRollbackError naming an innocent
                 # jar.
                 async with uow.savepoint():
-                    await _ingest_ghost(
+                    sha256 = await _ingest_ghost(
                         uow=uow,
                         cache=cache,
                         clock=clock,
@@ -1335,6 +1343,8 @@ async def _reconcile_plugins(
                     "plugin reconcile: failed to ingest %s; skipping", jar_path
                 )
                 continue
+            if sha256 is not None:
+                stored[sha256] = jar_path
             changed = True
 
         # 3. Update shifted records: file exists but checksum changed.
@@ -1360,7 +1370,10 @@ async def _reconcile_plugins(
                 continue
             if cache is not None:
                 try:
-                    plugin.sha256 = await ingest_into_cache(cache, jar_bytes)
+                    plugin.sha256 = await ingest_into_cache(
+                        cache, jar_bytes, rewrite=True
+                    )
+                    stored[plugin.sha256] = disk_path
                 except Exception:  # noqa: BLE001
                     # The row's blob is the old jar's, which a later write from the
                     # cache would put over the restored one. The row names no blob
@@ -1453,6 +1466,18 @@ async def _reconcile_plugins(
             await lock.ensure_held()
             await uow.commit()
 
+    if cache is not None and stored:
+        await _store_again_if_gone(
+            lock,
+            uow=uow,
+            file_store=file_store,
+            cache=cache,
+            clock=clock,
+            community_id=community_id,
+            server_id=server_id,
+            stored=stored,
+        )
+
     client_jars: list[str] = []
     for plugin, jar_path in client_rows:
         if (
@@ -1480,6 +1505,59 @@ async def _reconcile_plugins(
             )
         except ServerFileNotFoundError:
             pass
+
+
+async def _store_again_if_gone(
+    lock: HeldLifecycleLock,
+    *,
+    uow: UnitOfWork,
+    file_store: FileStore,
+    cache: PluginCacheStore,
+    clock: Clock | None,
+    community_id: CommunityId,
+    server_id: ServerId,
+    stored: dict[str, str],
+) -> None:
+    """Store again each blob of ``stored`` that the cache no longer holds.
+
+    A committed row keeps its blob from the plugin-cache GC, which re-reads the rows
+    before each delete, but a pass that made that read, and the one of the blob's
+    store time, before the reconcile wrote the blob can still delete it. So each blob
+    the reconcile stored is checked once its rows have committed, and a gone one is
+    stored again from the jar it was read from. One that cannot be leaves its rows
+    naming no blob, as a failed store before the commit does, so a later restore
+    stores the jar again.
+    """
+
+    lost: set[str] = set()
+    for sha256, jar_path in stored.items():
+        if await _holds_blob(cache, sha256):
+            continue
+        try:
+            jar_bytes = await file_store.read_file(
+                community_id=community_id, server_id=server_id, rel_path=jar_path
+            )
+            await ingest_into_cache(cache, jar_bytes)
+        except Exception:  # noqa: BLE001
+            _LOG.warning(
+                "plugin reconcile: the plugin cache lost the blob of %s and could "
+                "not store it again; its row is left for the next restore",
+                jar_path,
+                exc_info=True,
+                extra={"server_id": str(server_id.value)},
+            )
+            lost.add(sha256)
+    if not lost:
+        return
+    await lock.ensure_held()
+    async with uow:
+        for plugin in await uow.plugins.list_for_server(server_id):
+            if plugin.sha256 in lost:
+                plugin.sha256 = None
+                if clock is not None:
+                    plugin.updated_at = clock.now()
+                await uow.plugins.update(plugin)
+        await uow.commit()
 
 
 async def _holds_blob(cache: PluginCacheStore, sha256: str) -> bool:
@@ -1532,8 +1610,8 @@ async def _ingest_ghost(
     content_dir: str,
     jar_path: str,
     jar_bytes: bytes,
-) -> None:
-    """Create a new plugin row for a ghost file on disk.
+) -> str | None:
+    """Create a new plugin row for a ghost file on disk; return the blob it stored.
 
     The user did not type the file's name, so it gets the catalog's treatment: each
     character the upload rule refuses is replaced with ``_``, and a name the plugin
@@ -1563,7 +1641,7 @@ async def _ingest_ghost(
 
     sha256: str | None = None
     if cache is not None:
-        sha256 = await ingest_into_cache(cache, jar_bytes)
+        sha256 = await ingest_into_cache(cache, jar_bytes, rewrite=True)
 
     ts = clock.now() if clock is not None else dt.datetime.now(dt.timezone.utc)
 
@@ -1620,6 +1698,7 @@ async def _ingest_ghost(
         manifest_parser=manifest.parser,
     )
     await uow.plugins.add(plugin)
+    return sha256
 
 
 def _restored_side(declared: PluginSide, *, was_client: bool) -> PluginSide:
