@@ -1034,9 +1034,19 @@ says it: it names the Worker whose snapshot published the current generation
 read once the launch that named its Worker succeeded. A start, before it reads
 the files it owes and before it writes the store, drops each record whose Worker
 published the store's current generation above the record's: that snapshot took
-a set that holds the file, so the store holds it (#6368). A write at rest since
-names the API as the publisher, so the record stays, and the next launch writes
-the file again.
+a set packed after the launch, which holds the file, so the store holds it
+(#6368). A write at rest since names the API as the publisher, so the record
+stays, and the next launch writes the file again.
+
+A snapshot of the running server takes no reservation on the Worker, so one
+that packed the set before a restart wrote the file can publish after the
+restart's answer, above the record's generation, with the older copy. Its answer
+takes the generation off each record that names its Worker and that it did not
+clear, since those were made while it ran; no start drops such a record until a
+launch names its Worker again. Such a snapshot whose answer is lost, or that
+answers a failure after its upload committed, leaves the generation, and a start
+on a set that does not hold the file then drops the record and launches the
+store's older copy.
 
 Pushing live changes to a running server via the Worker (EditFile + RCON reload)
 is deferred: not implemented.
@@ -1113,7 +1123,7 @@ row names.
 | `kind` | text | `op` / `whitelist` (CHECK enum) |
 | `token` | uuid | replaced every time a launch records the row again; a snapshot of the running server clears the row only while it still holds the token read before the snapshot was dispatched, and only if the row named the snapshot's Worker then. The stop's final snapshot, when it publishes, clears every row of the server that names its Worker. An at-rest write of the file while no group of its kind is attached clears the row, and so does a start that finds the store's current generation published by the row's Worker above its `generation`, only while the row still holds the token read |
 | `worker_id` | uuid, nullable | the Worker whose working set holds the file; a successful launch names its Worker for each row it read, only while the row still holds the token it read, and a hydrate sets it null for every row of the server. A hydrate that failed before it replaced the set puts back what it set null, with `generation`. No FK, as `server.assigned_worker_id` |
-| `generation` | bigint, nullable | the store's working-set generation read once the launch that named `worker_id` succeeded; null with no `worker_id`, or when the store could not be read, and then no start drops the row |
+| `generation` | bigint, nullable | the store's working-set generation read once the launch that named `worker_id` succeeded; null with no `worker_id`, when the store could not be read, or once a snapshot of the running server published while the launch ran, and then no start drops the row |
 
 Primary key: composite `(server_id, kind)`.
 

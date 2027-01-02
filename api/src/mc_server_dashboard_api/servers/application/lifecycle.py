@@ -742,10 +742,10 @@ async def _generation_after_launch(
 ) -> int | None:
     """The store's generation once a launch succeeded, for the records it names.
 
-    A publish from the launch's Worker above it took the working set that launch
-    left (:meth:`UnpublishedGroupFile.published_in`). ``None`` when Storage could
-    not be read: a start then never drops those records from the stamp, and only
-    a snapshot whose answer is recorded clears them.
+    A publish from the launch's Worker above it took a working set packed after
+    that launch (:meth:`UnpublishedGroupFile.published_in`). ``None`` when Storage
+    could not be read: a start then never drops those records from the stamp, and
+    only a snapshot whose answer is recorded clears them.
     """
 
     try:

@@ -649,9 +649,10 @@ async def drop_published_group_files(
     set that published while nobody recorded its answer leaves the record: the
     answer was lost, or it reached a release that found the row released already,
     or a retry that found the working set gone. The store's stamp still says it. A
-    publish from the holder above the record's generation took a set that holds the
-    file, so the store holds it, and carrying the file would write the group list
-    over what the game changed since (:meth:`UnpublishedGroupFile.published_in`).
+    publish from the holder above the record's generation took a set packed after
+    the launch that named it, which holds the file, so the store holds it, and
+    carrying the file would write the group list over what the game changed since
+    (:meth:`UnpublishedGroupFile.published_in`).
     The stamp is read only for a record that names a holder and a generation. The
     clear is token-guarded, as every clear is.
     """
