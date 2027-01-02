@@ -1136,9 +1136,10 @@ class FileStore(abc.ABC):
         Captures the previous content into ``versions/`` (Section 5) *before*
         overwriting, then writes atomically (Section 4.4) so a concurrent read never
         sees a torn file, nor a listing the write's bytes under any name but the
-        target's. A captured version records ``origin`` when one is given. Content
-        equal to the newest version is not captured again: that version takes
-        ``origin`` in place of its own, as the content this write replaces.
+        target's. A captured version records ``origin`` when one is given. When the
+        file's last edit failed before it changed anything, this capture replaces
+        the version that edit captured, so repeating a failed edit adds no version
+        (Section 5).
 
         With ``keep_version=False`` nothing is captured: a managed plugin jar is
         large, and no rollback can restore one (Section 5).
@@ -1166,9 +1167,9 @@ class FileStore(abc.ABC):
         Captures the current content into ``versions/`` (Section 5) *before*
         removing the file, so a delete is reversible the same way an edit is
         (rollback restores the captured version). The version records ``origin``
-        when one is given. Content equal to the newest version is not captured
-        again, and ``keep_version=False`` captures nothing, as on
-        :meth:`write_file`. Raises
+        when one is given. It replaces the version of a last edit that failed
+        before it changed anything, and ``keep_version=False`` captures nothing,
+        as on :meth:`write_file`. Raises
         :class:`~.errors.NotFoundError` for a missing path so a no-op delete is
         not silently reported as a success.
 
@@ -1365,7 +1366,7 @@ class FileVersionStore(abc.ABC):
 
         Capture the file's current authoritative content into ``versions/``
         (Section 5) the same way :meth:`FileStore.write_file` does on overwrite,
-        and as there **skip the capture when those bytes equal the newest retained
+        but **skip the capture when those bytes equal the newest retained
         version** (compared by size, then content hash, so two large identical
         blobs are not held in memory at once). This is the retain-only-if-changed
         primitive a running-server edit's authoritative snapshot uses

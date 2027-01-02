@@ -659,17 +659,18 @@ async def _history(rig: _Rig) -> list[tuple[bytes, VersionOrigin | None]]:
     "backend",
     [
         "object",
-        # 75 fsyncs on the fs backend, at 10 s each plus 30 s.
-        pytest.param("fs", marks=pytest.mark.timeout(75 * 10 + 30)),
+        # 81 fsyncs on the fs backend, at 10 s each plus 30 s.
+        pytest.param("fs", marks=pytest.mark.timeout(81 * 10 + 30)),
     ],
 )
 async def test_failed_edits_before_the_one_that_lands_cost_what_one_edit_costs(
     backend: str, edit: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Each failed attempt keeps the file as a version, then fails at the bump with
-    nothing changed. A repeat finds the file equal to that version and keeps no second
-    copy, so the edit that lands leaves the ring a single edit leaves: the replaced
-    content once, then every version before it but the oldest."""
+    nothing changed. A repeat finds that version still pending and equal to the file,
+    and keeps its own copy in its place, so the edit that lands leaves the ring a single
+    edit leaves: the replaced content once, then every version before it but the
+    oldest."""
 
     rig, _ = await _with_a_full_ring(tmp_path if backend == "fs" else None)
     replaced = await rig.read("server.properties")
@@ -697,8 +698,8 @@ async def test_failed_edits_before_the_one_that_lands_cost_what_one_edit_costs(
     "backend",
     [
         "object",
-        # 81 fsyncs on the fs backend, at 10 s each plus 30 s.
-        pytest.param("fs", marks=pytest.mark.timeout(81 * 10 + 30)),
+        # 85 fsyncs on the fs backend, at 10 s each plus 30 s.
+        pytest.param("fs", marks=pytest.mark.timeout(85 * 10 + 30)),
     ],
 )
 async def test_the_version_kept_past_failed_edits_names_the_edit_that_landed(

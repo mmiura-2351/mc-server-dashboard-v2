@@ -494,6 +494,10 @@ class ObjectStorage(Storage):
         self._max_backup_entries = max_backup_entries
         self._seam = failure_seam or FailureSeam()
         self._temp_dir_reclaimed = False
+        # The version each file's last edit kept, while that edit has not landed
+        # (Section 5), keyed by the file's ring. Read and written under the
+        # server lock. In memory, like that lock: a restart forgets every entry.
+        self._pending_versions: dict[str, str] = {}
         self._leases: dict[str, int] = {}
         # Active-staging handles: the ``incoming/<transfer>/`` prefix of each
         # in-flight transfer is held here for the life of its handle (begin ->
@@ -2447,12 +2451,15 @@ class ObjectStorage(Storage):
                     client, snapshot_prefix, sub.rpartition("/")[0], rel_path
                 )
                 # Capture the prior version BEFORE overwriting (Section 4.4/5).
+                versions = self._versions_prefix(community_id, server_id, rel_path)
                 replaces = await client.head_object(key) is not None
                 captured = replaces and keep_version
                 if captured:
                     await self._keep_prior_version(
                         client, community_id, server_id, rel_path, key, origin
                     )
+                else:
+                    self._pending_versions.pop(versions, None)
                 self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
                 # Bump the generation on this authoritative edit: an
                 # in-place write replaces the published world just like a
@@ -2469,6 +2476,8 @@ class ObjectStorage(Storage):
                 if not replaces:
                     await _forget_removed_folder(client, key)
                 await _put_file(client, key, data)
+                # Landed: the version it kept records a change that happened.
+                self._pending_versions.pop(versions, None)
                 self._seam.reach(PublishPhase.AFTER_FILE_TEMP_WRITE)
                 await client.put_object(
                     self._pointer_key(community_id, server_id),
@@ -2547,7 +2556,9 @@ class ObjectStorage(Storage):
                     client, community_id, server_id
                 )
                 key = _key(snapshot_prefix, sub)
+                versions = self._versions_prefix(community_id, server_id, rel_path)
                 if await client.head_object(key) is None:
+                    self._pending_versions.pop(versions, None)
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
                 # Capture the content BEFORE removing it (Section 5), so a delete is
                 # reversible by rollback exactly like an overwrite is.
@@ -2555,6 +2566,8 @@ class ObjectStorage(Storage):
                     await self._keep_prior_version(
                         client, community_id, server_id, rel_path, key, origin
                     )
+                else:
+                    self._pending_versions.pop(versions, None)
                 self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
                 # Authoritative edit -> bump the generation, before the
                 # mutation.
@@ -2564,6 +2577,8 @@ class ObjectStorage(Storage):
                     API_EDIT_PUBLISHER,
                 )
                 await client.delete_object(key)
+                # Landed: the version it kept records a change that happened.
+                self._pending_versions.pop(versions, None)
                 # Re-write the pointer so the published state stays named explicitly,
                 # mirroring write_file's post-mutation pointer rewrite (Section 4.4).
                 await client.put_object(
@@ -2768,30 +2783,37 @@ class ObjectStorage(Storage):
         source_key: str,
         origin: VersionOrigin | None,
     ) -> None:
-        """Keep ``source_key`` as the file's newest version before an edit changes
-        it (Section 5).
+        """Capture ``source_key`` as the file's newest version before an edit
+        changes it, marked pending until that edit lands (Section 5).
 
-        Content equal to the newest version is not copied again, as at the
-        retain: an edit that failed before it changed anything left that copy,
-        and a copy on each repeat would push distinct versions out of the bounded
-        ring. That version is then the content this edit replaces, so it takes
-        ``origin`` in place of the origin it has, or keeps none when none is
-        given. Written before the edit changes anything, as a capture's origin
-        is, so a failure here fails the edit.
+        A pending version that is still the newest, with the file still equal to
+        it, was kept by an edit that failed before it changed anything, and
+        records no change. It is removed before this capture, so repeating a
+        failed edit adds no version to the bounded ring, and the edit that lands
+        has its own id, and so date, and origin. Every other version records a
+        change that landed, and stays.
         """
 
         versions = self._versions_prefix(community_id, server_id, rel_path)
-        newest = await self._matches_newest_version(client, versions, source_key)
-        if newest is None:
-            await self._capture_version(
-                client, community_id, server_id, rel_path, source_key, origin
-            )
-        elif origin is not None:
+        pending = self._pending_versions.pop(versions, None)
+        if (
+            pending is not None
+            and await self._matches_newest_version(client, versions, source_key)
+            == versions + pending
+        ):
+            # The origin first, so a fault between the two leaves no sidecar
+            # without its version (Section 5).
+            await client.delete_object(versions + pending + VERSION_ORIGIN_SUFFIX)
+            await client.delete_object(versions + pending)
+        version_id = await self._capture_version(
+            client, community_id, server_id, rel_path, source_key, None
+        )
+        self._pending_versions[versions] = version_id
+        if origin is not None:
             await client.put_object(
-                newest + VERSION_ORIGIN_SUFFIX, encode_version_origin(origin)
+                versions + version_id + VERSION_ORIGIN_SUFFIX,
+                encode_version_origin(origin),
             )
-        else:
-            await client.delete_object(newest + VERSION_ORIGIN_SUFFIX)
 
     @staticmethod
     def _ring_members(objs: list[S3Object], versions_prefix: str) -> list[S3Object]:

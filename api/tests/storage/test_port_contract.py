@@ -3586,8 +3586,8 @@ _LEAVING_THE_FILE_AS_ITS_NEWEST_VERSION: dict[
 }
 
 
-# 20 fsyncs on the fs backend, at 10 s each plus 30 s.
-@pytest.mark.timeout(20 * 10 + 30)
+# 25 fsyncs on the fs backend, at 10 s each plus 30 s.
+@pytest.mark.timeout(25 * 10 + 30)
 @pytest.mark.parametrize(
     "next_origin",
     [VersionOrigin(uuid.uuid4(), "file:write"), None],
@@ -3720,8 +3720,8 @@ async def test_a_file_named_like_a_sidecar_does_not_stop_the_prune(
     )
 
 
-# 40 fsyncs on the fs backend, at 10 s each plus 30 s.
-@pytest.mark.timeout(40 * 10 + 30)
+# 42 fsyncs on the fs backend, at 10 s each plus 30 s.
+@pytest.mark.timeout(42 * 10 + 30)
 @pytest.mark.parametrize(
     "namesake", ["{}", "{}.meta", "{}/x"], ids=["version", "sidecar", "below-version"]
 )
@@ -3731,8 +3731,7 @@ async def test_a_file_named_after_a_retained_version_keeps_its_own_ring(
     # After ``cfg`` is deleted, a file at ``cfg/<id>``, at
     # ``cfg/<id>.meta`` or below ``cfg/<id>``, where ``<id>`` is a version
     # ``cfg`` retains with its origin, is written, retained and deleted with a
-    # history of its own, and ``cfg``'s history stays as it was. The delete
-    # finds ``b"b"`` already retained and gives that version its origin.
+    # history of its own, and ``cfg``'s history stays as it was.
     community, server = new_scope()
     origin = VersionOrigin(actor_id=uuid.uuid4(), operation="file:write")
     await harness.publish(community, server, {"cfg": b"v0"})
@@ -3756,7 +3755,7 @@ async def test_a_file_named_after_a_retained_version_keeps_its_own_ring(
             version.origin,
         )
         for version in listed
-    ] == [(b"b", origin), (b"a", origin)]
+    ] == [(b"b", origin), (b"b", None), (b"a", origin)]
 
 
 async def test_retain_file_version_dedups_repeated_identical_snapshots(
@@ -3815,8 +3814,8 @@ async def test_retain_file_version_retains_again_when_content_changes(
     )
 
 
-# 20 fsyncs on the fs backend, at 10 s each plus 30 s.
-@pytest.mark.timeout(20 * 10 + 30)
+# 22 fsyncs on the fs backend, at 10 s each plus 30 s.
+@pytest.mark.timeout(22 * 10 + 30)
 async def test_retain_file_version_does_not_evict_distinct_at_rest_versions(
     backend: str, tmp_path: Path
 ) -> None:
@@ -3829,13 +3828,12 @@ async def test_retain_file_version_does_not_evict_distinct_at_rest_versions(
     # Publish, then snapshot once so the newest retained version equals current/.
     await harness.publish(community, server, {"cfg": b"frozen"})
     await harness.storage.retain_file_version(community, server, RelPath("cfg"))
-    # Two distinct at-rest edits: the first finds b"frozen" already retained, the
-    # second retains b"v1", so the ring holds b"v1" and b"frozen", and current/ is
-    # b"v2".
+    # Two distinct at-rest edits add two more versions; the ring now holds three
+    # distinct versions (b"frozen", b"v1", b"v2"), and current/ is b"v2".
     await harness.storage.write_file(community, server, RelPath("cfg"), b"v1")
     await harness.storage.write_file(community, server, RelPath("cfg"), b"v2")
     before = await harness.storage.list_file_versions(community, server, RelPath("cfg"))
-    assert len(before) == 2
+    assert len(before) == 3
     # The newest retained version (b"v1", retained before the b"v2" overwrite)
     # differs from current/ (b"v2"), so the first running snapshot legitimately
     # retains b"v2" once; arrange the equal case so all 20 snapshots dedup.
