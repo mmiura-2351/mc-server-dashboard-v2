@@ -936,6 +936,11 @@ class RestoreBackup:
         file (:func:`~.plugins.settle_owed_changes`), which a restore's steps end too.
         Nothing for a server that is not quiescent. A step that fails raises, and what
         is owed stays so.
+
+        The steps read the working set. While ``ownership`` refuses (STORAGE.md
+        Section 4.3), nothing tells whether the store holds this server's working set,
+        and an absent ``mods/`` there would read as no mods. So then none runs and
+        :class:`BackupStorageUnavailableError` is raised.
         """
 
         async with self.lifecycle_lock.hold(server_id) as lock:
@@ -943,6 +948,15 @@ class RestoreBackup:
                 server = await load_server(self.uow, community_id, server_id)
             if not server.is_quiescent():
                 return
+            refusal = await self.ownership.refusal()
+            if refusal is not None:
+                _LOG.warning(
+                    "the steps an interrupted restore or plugin change left were not "
+                    "run, with nothing changed, since %s",
+                    refusal,
+                    extra={"server_id": str(server_id.value)},
+                )
+                raise BackupStorageUnavailableError(str(server_id.value))
             if not server.restore_incomplete:
                 await self._settle_plugins(lock, community_id, server)
                 return

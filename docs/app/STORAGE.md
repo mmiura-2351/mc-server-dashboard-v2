@@ -1593,7 +1593,11 @@ deletes nothing and logs an ERROR on every pass, naming the marker and both
 installation ids. Everything
 else continues: serving, uploads, publishes, backups, and restores that find
 their archive. A server delete, and a restore that finds no archive, refuse with
-503 (Section 7.3). Readiness (`/readyz`) is
+503 (Section 7.3). The steps an interrupted restore or plugin change left
+(DATABASE.md, `restore_incomplete`), which rewrite the plugin rows from what the
+working set holds, refuse too: they change nothing, the pass at the API's start
+leaves them owed, and a start, an export, a settings edit or a plugin change that
+needs them answers `503 seed_failed` (issue #6424). Readiness (`/readyz`) is
 not affected either, because the data path still works; a refused pass only
 stops reclaiming space and orphaned staging, which the ERROR reports. A marker
 removed while the API runs is written again only by the claim command: the API
