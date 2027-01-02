@@ -1850,8 +1850,9 @@ MC Dashboard`).
   published the backup and then failed or skipped a follow-up step, so its
   message says the backup was restored and asks the user to retry the restore.
   A restore answering 503 `publish_unknown` (the store could not confirm whether
-  it published, #3564) says the backup may have been restored and asks the user
-  to retry. A restore answering 500 `working_set_corrupt` (the backup's world
+  it published, #3564, whether or not a step after it then failed on a store or
+  database outage, #6437) says the backup may have been restored and asks the
+  user to retry. A restore answering 500 `working_set_corrupt` (the backup's world
   is damaged; the API marked it `quarantined`) says the backup was not
   restored because it is damaged, reads the list again, and turns the open
   dialog to the force-acknowledge `?force=true` restore (#4547). A restore
