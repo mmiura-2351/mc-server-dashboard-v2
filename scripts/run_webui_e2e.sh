@@ -4,7 +4,8 @@
 # Brings up the real stack the suite needs and runs Playwright against it:
 #   1. a Postgres (a throwaway Docker container, unless MCD_E2E_REUSE_DB points
 #      at an already-running database via MCD_E2E_DATABASE_URL),
-#   2. the API (alembic upgrade head, then uvicorn) with the control plane off
+#   2. the API (alembic upgrade head, on a reused database the store claim, then
+#      uvicorn) with the control plane off
 #      (no worker in CI — servers park unassigned/stopped, which the suite
 #      asserts),
 #   3. the bootstrap platform admin (register the first user over HTTP; the API
@@ -132,6 +133,15 @@ for _ in $(seq 1 10); do
   sleep 2
 done
 [ -n "$migrated" ] || { echo "migration failed" >&2; exit 1; }
+
+# A reused database may have recorded a marked store in an earlier run, and then
+# its API never claims this run's new, empty fs root by itself (STORAGE.md
+# Section 4.3): every server delete would answer 503. The claim command claims
+# it for this database.
+if [ "${MCD_E2E_REUSE_DB:-}" = "1" ]; then
+  echo "==> claiming the new store for the reused database"
+  (cd api && uv run python -m mc_server_dashboard_api.store_claim_cli)
+fi
 
 echo "==> booting the API on $API_URL"
 setsid bash -c "cd api && exec uv run uvicorn mc_server_dashboard_api.app:create_app \

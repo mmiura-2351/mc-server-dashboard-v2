@@ -2482,12 +2482,13 @@ export const en = {
     "Freed {bytes} by deleting {count} unused {count:JAR|JARs}. {failed} could not be deleted; the next run tries {failed:it|them} again.",
   // 409 store_not_owned. One reason covers four refusals: the API never claimed
   // the store, or its owner marker cannot be read back, names no installation,
-  // or names another one. The API's detail shown under this says which. The
-  // steps are STORAGE.md Section 4.3's way to settle a refusal, with their
-  // preconditions (this database should own the store, and no other uses it)
-  // and what the claim then lets the GCs delete.
+  // or names another one. The API's detail shown under this says which. A
+  // storage that is missing is brought back first: claiming its stand-in would
+  // take the missing files for gone. The steps are STORAGE.md Section 4.3's way
+  // to settle a refusal, with their preconditions (this database should own the
+  // store, and no other uses it) and what the claim then lets the GCs delete.
   "admin.versions.gcStoreNotOwned":
-    "Nothing was deleted: the API could not confirm that the storage belongs to this dashboard's database.\nThe steps below let the API's clean-ups delete every file in the storage that this database does not list. Take them only if this database should own the storage and no other dashboard uses it.\nStop every API that uses the storage, delete mcsd-owner.json from it if there is one, and start this API again.\nIf it still refuses, run python -m mc_server_dashboard_api.store_claim_cli and restart the API.",
+    "Nothing was deleted: the API could not confirm that the storage belongs to this dashboard's database.\nIf the storage is missing, such as a mount that is absent or a wrong path or bucket, bring it back and restart the API.\nThe steps below let the API's clean-ups delete every file in the storage that this database does not list. Take them only if this database should own the storage and no other dashboard uses it.\nStop every other API that uses the storage, and delete mcsd-owner.json from it if there is one.\nThen run python -m mc_server_dashboard_api.store_claim_cli and restart this API.",
   // Communities (WEBUI_SPEC.md 6.12).
   "admin.communities.subtitle":
     "All communities on the platform. Provisioning is admin-only; self-service creation is not supported.",

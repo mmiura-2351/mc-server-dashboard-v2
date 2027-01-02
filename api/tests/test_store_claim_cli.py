@@ -3,14 +3,15 @@
 At startup the API leaves an unmarked store that already holds objects unclaimed
 when no row of its database names a stored object. The command claims such a
 store for this database: it writes the owner marker naming this installation,
-whatever the store holds, and deletes nothing. It never replaces a marker,
+whatever the store holds, records in the database that its store carries its
+marker, and deletes nothing. It never replaces a marker,
 whichever installation that marker names. It exits 0 when it claimed the store, 1
 when it refused, and 2, with one line and no traceback, when the configuration,
 the database or the store failed. It logs through the app's handler.
 
 These run ``main`` over the config-selected store the API builds (object, over
 the in-memory S3 stub, and fs), with the real marker in place of the app suite's
-stand-in and the database's installation id fixed.
+stand-in, the database's installation id fixed and its record stubbed.
 """
 
 from __future__ import annotations
@@ -62,6 +63,16 @@ async def _ours(_session_factory: object) -> uuid.UUID:
     return _OURS
 
 
+class _Installation:
+    """The installation row's record that its store carries its marker."""
+
+    def __init__(self) -> None:
+        self.store_marked = False
+
+    async def record_store_marked(self, _session_factory: object) -> None:
+        self.store_marked = True
+
+
 @dataclass
 class _Store:
     """The configured store: its marker, and one object a GC would reclaim."""
@@ -69,6 +80,7 @@ class _Store:
     read: Callable[[], bytes | None]
     seed: Callable[[bytes], object]
     held: Callable[[], bool]
+    installation: _Installation
 
 
 @pytest.fixture(params=["object", "fs"])
@@ -76,6 +88,10 @@ def store(
     request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> _Store:
     monkeypatch.setattr(store_claim_cli, "read_installation_id", _ours)
+    installation = _Installation()
+    monkeypatch.setattr(
+        store_claim_cli, "record_store_marked", installation.record_store_marked
+    )
     if request.param == "object":
         backing = FakeS3Store()
         monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "object")
@@ -97,6 +113,7 @@ def store(
             read=lambda: backing.objects.get(OWNER_MARKER),
             seed=lambda body: backing.objects.__setitem__(OWNER_MARKER, body),
             held=lambda: orphan in backing.objects,
+            installation=installation,
         )
     monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "fs")
     monkeypatch.setenv("MCD_API_STORAGE__FS__ROOT", str(tmp_path))
@@ -112,6 +129,7 @@ def store(
         read=lambda: marker.read_bytes() if marker.exists() else None,
         seed=marker.write_bytes,
         held=jar.exists,
+        installation=installation,
     )
 
 
@@ -123,6 +141,7 @@ def test_the_command_claims_an_unmarked_store_holding_objects(
     body = store.read()
     assert body is not None
     assert json.loads(body)["installation_id"] == str(_OURS)
+    assert store.installation.store_marked
     assert store.held()
     assert "restart the API" in capsys.readouterr().out
 
@@ -215,6 +234,9 @@ def test_the_command_leaves_a_crashed_claims_temp_file(
 ) -> None:
     # The command deletes nothing, not even debris a startup claim would remove.
     monkeypatch.setattr(store_claim_cli, "read_installation_id", _ours)
+    monkeypatch.setattr(
+        store_claim_cli, "record_store_marked", _Installation().record_store_marked
+    )
     monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "fs")
     monkeypatch.setenv("MCD_API_STORAGE__FS__ROOT", str(tmp_path))
     monkeypatch.setattr(
