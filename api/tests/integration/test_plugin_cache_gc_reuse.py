@@ -1,14 +1,16 @@
-"""The plugin-cache GC against a restore or a side change that reuses a cached blob.
+"""The plugin-cache GC against a producer that reuses a cached blob.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
 otherwise (TESTING.md Section 5). The GC reads the rows through its own session, so
 only a real database shows which rows it can see before the producer commits.
 
-Both producers store a jar in the cache before they commit the row that names it, and
-the cache already holds that blob as an old orphan. The GC pass makes every read it
-makes before a delete, then reaches the delete; the producer stores the jar; the GC
-deletes it; the producer commits. The store hooks fix that order with events, each
-wait bounded, and no sleep.
+Every producer stores a jar in the cache before it commits the row that names it, and
+the cache already holds that blob as an old orphan. For a restore and a side change,
+the GC pass makes every read it makes before a delete, then reaches the delete; the
+producer stores the jar; the GC deletes it; the producer commits. The store hooks fix
+that order with events, each wait bounded, and no sleep. For an upload, a catalog
+install and a catalog update, a whole GC pass runs between the producer's store and
+its commit.
 """
 
 from __future__ import annotations
@@ -38,20 +40,28 @@ from mc_server_dashboard_api.servers.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as ServersUnitOfWork,
 )
 from mc_server_dashboard_api.servers.application.backups import _reconcile_plugins
+from mc_server_dashboard_api.servers.application.catalog import (
+    InstallFromCatalog,
+    UpdatePlugin,
+)
 from mc_server_dashboard_api.servers.application.plugin_cache_gc import (
     GC_SAFETY_WINDOW,
     RunPluginCacheGc,
 )
-from mc_server_dashboard_api.servers.application.plugins import SetPluginSide
+from mc_server_dashboard_api.servers.application.plugins import (
+    InstallPlugin,
+    SetPluginSide,
+)
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     NullHeldLifecycleLock,
 )
-from mc_server_dashboard_api.servers.domain.plugin import ServerPlugin
+from mc_server_dashboard_api.servers.domain.plugin import PluginSource, ServerPlugin
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 from mc_server_dashboard_api.storage.adapters.object_store import S3ClientFactory
 from tests.integration.races import SETTLE_TIMEOUT
 from tests.integration.test_backup_plugin_reconcile import _plugin, _seed_server
-from tests.servers.fakes import FakeFileStore
+from tests.servers.fakes import FakeCatalogProvider, FakeFileStore
+from tests.servers.test_catalog import _project, _version
 from tests.storage.fake_s3 import FakeS3Client, FakeS3Store
 from tests.store_ownership import FakeStoreOwnership
 
@@ -234,3 +244,102 @@ async def test_a_gc_pass_during_a_side_change_to_client_keeps_the_jar(
     )
 
     assert _key(jar) in bucket.objects or "mods/a.jar" in file_store.files
+
+
+class _PassAfterStore(ObjectPluginCacheStore):
+    """The producer's store: right after its first put, a whole GC pass runs, before
+    the producer goes on to commit its row."""
+
+    def __init__(self, factory: S3ClientFactory, engine: AsyncEngine) -> None:
+        super().__init__(factory)
+        self._gc = RunPluginCacheGc(
+            cache=ObjectPluginCacheStore(factory),
+            references=PluginCacheReferences(
+                uow=ServersUnitOfWork(create_session_factory(engine))
+            ),
+            clock=SystemClock(),
+            ownership=FakeStoreOwnership(),
+            resume_point=ResumePoint(),
+        )
+        self.passes = 0
+
+    async def put(
+        self, sha256: str, stream: AsyncIterator[bytes], *, rewrite: bool = False
+    ) -> None:
+        await super().put(sha256, stream, rewrite=rewrite)
+        if self.passes == 0:
+            self.passes += 1
+            await self._gc()
+
+
+@pytest.mark.parametrize("producer", ["upload", "catalog install", "catalog update"])
+async def test_a_gc_pass_between_an_install_s_store_and_its_commit_keeps_the_jar(
+    engine: AsyncEngine, producer: str
+) -> None:
+    # The cache holds the jar as an old orphan: a mod removed over an hour ago is
+    # installed again, or a mod is updated back to an earlier version. No row names
+    # the jar, so the catalog downloads it rather than reading it from the cache.
+    server = await _seed_server(engine, "fabric")
+    jar = _jar("reinstalled")
+    bucket = FakeS3Store()
+    _cache_as_old_orphan(bucket, jar)
+    uow = ServersUnitOfWork(create_session_factory(engine))
+    file_store = FakeFileStore()
+    cache = _PassAfterStore(_factory(bucket), engine)
+    catalog = FakeCatalogProvider()
+    version, _ = _version(version_id="ver-1", filename="m-1.jar", file_content=jar)
+    catalog.seed_project(_project(), [version])
+    catalog.seed_file(version.files[0].url, jar)
+
+    if producer == "upload":
+        await InstallPlugin(
+            uow=uow, file_store=file_store, cache=cache, clock=SystemClock()
+        )(
+            community_id=server.community_id,
+            server_id=server.id,
+            filename="m.jar",
+            display_name="m",
+            content=io.BytesIO(jar),
+        )
+    elif producer == "catalog install":
+        await InstallFromCatalog(
+            uow=uow,
+            catalog=catalog,
+            file_store=file_store,
+            cache=cache,
+            clock=SystemClock(),
+        )(
+            community_id=server.community_id,
+            server_id=server.id,
+            project_id="proj-1",
+            version_id="ver-1",
+        )
+    else:
+        newer = _jar("newer")
+        bucket.objects[_key(newer)] = newer
+        installed = _plugin(server.id, "mods/m-2.jar", "m-2.jar")
+        installed.source = PluginSource.MODRINTH
+        installed.source_project_id = "proj-1"
+        installed.source_version_id = "ver-2"
+        installed.sha256 = hashlib.sha256(newer).hexdigest()
+        installed.checksum_sha512 = hashlib.sha512(newer).hexdigest()
+        async with ServersUnitOfWork(create_session_factory(engine)) as seed:
+            await seed.plugins.add(installed)
+            await seed.commit()
+        await UpdatePlugin(
+            uow=uow,
+            catalog=catalog,
+            file_store=file_store,
+            cache=cache,
+            clock=SystemClock(),
+        )(
+            community_id=server.community_id,
+            server_id=server.id,
+            plugin_id=installed.id,
+            version_id="ver-1",
+        )
+
+    assert cache.passes == 1
+    [row] = await _rows(engine, server.id)
+    assert row.sha256 == hashlib.sha256(jar).hexdigest()
+    assert _key(jar) in bucket.objects
