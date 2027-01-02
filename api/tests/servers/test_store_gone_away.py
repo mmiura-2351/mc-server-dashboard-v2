@@ -7,6 +7,10 @@ sound backup ``UNREADABLE``, and the delete would drop the rows of a server whos
 world and archives are still in the store. Both ask the store owner marker first
 (STORAGE.md Section 4.3), and answer 503 while it does not name this database.
 
+An API that starts while the store is away does not claim the stand-in, empty or
+holding an upload accepted meanwhile, once its database has had a marked store: so a
+server delete still answers 503 after the restart.
+
 Each test runs the real use case, through its route where the answer is pinned,
 over the real servers seam, a real :class:`FsStorage` or :class:`ObjectStorage` and
 the real owner marker, claimed by an installation at the start. The store goes away
@@ -57,6 +61,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.adapters.ownership import (
+    OWNER_MARKER,
     FsStoreOwnership,
     ObjectStoreOwnership,
 )
@@ -81,13 +86,20 @@ _WORLD = {"world/level.dat": b"day 1"}
 
 @dataclass
 class _Store:
-    """One backend's store, its claimed owner marker, and a way to take it away."""
+    """One backend's store, its claimed owner marker, and a way to take it away.
+
+    ``restart`` is the owner marker as a new API process sees it, before its claim;
+    ``marked`` says whether the store holds a marker.
+    """
 
     storage: Storage
     ownership: FsStoreOwnership | ObjectStoreOwnership
     away: Callable[[], None]
     back: Callable[[], None]
     has_final: Callable[[CommunityId, ServerId], bool]
+    restart: Callable[[], FsStoreOwnership | ObjectStoreOwnership]
+    marked: Callable[[], bool]
+    installation: uuid.UUID
 
 
 def _fs(tmp_path: Path) -> _Store:
@@ -108,7 +120,16 @@ def _fs(tmp_path: Path) -> _Store:
         servers = root / "communities" / str(community.value) / "servers"
         return (servers / str(server.value) / "final.tar.gz").is_file()
 
-    return _Store(FsStorage(root), FsStoreOwnership(root), away, back, has_final)
+    return _Store(
+        FsStorage(root),
+        FsStoreOwnership(root),
+        away,
+        back,
+        has_final,
+        lambda: FsStoreOwnership(root),
+        (root / OWNER_MARKER).exists,
+        uuid.uuid4(),
+    )
 
 
 def _object(_tmp_path: Path) -> _Store:
@@ -133,6 +154,9 @@ def _object(_tmp_path: Path) -> _Store:
         away,
         back,
         has_final,
+        lambda: ObjectStoreOwnership(factory, bucket="mcsd"),
+        lambda: OWNER_MARKER in s3.objects,
+        uuid.uuid4(),
     )
 
 
@@ -141,7 +165,7 @@ def store(request: pytest.FixtureRequest, tmp_path: Path) -> _Store:
     make: Callable[[Path], _Store] = request.param
     made = make(tmp_path)
     # The store is empty, so the API's startup claim writes the marker.
-    asyncio.run(made.ownership.claim(uuid.uuid4(), database=FakeStoreDatabase()))
+    asyncio.run(made.ownership.claim(made.installation, database=FakeStoreDatabase()))
     return made
 
 
@@ -310,3 +334,49 @@ async def test_a_server_that_never_published_deletes_in_its_own_store(
     assert not store.has_final(server.community_id, server.id)
     [stored] = await backup_store.list_stored_servers()
     assert stored.kept == KeptArchive(None)
+
+
+# Each fs publish fsyncs, at 10 s each plus 30 s.
+@pytest.mark.timeout(6 * 10 + 30)
+@pytest.mark.parametrize("written", [False, True], ids=["empty", "written"])
+def test_a_start_while_the_store_is_away_claims_nothing_and_a_delete_is_503(
+    store: _Store, written: bool
+) -> None:
+    server = _server()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    asyncio.run(publish(store.storage, *_scope(server), _WORLD))  # type: ignore[arg-type]
+    store.away()
+    if written:
+        # An upload accepted while the store was away lands in the stand-in, under
+        # a community that is a row of this database.
+        asyncio.run(
+            publish(store.storage, *_scope(server), {"world/new.txt": b"2"})  # type: ignore[arg-type]
+        )
+    # The API restarts. Its database has had a marked store.
+    restarted = store.restart()
+    asyncio.run(
+        restarted.claim(
+            store.installation,
+            database=FakeStoreDatabase(
+                rows=True, communities=[server.community_id.value], marked=True
+            ),
+        )
+    )
+
+    assert not store.marked()
+    app = server_endpoints._app(
+        member=True,
+        allow=True,
+        delete=DeleteServer(
+            uow=uow,
+            backup_store=StorageBackupStoreAdapter(storage=store.storage),
+            ownership=StorageStoreOwnership(restarted),
+        ),
+    )
+    resp = server_endpoints._client(app).delete(
+        f"/api/communities/{server.community_id.value}/servers/{server.id.value}"
+    )
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+    assert server.id in uow.servers.by_id

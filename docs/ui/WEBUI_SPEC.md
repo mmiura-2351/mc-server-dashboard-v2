@@ -2217,7 +2217,8 @@ MC Dashboard`).
   delete some JARs names their count in an error toast; a `409
   store_not_owned` says nothing was deleted and gives the steps of
   [`STORAGE.md`](../app/STORAGE.md) Section 4.3, with the API's `detail` under
-  it (#3887). Before the first step it says what they lead to, the API's
+  it (#3887). It first says to bring back a storage that is missing and
+  restart the API. Before the first step it says what they lead to, the API's
   clean-ups deleting every file in the storage that the database does not
   list, and that they are only for a storage this database should own and
   no other dashboard uses (#5979).
