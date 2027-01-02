@@ -2579,6 +2579,54 @@ describe("ServerFilesTab search", () => {
     await screen.findByText(t("files.search.emptyTruncated"));
   });
 
+  // The API searches the stored copy, so only a server at rest.
+  it("disables search with the stop reason while the server is not at rest (#6429)", async () => {
+    routeGet({
+      detail: server({ observed_state: "running", desired_state: "running" }),
+      list: listing([]),
+    });
+    renderPage();
+    await openFiles();
+    await screen.findByText(t("files.empty"));
+
+    fireEvent.change(screen.getByLabelText(t("files.search.label")), {
+      target: { value: "level" },
+    });
+
+    const button = screen.getByRole("button", {
+      name: t("files.search.submit"),
+    });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("title", t("files.error.notStopped"));
+  });
+
+  // The gate reads the cached state, so a start can race past it. The refusal
+  // then names the stop, with no "try again" beside it.
+  it("names only the stop when a search is refused server_unsettled (#6429)", async () => {
+    routeGet({ detail: server(), list: listing([]) });
+    mockApi.post.mockRejectedValue(
+      new ApiError(409, { reason: "server_unsettled" }),
+    );
+    renderPage();
+    await openFiles();
+    await screen.findByText(t("files.empty"));
+
+    fireEvent.change(screen.getByLabelText(t("files.search.label")), {
+      target: { value: "level" },
+    });
+    const button = screen.getByRole("button", {
+      name: t("files.search.submit"),
+    });
+    fireEvent.click(button);
+
+    expect(
+      await screen.findByText(t("files.error.notStopped")),
+    ).toBeInTheDocument();
+    // Settled: the search is no longer pending.
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(screen.queryByText(t("files.search.error"))).toBeNull();
+  });
+
   // A narrower query shows more only when the results were cut. The file limit can
   // end a search that already holds as many results as it asked for.
   it.each([
@@ -3943,6 +3991,7 @@ describe("ServerFilesTab running notice", () => {
   it.each([
     ["uploading", /\buploading\b/i, /アップロード/],
     ["downloading", /\bdownloading\b/i, /ダウンロード/],
+    ["searching", /\bsearching\b/i, /検索/],
     ["creating folders", /\bcreating folders\b/i, /フォルダの作成/],
     ["renaming", /\brenaming\b/i, /名前の変更/],
     ["moving", /\bmoving\b/i, /移動/],

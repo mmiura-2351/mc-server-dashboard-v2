@@ -1478,7 +1478,23 @@ root on the object backend, or a file at `<root>/` on fs and remote-fs. It holds
 a GC or sweep lists. At startup, before the startup sweep, the API claims its
 store:
 
-- **No marker:** the API writes one naming its installation only on evidence
+- **No marker, and this database has had a marked store:** the API does not
+  claim the store, empty or not. The database records the first time its store
+  carried its marker (`installation.store_marked_at`, DATABASE.md Section 1.1):
+  when this claim finds or writes a marker naming its installation, or when the
+  claim command writes one. A store without a marker is then not the store the
+  database had, and may stand in for one that is away: an fs root whose mount is
+  absent, or a wrong path or bucket. Such a store is empty, or holds what was
+  uploaded while the store was away, under ids that are rows of this database, so
+  the sample below would claim it, and every check against the store that is
+  missing would then pass. The API logs one ERROR that names the store, says to
+  bring the store back and restart, and names the claim command below. Every
+  destructive pass and every server delete refuses as unclaimed. Only the claim
+  command claims the store.
+- **No marker, and this database has never had a marked store** (a fresh
+  database, or one upgraded from a version before the record, before its first
+  start that finds its own marker): the API writes one naming its installation
+  only on evidence
   that the store is this database's (issue #3886). Claiming another database's
   store would make every one of its objects an orphan. The evidence comes from a
   sample of the namespaces a GC or sweep lists, and the store is claimed if:
@@ -1524,13 +1540,15 @@ store:
   Without that evidence the API does not claim the store. It logs one ERROR that
   names the store, the ids or the rule that failed and the claim command below,
   and every destructive pass refuses as unclaimed.
-- **A marker naming this installation:** the store is this database's.
+- **A marker naming this installation:** the store is this database's. The
+  database records that it has had a marked store, if it had not yet.
 - **A marker naming another installation, or none it can read:** the store is
   not this database's. The API logs an ERROR at startup and keeps the marker.
 
-The sample and the database's answers are taken only at startup, and only when
-the store has no marker. The claim reads the database and writes the store, so
-the API fails to start if either is unreachable.
+The database's record is read only at startup and only when the store has no
+marker, and the sample and the database's answers are taken only when the record
+is not set. The claim reads and writes the database and the store, so the API
+fails to start if either is unreachable.
 
 **The claim command.** An operator claims a store the API left unclaimed with
 
@@ -1542,7 +1560,8 @@ docker compose exec api python -m mc_server_dashboard_api.store_claim_cli
 compose; it reads the same `MCD_API_*` settings as the API). It writes the marker
 naming this database's installation, whatever the store holds, so run it only
 for the database that owns the store: the API's GCs then reclaim every object in
-it that no row of this database names. It refuses when a marker already exists,
+it that no row of this database names. Once it has claimed the store, it records
+that this database has had a marked store. It refuses when a marker already exists,
 whichever installation it names, and it deletes nothing. On a store without
 conditional writes it reads the marker back and reports it when another
 claimant's write landed last. It exits 0 when it claimed the store, 1 when it
@@ -1555,7 +1574,14 @@ servers), or a resource pack that has no row. A pack has no row when its upload
 completed while the response was lost, or when it was deleted and the
 resource-pack GC has not reclaimed it yet; that GC does not run while the store
 is unclaimed. The third case is a database with no server and no resource pack
-while the store still holds pooled JARs.
+while the store still holds pooled JARs. A database that has had a marked store
+needs it whenever its store has no marker: after a deliberate move to another
+store or backend, or when the store was lost for good. When the API refused a
+store for that reason, check first that the configured store is the right one,
+with its mount present and the right path or bucket. Run on a stand-in for a
+store that is away, the command makes the stand-in the store every check passes
+on, and server deletes and the dangling-row repair then take the missing store's
+files for gone.
 
 Before **every** pass, each destructive GC and sweep reads the marker again. It
 runs only if the marker names this installation. This covers the storage sweep
@@ -1567,14 +1593,19 @@ deletes nothing and logs an ERROR on every pass, naming the marker and both
 installation ids. Everything
 else continues: serving, uploads, publishes, backups, and restores that find
 their archive. A server delete, and a restore that finds no archive, refuse with
-503 (Section 7.3). Readiness (`/readyz`) is
+503 (Section 7.3). The steps an interrupted restore or plugin change left
+(DATABASE.md, `restore_incomplete`), which rewrite the plugin rows from what the
+working set holds, refuse too: they change nothing, the pass at the API's start
+leaves them owed, and a start, an export, a settings edit or a plugin change that
+needs them answers `503 seed_failed` (issue #6424). Readiness (`/readyz`) is
 not affected either, because the data path still works; a refused pass only
 stops reclaiming space and orphaned staging, which the ERROR reports. A marker
-removed while the API runs is not written again until the next start or the
-claim command, and the passes refuse until a marker names this installation
-again; an API that claimed the store at startup then resumes at its next pass.
-An API that left the store unclaimed at startup keeps refusing until it
-restarts. The backup retention prune does not diff the store against the
+removed while the API runs is written again only by the claim command: the API
+claimed the store at startup, so its database has had a marked store, and a
+restart does not claim it. The passes refuse until a marker names this
+installation again; an API that claimed the store at startup then resumes at its
+next pass. An API that left the store unclaimed at startup keeps refusing until
+it restarts. The backup retention prune does not diff the store against the
 database and is not gated: it removes the archives of rows this database holds,
 by their ids.
 
@@ -1604,14 +1635,17 @@ Cases the marker does not cover:
   must therefore never be pointed at the live store. A dump taken before
   `0045_installation` is the opposite case: upgrading it mints a new id, which
   the existing marker does not name, so its passes refuse until the reset below.
-- **The claim of an unmarked store rests on a sample**: at the first start
-  after the upgrade that introduced the marker, and again after the marker is
-  deleted or lost. The API sees up to three communities and three resource packs
+- **The claim of an unmarked store rests on a sample**, for a database that has
+  never had a marked store: a fresh one, or one upgraded from a version before
+  the marker or before the record, at its first start. The API sees up to three
+  communities and three resource packs
   (issue #3886), not every object. A stack with a database of its own claims
   another database's unmarked store when every id the claim samples is one of
   its own: its uploads to that store sort lowest and fill the sample, or the
   store holds only JARs and plugin blobs and its database has a server or a
-  resource pack. A clone carries the live ids, so it matches them. The API that
+  resource pack. A clone carries the live ids, so it matches them, unless it also
+  carries the live database's record of a marked store, which stops its start
+  from claiming any unmarked store. The API that
   claims becomes the owner: its startup sweep runs at once, and its GCs run on
   their intervals against every object its database does not name, which on a
   live store is the live data. The live API's passes refuse, but that does not
@@ -1620,12 +1654,21 @@ Cases the marker does not cover:
 - **The owner is not the only writer.** The marker stops a foreign API's GCs, not
   its writes, and not the owner's GCs: the owner reclaims a foreign API's uploads
   as orphans.
+- **The store is away at the first start after the upgrade that brought the
+  record.** The record is written at the first start that finds the
+  installation's own marker. An upgraded database whose store is away at that
+  start, as behind an absent mount, has no record yet, so its API claims an empty
+  stand-in, or one holding only uploads of its own communities, and every check
+  then passes against the stand-in.
 
-To hand a store to another database, or to settle a refusal: stop every API that
-uses the store, delete `mcsd-owner.json`, and start the API whose database should
-own it. It claims the store at startup if the sample shows it to be its own;
-otherwise run the claim command above and restart it. Its next passes reclaim
-everything in the store that its database does not name. A downgrade of
+To hand a store to another database, or to settle a refusal: stop every other
+API that uses the store, but keep the API whose database should own it running,
+since `docker compose exec` runs the claim command in its container. Start it if
+it is stopped: it serves while it refuses the store. Delete `mcsd-owner.json`,
+run the claim command above, and restart that API. Its next passes reclaim
+everything in the store that its database does not name. A start alone, without
+the claim command, claims the store only for a database that has never had a
+marked store, and only if the sample shows the store to be its own. A downgrade of
 migration `0045_installation` followed by an upgrade mints a new installation
 id, which the marker no longer names, and so does upgrading a dump taken before
 it; the passes then refuse until this reset.
@@ -3023,6 +3066,23 @@ socket read, not a whole transfer, so a multi-GB stream (chunked at 8 MiB) is
 unaffected while a genuinely stalled read is still capped; retries use botocore's
 `standard` mode (capped exponential backoff, broader retryable-error set).
 
+The body of an upload request, a PutObject or an UploadPart, has a bound of its
+own. botocore sends one with `Expect: 100-continue`. aiohttp, the HTTP client
+under aiobotocore, starts its read timeout only once the whole body is written,
+and has no write timeout, so by itself it waits with no bound on a store that
+goes silent before its `100 Continue` or stops reading the body. An attempt of
+an upload request therefore fails once `connect_timeout_seconds +
+read_timeout_seconds`, 70 s at the defaults, pass without a chunk of its body
+moving: from the start of the attempt to the first chunk, and from each chunk to
+the next. aiohttp reports a chunk before it writes it, once the previous one has
+left for the socket. A store that reads slowly but steadily is not cut; it must
+take one chunk in that time. With the pinned libraries, a 16 MiB PutObject went
+out in chunks of 256 KiB over HTTP and of 1 MiB over HTTPS, where botocore sends
+the body `aws-chunked`. An attempt that runs out fails as a read timeout, which
+is retried like any other; when the attempts run out, the caller gets the store
+outage. Once the whole body is written, the read timeout bounds the wait for the
+answer, as for any other request.
+
 **At-rest integrity sweep limitation.** The at-rest **structural**
 fsck of a published snapshot (`check_current_health`, Section 3.1) does not
 inspect the stored regions on the object backend.
@@ -3231,7 +3291,9 @@ restore. The sweep therefore runs only while the owner marker (Section 4.3) name
 this database's installation. It checks the marker before the pass and again
 before a missing archive marks its backup, so a store that goes away mid-pass
 stops it. Either way it exits 2. A store the API did not claim (Section 4.3) is
-refused too, until it is claimed.
+refused too, until it is claimed. Once the database has had a marked store, an
+API that starts while the store is away does not claim the stand-in (Section
+4.3), so the check still holds after a restart.
 
 **A restore and a server delete check it too** (issue #6407). Neither may take
 a missing object for a fact while the store may be gone. A restore that finds
@@ -3249,7 +3311,9 @@ no verdict either. Both go on once the store is back: the backup restores, and a
 delete packs the world. A store this API process did not claim at startup is
 refused in the same way, so until it is claimed and the API restarted, every
 server delete answers 503, and so does the restore of a backup whose archive is
-really gone.
+really gone. That includes an API that started while the store was away, once
+its database has had a marked store (Section 4.3): both keep answering 503 until
+the store is back and the API restarted.
 
 **Dangling-row repair.** The sweep marks a row with no archive `unreadable` but
 never deletes it. `integrity_sweep_cli --delete-dangling` is the repair (issue
@@ -3823,7 +3887,14 @@ accepts that unpadded tail and applies a
 **byte-precise** per-chunk bound (`offset*4096 + 4 + length <= size`): a trailing
 chunk whose declared length overruns the real EOF is still corrupt, an entry
 pointing at/past EOF is `sector_out_of_bounds`, a severed prefix is a short-read
-`truncated_chunk`. Alignment is retained as a signal only for the
+`truncated_chunk`. A chunk's declared length must also fit the sectors its
+location entry lists (`length <= sector_count*4096 - 4`): a length that runs past
+them is a torn header, `truncated_chunk`. A sector count of 255 is exempt.
+Forge for Minecraft 1.12.2-1.14.4 saves a chunk of more than 255 sectors with the
+count capped at 255 and the real length in the chunk's length field, so at 255
+only the EOF bound applies. The rule judges each entry alone and never compares
+entries, so a torn length at count 255 that still ends inside the file passes.
+Alignment is retained as a signal only for the
 **sub-header-size** case (a non-zero size below the two 4096-byte header sectors is
 a torn save, reported `not_4096_aligned`). A 0-byte file is an empty container
 (healthy).

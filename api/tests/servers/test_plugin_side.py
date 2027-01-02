@@ -8,6 +8,7 @@ client modpack list + zip download.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import hashlib
 import io
@@ -17,6 +18,9 @@ import zipfile
 
 import pytest
 
+from mc_server_dashboard_api.servers.adapters.plugin_cache_store import (
+    ObjectPluginCacheStore,
+)
 from mc_server_dashboard_api.servers.application.catalog import InstallFromCatalog
 from mc_server_dashboard_api.servers.application.client_modpack import (
     DownloadClientModpack,
@@ -38,6 +42,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ContentDirProtectedError,
     InvalidPluginSideError,
     PluginAlreadyExistsError,
+    PluginCacheStorageUnavailableError,
     PluginNotFoundError,
     ServerFilesUnsettledError,
 )
@@ -62,6 +67,7 @@ from tests.servers.fakes import (
     FakePluginCacheStore,
     FakeUnitOfWork,
 )
+from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 
 _NOW = dt.datetime(2026, 6, 15, 12, 0, 0, tzinfo=dt.timezone.utc)
 _COMMUNITY = CommunityId(uuid.uuid4())
@@ -385,6 +391,53 @@ async def test_set_side_to_client_keeps_a_jar_the_cache_does_not_hold() -> None:
             side=side,
         )
         assert fs.files == files
+
+
+@pytest.mark.parametrize("damaged", [True, False], ids=["breaks-off", "intact"])
+async def test_set_side_to_client_removes_the_jar_only_over_a_whole_cached_copy(
+    damaged: bool,
+) -> None:
+    # A cached blob whose reads break off after the first chunk is no copy of the
+    # jar, so the working-set file stays unless the cache is written whole again.
+    uow = FakeUnitOfWork()
+    server = _server()
+    uow.servers.seed(server)
+    content = b"the-jar-bytes" * 64
+    sha256 = hashlib.sha256(content).hexdigest()
+    store = FakeS3Store()
+    store.objects[f"plugin-cache/{sha256}"] = content
+    if damaged:
+        store.read_aborts[f"plugin-cache/{sha256}"] = [16] * 100
+    cache = ObjectPluginCacheStore(fake_s3_factory(store))
+    plugin = _plugin(
+        server_id=server.id,
+        side="both",
+        rel_path="mods/both.jar",
+        filename="both.jar",
+        sha256=sha256,
+    )
+    uow.plugins.seed(plugin)
+    fs = FakeFileStore()
+    fs.files["mods/both.jar"] = content
+    uc = SetPluginSide(uow=uow, file_store=fs, cache=cache, clock=FakeClock(_NOW))
+
+    with contextlib.suppress(PluginCacheStorageUnavailableError):
+        await uc(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            plugin_id=plugin.id,
+            side="client",
+        )
+
+    async def cached() -> bytes | None:
+        with contextlib.suppress(PluginCacheStorageUnavailableError):
+            return b"".join([chunk async for chunk in cache.open(sha256)])
+        return None
+
+    if damaged:
+        assert content in (fs.files.get("mods/both.jar"), await cached())
+    else:
+        assert "mods/both.jar" not in fs.files
 
 
 async def test_set_side_server_to_both_keeps_working_set() -> None:

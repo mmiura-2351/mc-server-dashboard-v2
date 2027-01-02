@@ -1,15 +1,17 @@
 """Admin command to claim the store for this database.
 
-At startup the API claims a store without an owner marker only on evidence that
-the store is its database's: an empty store, ids in its keys that are rows of the
-database, or, for a store of JARs and plugin blobs only, a database that is not a
-fresh one. Otherwise the store may be another database's, so the API leaves it
-unclaimed, and every GC and destructive sweep refuses (STORAGE.md Section 4.3).
-This command is the operator's claim of such a store: it writes the marker naming
-this database's installation id. It refuses when a marker already exists,
-whichever installation it names, and it never deletes anything. Restart the API
-afterwards: an API that left its store unclaimed at startup claims it only at its
-next start.
+At startup the API claims a store without an owner marker only while its database
+has never had a store that carried its marker, and only on evidence that the store
+is its database's: an empty store, ids in its keys that are rows of the database,
+or, for a store of JARs and plugin blobs only, a database that is not a fresh one.
+Otherwise the store may be another database's, or stand in for one that is away,
+so the API leaves it unclaimed, and every GC, destructive sweep and server delete
+refuses (STORAGE.md Section 4.3). This command is the operator's claim of such a
+store: it writes the marker naming this database's installation id, and records in
+the database that its store carries its marker. It refuses when a marker already
+exists, whichever installation it names, and it never deletes anything. Restart
+the API afterwards: an API that left its store unclaimed at startup claims it only
+at its next start.
 
 The API's GCs then reclaim every object in the store that no row of this database
 names, so run it only for the database that owns the store.
@@ -45,7 +47,10 @@ from mc_server_dashboard_api.core.adapters.database import (
     create_engine,
     create_session_factory,
 )
-from mc_server_dashboard_api.core.adapters.installation import read_installation_id
+from mc_server_dashboard_api.core.adapters.installation import (
+    read_installation_id,
+    record_store_marked,
+)
 from mc_server_dashboard_api.logging import configure_logging
 from mc_server_dashboard_api.storage.adapters.ownership import CLAIM_COMMAND
 
@@ -62,11 +67,15 @@ async def run(settings: Settings) -> str | None:
         statement_timeout=settings.database.statement_timeout_seconds,
     )
     try:
-        installation_id = await read_installation_id(create_session_factory(engine))
+        session_factory = create_session_factory(engine)
+        installation_id = await read_installation_id(session_factory)
+        _storage, ownership = _build_storage(settings)
+        refusal = await ownership.claim_explicitly(installation_id)
+        if refusal is None:
+            await record_store_marked(session_factory)
+        return refusal
     finally:
         await engine.dispose()
-    _storage, ownership = _build_storage(settings)
-    return await ownership.claim_explicitly(installation_id)
 
 
 def main(argv: list[str]) -> int:

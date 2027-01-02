@@ -15,6 +15,7 @@ reconciled against the restored working set:
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import errno
 import hashlib
@@ -35,6 +36,9 @@ from mc_server_dashboard_api.servers.adapters.backup_store import (
 )
 from mc_server_dashboard_api.servers.adapters.file_store import (
     StorageFileStoreAdapter,
+)
+from mc_server_dashboard_api.servers.adapters.plugin_cache_store import (
+    ObjectPluginCacheStore,
 )
 from mc_server_dashboard_api.servers.application import backups as backups_module
 from mc_server_dashboard_api.servers.application.backups import RestoreBackup
@@ -60,6 +64,7 @@ from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     BackupCorruptError,
     BackupRestoreIncompleteError,
+    PluginCacheBlobNotFoundError,
     PluginCacheStorageUnavailableError,
     PluginReconcileIncompleteError,
     ServerFileNotFoundError,
@@ -72,6 +77,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSource,
     ServerPlugin,
 )
+from mc_server_dashboard_api.servers.domain.plugin_cache_store import PluginCacheStore
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -183,7 +189,7 @@ def _make_restore(
     uow: FakeUnitOfWork,
     archive: FakeBackupArchiveStore,
     file_store: FileStore | None = None,
-    cache: FakePluginCacheStore | None = None,
+    cache: PluginCacheStore | None = None,
     clock: FakeClock | None = None,
 ) -> RestoreBackup:
     return RestoreBackup(
@@ -411,6 +417,51 @@ async def test_restore_takes_a_client_only_rows_jar_out_of_the_working_set(
     )(community_id=_COMMUNITY, server_id=server.id, plugin_id=row.id, side="server")
 
     assert mods() == {server_path: jar_bytes}
+
+
+@pytest.mark.parametrize("damaged", [True, False], ids=["breaks-off", "intact"])
+async def test_restore_takes_a_client_only_jar_out_only_over_a_whole_cached_copy(
+    damaged: bool,
+) -> None:
+    # A cached blob whose reads break off after the first chunk is no copy of the
+    # jar, so the jar the restore put in the working set stays there.
+    server = _server()
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    jar_bytes = _fabric_jar("clientmod", environment="client")
+    sha256 = hashlib.sha256(jar_bytes).hexdigest()
+    seeded = _plugin(
+        server_id=server.id,
+        rel_path="mods/client.jar",
+        filename="client.jar",
+        checksum_sha512=hashlib.sha512(jar_bytes).hexdigest(),
+        sha256=sha256,
+    )
+    seeded.side = "client"
+    plugins.seed(seeded)
+    store = FakeS3Store()
+    store.objects[f"plugin-cache/{sha256}"] = jar_bytes
+    if damaged:
+        store.read_aborts[f"plugin-cache/{sha256}"] = [16] * 100
+    cache = ObjectPluginCacheStore(fake_s3_factory(store))
+    file_store = FakeFileStore()
+    # The fake archive store publishes nothing, so the jar is put here.
+    file_store.files["mods/client.jar"] = jar_bytes
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    await _make_restore(uow, archive, file_store=file_store, cache=cache)(
+        community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
+    )
+
+    async def cached() -> bytes | None:
+        with contextlib.suppress(PluginCacheStorageUnavailableError):
+            return b"".join([chunk async for chunk in cache.open(sha256)])
+        return None
+
+    if damaged:
+        assert jar_bytes in (file_store.files.get("mods/client.jar"), await cached())
+    else:
+        assert "mods/client.jar" not in file_store.files
 
 
 @pytest.mark.parametrize(
@@ -855,7 +906,8 @@ async def test_a_shifted_jar_the_cache_cannot_store_leaves_no_stale_blob() -> No
 
 
 class _BlippingCache(FakePluginCacheStore):
-    """A plugin cache whose first ``open`` and second ``put`` fail as an outage does."""
+    """A plugin cache whose first ``open`` misses, as after a GC pass took the blob,
+    and whose second ``put`` fails as an outage does."""
 
     async def put(
         self, sha256: str, stream: AsyncIterator[bytes], *, rewrite: bool = False
@@ -871,7 +923,7 @@ class _BlippingCache(FakePluginCacheStore):
         self.opens.append(sha256)
 
         async def _gen() -> AsyncIterator[bytes]:
-            raise PluginCacheStorageUnavailableError(sha256)
+            raise PluginCacheBlobNotFoundError(sha256)
             yield b""
 
         return _gen()
@@ -879,8 +931,8 @@ class _BlippingCache(FakePluginCacheStore):
 
 async def test_a_client_only_jar_the_cache_could_not_store_again_stays() -> None:
     # The backup holds another jar for a client-only row. The cache stores it, then
-    # fails the check after the commit and the store again, so the row names no blob;
-    # the cache answers again before the client-only jar is judged.
+    # misses it at the check after the commit and fails the store again, so the row
+    # names no blob; the cache answers again before the client-only jar is judged.
     server = _server()
     repo, backups, backup, archive = _seed_restore_fixture(server)
     plugins = FakePluginRepository()
@@ -910,6 +962,55 @@ async def test_a_client_only_jar_the_cache_could_not_store_again_stays() -> None
     assert file_store.files.get("mods/hud.jar") == new_jar or (
         row.sha256 is not None and row.sha256 in cache.blobs
     )
+
+
+class _CacheDownFromItsFirstOpen(FakePluginCacheStore):
+    """A plugin cache that fails every call as an outage does, from its first open."""
+
+    down = False
+
+    async def put(
+        self, sha256: str, stream: AsyncIterator[bytes], *, rewrite: bool = False
+    ) -> None:
+        if self.down:
+            self.puts.append(sha256)
+            raise PluginCacheStorageUnavailableError(sha256)
+        await super().put(sha256, stream, rewrite=rewrite)
+
+    def open(self, sha256: str) -> AsyncIterator[bytes]:
+        self.opens.append(sha256)
+        self.down = True
+
+        async def _gen() -> AsyncIterator[bytes]:
+            raise PluginCacheStorageUnavailableError(sha256)
+            yield b""
+
+        return _gen()
+
+
+async def test_a_cache_outage_at_the_check_after_the_commit_keeps_every_blob() -> None:
+    # The restore stores two jars, and the cache goes down before the check after the
+    # commit. An outage says nothing about a blob: no row loses the blob it names, no
+    # jar is stored again, and the check stops at its first refused call.
+    server = _server()
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    file_store = FakeFileStore()
+    # The fake archive store publishes nothing, so the jars are put here.
+    file_store.files["mods/a.jar"] = _minimal_jar(b"a")
+    file_store.files["mods/b.jar"] = _minimal_jar(b"b")
+    cache = _CacheDownFromItsFirstOpen()
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    await _make_restore(uow, archive, file_store=file_store, cache=cache)(
+        community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
+    )
+
+    rows = await plugins.list_for_server(server.id)
+    assert len(rows) == 2
+    assert {row.sha256 for row in rows} == set(cache.blobs)
+    assert len(cache.opens) == 1
+    assert len(cache.puts) == 2
 
 
 @pytest.mark.parametrize("jar", ["ghost", "shifted"])

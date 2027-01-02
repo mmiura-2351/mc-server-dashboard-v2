@@ -860,6 +860,37 @@ def test_forced_corrupt_restore_failing_after_publication_records_force_restore(
     assert recorder.events[0].target_type == ops.TARGET_BACKUP
 
 
+@pytest.mark.parametrize(
+    "cause",
+    [
+        WorkingSetSeedFailedError("x"),
+        PluginReconcileIncompleteError("x"),
+        PortRangeExhaustedError("x"),
+        PortAlreadyTakenError("uq_server_bedrock_port"),
+        RuntimeError("unmapped"),
+    ],
+    ids=["seed", "plugins", "port range", "port taken", "unmapped"],
+)
+def test_a_failure_after_an_unconfirmed_publish_answers_publish_unknown(
+    cause: Exception,
+) -> None:
+    # The store could not confirm its flip, so the backup may not be live: no step
+    # that fails after it may answer with a reason that says it was restored.
+    use_case = _FakeUseCase(
+        error=BackupRestoreIncompleteError(
+            "x", cause=cause, forced_corrupt_count=0, publication_unknown=True
+        )
+    )
+    recorder = RecordingAuditRecorder()
+    app = _app(member=True, allow=True, restore=use_case, recorder=recorder)
+    client = enter_client(TestClient(app, raise_server_exceptions=False))  # type: ignore[arg-type]
+    resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), f"/{uuid.uuid4()}/restore"))
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "publish_unknown"
+    assert [e.operation for e in recorder.events] == [ops.BACKUP_RESTORE]
+    assert recorder.events[0].outcome is Outcome.ERROR
+
+
 # The same identity through the real use case behind the route: a
 # failure injected at each step after a forced corrupt publish.
 
@@ -1323,6 +1354,43 @@ def test_a_database_lost_at_the_clear_answers_restore_incomplete() -> None:
 
     assert resp.status_code == 503
     assert resp.json()["reason"] == "restore_incomplete"
+    assert [e.operation for e in recorder.events] == [ops.BACKUP_RESTORE]
+    assert recorder.events[0].outcome is Outcome.ERROR
+
+
+@pytest.mark.parametrize("lost_at", ["clear", "lock check"])
+def test_a_database_lost_after_an_unconfirmed_publish_answers_publish_unknown(
+    lost_at: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No read confirmed the pointer write, so the backup may not be live: a database
+    # lost after it, at the clear or at the lifecycle lock's next check, does not make
+    # the answer say it was restored.
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    storage, storage_ref = _store_failing_its_restore(
+        "object",
+        "after_flip_unconfirmed",
+        corrupt=False,
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+        community_id=community_id,
+        server_id=server_id,
+    )
+
+    resp, recorder, _, _ = _force_restore_through_the_route(
+        backup_store=StorageBackupStoreAdapter(storage=storage),
+        file_store=StorageFileStoreAdapter(storage=storage),
+        storage_ref=storage_ref,
+        community_id=community_id,
+        server_id=server_id,
+        servers=_ConnectionLostAtTheClear() if lost_at == "clear" else None,
+        lifecycle_lock=(
+            _lost_lock(checks_before_loss=1) if lost_at == "lock check" else None
+        ),
+        force=False,
+    )
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "publish_unknown"
     assert [e.operation for e in recorder.events] == [ops.BACKUP_RESTORE]
     assert recorder.events[0].outcome is Outcome.ERROR
 

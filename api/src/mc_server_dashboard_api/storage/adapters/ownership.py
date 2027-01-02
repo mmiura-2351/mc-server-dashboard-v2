@@ -20,6 +20,13 @@ the operator claims it with ``store_claim_cli``. The write is conditional
 starting together on an unmarked store exactly one takes it. A store that rejects
 conditional writes gets a plain write.
 
+Once a marker names this installation, the database records that it has had a
+marked store, and from then on no start claims a store without a marker. Such a
+store may stand in for one that is away (an absent mount, a wrong path or bucket),
+empty, or holding uploads accepted while the store was away; claiming it would
+pass every check against the store that is missing. Only the operator's claim
+claims it then.
+
 Before every destructive pass the marker is read again, and :meth:`refusal` says
 why the pass must not run unless the marker names this installation. A missing,
 unreadable or foreign marker refuses; so does a store this process never claimed.
@@ -108,14 +115,16 @@ def _refusal(
     if installation_id is None:
         return (
             f"this API process has not claimed the store ({location}). If the "
-            f"store belongs to this database, run `{CLAIM_COMMAND}` and restart "
-            "the API (STORAGE.md Section 4.3)"
+            "store is away (an absent mount, a wrong path or bucket), bring it back "
+            "and restart the API. If this store belongs to this database, run "
+            f"`{CLAIM_COMMAND}` and restart the API (STORAGE.md Section 4.3)"
         )
     if body is None:
         return (
-            f"the store owner marker {location} cannot be read back. If it was "
-            "removed, only an API start or the claim command claims the store "
-            "again; if it was just written, a later pass finds it"
+            f"the store owner marker {location} cannot be read back. If the store "
+            "is away (an absent mount, a wrong path or bucket), bring it back. If "
+            f"the marker was removed, `{CLAIM_COMMAND}` claims the store again "
+            "(STORAGE.md Section 4.3). If it was just written, a later pass finds it"
         )
     owner = _named_installation(body)
     if owner is None:
@@ -163,7 +172,16 @@ def _already_marked(
 
 
 class StoreDatabase(Protocol):
-    """What the startup claim asks this database about a store without a marker."""
+    """What the startup claim asks this database about a store without a marker,
+    and what it records once the store's marker names this installation."""
+
+    async def store_marked(self) -> bool:
+        """Whether this installation has had a store that carried its marker."""
+        ...
+
+    async def record_store_marked(self) -> None:
+        """Record that this installation's store carries its marker."""
+        ...
 
     async def names_stored_objects(self) -> bool:
         """Whether any row of this database names a stored object."""
@@ -244,7 +262,8 @@ async def _not_ours(sample: _Sample, database: StoreDatabase) -> str | None:
 def _log_claim(location: str, created: bool, refusal: str | None) -> None:
     if refusal is not None:
         _LOG.error(
-            "%s; GCs and destructive storage sweeps will not run (issue #3870)",
+            "%s; GCs, destructive storage sweeps and server deletes will not run "
+            "(issue #3870)",
             refusal,
         )
     elif created:
@@ -263,22 +282,40 @@ class _StoreOwnership(abc.ABC):
     ) -> None:
         """Claim the store for ``installation_id`` at startup.
 
-        A store without a marker is claimed only on evidence that it is this
-        database's (:func:`_not_ours`). The store is sampled, and ``database``
-        asked, only then, never on a pass. Otherwise the store stays unclaimed and
-        every pass of this process refuses.
+        A store without a marker is claimed only while ``database`` has never had
+        a marked store, and only on evidence that the store is this database's
+        (:func:`_not_ours`). The store is sampled, and ``database`` asked, only
+        then, never on a pass. Otherwise the store stays unclaimed and every pass
+        of this process refuses. Once the marker names this installation,
+        ``database`` records it, after the marker, so a start that stops between
+        the two records it at the next start.
         """
 
         created = False
         if await self._read() is None:
+            if await database.store_marked():
+                _LOG.error(
+                    "the store has no owner marker (%s), but this database "
+                    "(installation %s) has had a store that carried its marker, so "
+                    "this may be a stand-in for a store that is away: an absent "
+                    "mount, or a wrong path or bucket. This API did not claim it, "
+                    "and GCs, destructive storage sweeps and server deletes will "
+                    "not run. Bring the store back and restart the API. Only if "
+                    "this store is to be this database's from now on, run `%s` and "
+                    "restart the API (STORAGE.md Section 4.3)",
+                    self._location,
+                    installation_id,
+                    CLAIM_COMMAND,
+                )
+                return
             reason = await _not_ours(await self._sample(), database)
             if reason is not None:
                 _LOG.error(
                     "the store has no owner marker (%s) and %s (installation %s), "
                     "so it may be another database's. This API did not claim it, "
-                    "and GCs and destructive storage sweeps will not run. If the "
-                    "store belongs to this database, run `%s` and restart the API "
-                    "(STORAGE.md Section 4.3, issue #3886)",
+                    "and GCs, destructive storage sweeps and server deletes will "
+                    "not run. If the store belongs to this database, run `%s` and "
+                    "restart the API (STORAGE.md Section 4.3, issue #3886)",
                     self._location,
                     reason,
                     installation_id,
@@ -287,12 +324,16 @@ class _StoreOwnership(abc.ABC):
                 return
             created = await self._create(installation_id)
         self._installation_id = installation_id
-        _log_claim(self._location, created, await self.refusal())
+        refusal = await self.refusal()
+        if refusal is None:
+            await database.record_store_marked()
+        _log_claim(self._location, created, refusal)
 
     async def claim_explicitly(self, installation_id: uuid.UUID) -> str | None:
         """Write the marker for ``installation_id`` whatever the store holds.
 
-        The operator's claim (``store_claim_cli``). It samples nothing and deletes
+        The operator's claim (``store_claim_cli``), which records the claim in the
+        database once this returns ``None``. It samples nothing and deletes
         nothing, and it never replaces a marker that exists when it reads one. It
         reads the marker back after writing, so a store without conditional writes
         that took another claimant's marker last is reported. It returns ``None``

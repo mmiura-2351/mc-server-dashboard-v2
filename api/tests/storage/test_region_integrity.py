@@ -238,6 +238,37 @@ def test_interior_chunk_overrunning_sector_allocation_is_truncated(
     assert check_region_file(path) is ReasonCode.TRUNCATED_CHUNK
 
 
+def _forge_oversized_region() -> bytes:
+    """Build a region holding one chunk of more than 255 sectors, as Forge for
+    Minecraft 1.12.2-1.14.4 saves it.
+
+    For ``n`` compressed bytes the writer stores ``length = n + 1`` (the scheme
+    byte counts), allocates ``(n + 5) // 4096 + 1`` sectors and caps the location
+    entry's count at 255. Here ``n`` is 1.5 MiB, so the chunk takes 385 sectors.
+    """
+    compressed = 1536 * 1024
+    sectors = (compressed + 5) // _SECTOR + 1
+    return _build_region(
+        chunks={0: (2, min(sectors, 255))},
+        sectors=2 + sectors,
+        length=compressed + 1,
+    )
+
+
+def test_forge_chunk_over_255_sectors_is_clean(tmp_path: Path) -> None:
+    path = _write(tmp_path / "r.0.0.mca", _forge_oversized_region())
+    assert check_region_file(path) is None
+
+
+def test_forge_chunk_over_255_sectors_overrunning_eof_is_truncated(
+    tmp_path: Path,
+) -> None:
+    # The same chunk in a file torn 100 sectors before the chunk's data ends.
+    image = _forge_oversized_region()
+    path = _write(tmp_path / "r.0.0.mca", image[: -100 * _SECTOR])
+    assert check_region_file(path) is ReasonCode.TRUNCATED_CHUNK
+
+
 def test_short_prefix_read_is_truncated_chunk(tmp_path: Path) -> None:
     # A tail torn 1-4 bytes into a referenced chunk's first sector: the bounds check
     # proves only the chunk's first byte is inside the file, so the 5-byte prefix read

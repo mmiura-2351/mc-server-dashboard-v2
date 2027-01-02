@@ -1492,8 +1492,9 @@ export interface paths {
          *     lifecycle lock lost after the publish, which skips the steps; lost before it,
          *     nothing is restored and the answer is ``lifecycle_lock_lost``. The store itself can
          *     also fail after it published, answering ``publish_incomplete``, or fail to confirm
-         *     whether it published, answering ``publish_unknown``; the steps still run over that
-         *     working set. Any other failure after the publish is a 500. Any failure after the
+         *     whether it published, answering ``publish_unknown``, which every failure after it
+         *     answers too, in place of any answer above; the steps still run over that working
+         *     set. Any other failure after a confirmed publish is a 500. Any failure after the
          *     publish is audited ``error``, under ``backup:force_restore`` when a forced corrupt
          *     backup was the one published.
          */
