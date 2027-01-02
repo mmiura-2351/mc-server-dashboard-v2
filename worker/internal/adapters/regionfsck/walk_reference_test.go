@@ -101,16 +101,18 @@ func referenceCheckRegionFile(path string) (regioncheck.Reason, error) {
 		}
 
 		// The length prefix counts the compression byte plus the compressed stream and
-		// must be positive (length>=1). It must ALSO fit within the chunk's declared
-		// sectors: MC always allocates sectorCount = ceil((4+length)/4096), so
-		// length <= sectorCount*4096-4 holds for every healthy chunk (len=346, cnt=1 is
-		// the live-server evidence) and a declared length overrunning its own sector
-		// allocation into a neighbor chunk is a torn-header signature — at zero
-		// false-reject cost.
+		// must be positive (length>=1). Below a count of 255 it must ALSO fit within the
+		// chunk's declared sectors: length <= sectorCount*4096-4 holds for every healthy
+		// chunk (len=346, cnt=1 is the live-server evidence) and a declared length
+		// overrunning its own sector allocation into a neighbor chunk is a torn-header
+		// signature. A count of 255 bounds nothing: Forge stores a chunk of more than
+		// 255 sectors with the count capped there, so only the EOF bound below applies,
+		// and a torn length at count 255 that still ends inside the file passes. Each
+		// entry is judged alone; no rule compares entries.
 		if length < 1 {
 			return regioncheck.ReasonTruncatedChunk, nil
 		}
-		if length > sectorCount*sectorSize-4 {
+		if sectorCount < cappedSectorCount && length > sectorCount*sectorSize-4 {
 			return regioncheck.ReasonTruncatedChunk, nil
 		}
 		// The trailing chunk may sit in a partial final sector, so its length must
@@ -200,6 +202,7 @@ func representativeWorkingSet(t *testing.T) string {
 		"world/dimensions/minecraft/the_end/entities/r.0.0.mca": buildRegion(nil, 3, -1, 4),
 		"world_nether/DIM-1/region/r.0.0.mca":                   buildRegion(nil, 3, -1, 1),
 		"world_the_end/DIM1/region/r.0.0.mca":                   buildRegion(nil, 3, -1, 3),
+		"world/region/r.0.-1.mca":                               forgeOversizedRegion(),
 		// One of each corrupt verdict, spread over the layouts.
 		"world/region/r.1.0.mca":                        buildRegion(nil, 2, -1, 2),
 		"world/region/r.1.1.mca":                        make([]byte, 100),

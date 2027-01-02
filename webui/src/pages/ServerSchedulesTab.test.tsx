@@ -1410,6 +1410,36 @@ describe("ServerSchedulesTab daily/weekly builder", () => {
       screen.getByText(t("schedules.dialog.noDaysSelected")),
     ).toBeInTheDocument();
   });
+
+  // A blank field is no time: sent, it would save as 0.
+  it.each(["hourLabel", "minuteLabel"] as const)(
+    "refuses a blank %s with a field error and sends no edit (#6427)",
+    async (field) => {
+      routeGet({
+        schedules: [schedule({ interval_seconds: null, cron: "30 4 * * *" })],
+      });
+      routePost();
+      renderTab(canFor(ALL_CODES));
+
+      await screen.findByText("nightly backup");
+      fireEvent.click(
+        screen.getByRole("button", { name: t("schedules.edit") }),
+      );
+      const input = screen.getByLabelText(t(`schedules.dialog.${field}`));
+      fireEvent.change(input, { target: { value: "" } });
+      fireEvent.click(
+        screen.getByRole("button", { name: t("schedules.dialog.save") }),
+      );
+
+      expect(
+        await screen.findByText(t("common.fieldError.required")),
+      ).toBeInTheDocument();
+      expect(input).toHaveAccessibleDescription(
+        t("common.fieldError.required"),
+      );
+      expect(mockApi.patch).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("ServerSchedulesTab humanized cadence", () => {
@@ -1725,7 +1755,8 @@ describe("ServerSchedulesTab timezone select", () => {
     expect(options).toContain("Europe/London");
   });
 
-  it("prepends an unlisted timezone when editing a schedule that uses it", async () => {
+  // Whatever is picked, the stored zone stays on offer, so it can be picked back.
+  it("keeps an unlisted stored timezone among the options whatever is selected (#6428)", async () => {
     routeGet({
       schedules: [schedule({ timezone: "Pacific/Auckland" })],
     });
@@ -1736,10 +1767,18 @@ describe("ServerSchedulesTab timezone select", () => {
     fireEvent.click(screen.getByRole("button", { name: t("schedules.edit") }));
 
     const tzSelect = screen.getByLabelText(t("schedules.dialog.timezoneLabel"));
-    const options = within(tzSelect)
-      .getAllByRole("option")
-      .map((o) => o.textContent);
-    expect(options).toContain("Pacific/Auckland");
+    const options = () =>
+      within(tzSelect)
+        .getAllByRole("option")
+        .map((o) => o.textContent);
+    expect(options()).toContain("Pacific/Auckland");
+    expect(tzSelect).toHaveValue("Pacific/Auckland");
+
+    fireEvent.change(tzSelect, { target: { value: "Asia/Tokyo" } });
+    expect(tzSelect).toHaveValue("Asia/Tokyo");
+    expect(options()).toContain("Pacific/Auckland");
+
+    fireEvent.change(tzSelect, { target: { value: "Pacific/Auckland" } });
     expect(tzSelect).toHaveValue("Pacific/Auckland");
   });
 });

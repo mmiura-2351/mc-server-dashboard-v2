@@ -887,7 +887,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await storage.check_reachable(endpoint=obj.endpoint, bucket=obj.bucket)
         # Claim the store for this database before anything destructive runs
         # (STORAGE.md Section 4.3): write the owner marker naming
-        # this database's installation id if the store has none, but only on
+        # this database's installation id if the store has none, but only while
+        # this database has never had a marked store, and only on
         # evidence that the store is this database's: it is empty,
         # or the communities and resource packs its keys name are rows here, or
         # it holds only JARs and plugin blobs and this database is not a fresh
@@ -895,7 +896,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # names this installation, so a store shared with another database is
         # never diffed against this one. A store this API did not claim does not
         # stop the app: serving and uploads go on, only the destructive passes
-        # refuse.
+        # and server deletes refuse.
         session_factory = create_session_factory(engine)
         await store_ownership.claim(
             await read_installation_id(session_factory),

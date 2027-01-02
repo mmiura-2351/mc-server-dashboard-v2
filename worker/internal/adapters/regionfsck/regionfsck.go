@@ -35,12 +35,16 @@
 //     reason is not_4096_aligned, the only alignment-derived verdict.
 //   - Per present chunk: the sector offset must clear both header sectors and start
 //     before EOF; the compression scheme must be known; the declared length must be
-//     >= 1 and fit its own sector allocation (length <= sectorCount*4096 - 4, the
-//     capacity-consistency check); and it must fit byte-precisely within the real
-//     file (offset*4096 + 4 + length <= size). The byte-precise EOF bound — not the
-//     whole-file sector ceiling offset+sectorCount <= size/4096, whose integer
-//     division drops the partial final sector — is what lets a valid unpadded tail
-//     pass while still catching a trailing chunk whose declared length overruns EOF.
+//     >= 1 and, for a sector count below 255, fit its own sector allocation
+//     (length <= sectorCount*4096 - 4, the capacity-consistency check); and it must
+//     fit byte-precisely within the real file (offset*4096 + 4 + length <= size). A
+//     count of 255 is exempt from the capacity check: Forge for Minecraft
+//     1.12.2-1.14.4 saves a chunk of more than 255 sectors with the count capped at
+//     255 and the real length in the chunk's length field, so only the EOF bound
+//     checks it. The byte-precise EOF bound — not the whole-file sector ceiling
+//     offset+sectorCount <= size/4096, whose integer division drops the partial
+//     final sector — is what lets a valid unpadded tail pass while still catching a
+//     trailing chunk whose declared length overruns EOF.
 //   - A short prefix read at a bounds-valid offset (the file is torn 1-4 bytes into
 //     the chunk's first sector) is truncated_chunk, not a read fault.
 //   - A 0-byte file is an empty region container, structurally sound.
@@ -84,6 +88,9 @@ const (
 	locationTableSize = entryCount * 4 // 4096: the first header sector.
 	headerSectors     = 2              // location table + timestamp table.
 	chunkPrefix       = 5              // 4-byte big-endian length + 1-byte compression scheme.
+	// cappedSectorCount is the largest one-byte sector count, and Forge's cap for a
+	// larger chunk.
+	cappedSectorCount = 255
 )
 
 // externalFlag is the 0x80 bit on a chunk's compression byte: the payload lives
@@ -205,16 +212,18 @@ func checkOpened(fd int, path string) (regioncheck.Reason, error) {
 		}
 
 		// The length prefix counts the compression byte plus the compressed stream and
-		// must be positive (length>=1). It must ALSO fit within the chunk's declared
-		// sectors: MC always allocates sectorCount = ceil((4+length)/4096), so
-		// length <= sectorCount*4096-4 holds for every healthy chunk (len=346, cnt=1 is
-		// the live-server evidence) and a declared length overrunning its own sector
-		// allocation into a neighbor chunk is a torn-header signature — at zero
-		// false-reject cost.
+		// must be positive (length>=1). Below a count of 255 it must ALSO fit within the
+		// chunk's declared sectors: length <= sectorCount*4096-4 holds for every healthy
+		// chunk (len=346, cnt=1 is the live-server evidence) and a declared length
+		// overrunning its own sector allocation into a neighbor chunk is a torn-header
+		// signature. A count of 255 bounds nothing: Forge stores a chunk of more than
+		// 255 sectors with the count capped there, so only the EOF bound below applies,
+		// and a torn length at count 255 that still ends inside the file passes. Each
+		// entry is judged alone; no rule compares entries.
 		if length < 1 {
 			return regioncheck.ReasonTruncatedChunk, nil
 		}
-		if length > sectorCount*sectorSize-4 {
+		if sectorCount < cappedSectorCount && length > sectorCount*sectorSize-4 {
 			return regioncheck.ReasonTruncatedChunk, nil
 		}
 		// The trailing chunk may sit in a partial final sector, so its length must

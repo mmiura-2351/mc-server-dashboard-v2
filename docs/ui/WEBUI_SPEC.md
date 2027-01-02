@@ -903,8 +903,11 @@ plugin whose jar is missing, as `{id, display_name}`, #5836), and enable /
 disable / side when the working set has no file for the plugin and has to be
 rebuilt from the cache. A side change to `client` keeps a copy of the jar: it
 stores the jar in the cache before the row changes, unless the cache already
-holds the blob the row names, and after the commit, before it removes the file,
-it checks that the cache still holds the jar and stores it again if not. A store that cannot take it is a `503` with nothing changed. Only
+holds the blob the row names whole (read to its end, its bytes hash to the
+row's SHA-256), and after the commit, before it removes the file, it checks the
+same way that the cache still holds the jar and stores it again if not. A store that cannot take it is a `503` with nothing changed. So is a cached
+jar whose read fails part-way, as an outage is, until the jar is written to the
+cache again, as an upload of it does. Only
 a garbage-collection pass that judged the cached jar before the change stored
 it, and deletes it after the change's check, can still take the last copy. An
 upload, a catalog install, an update and the import of an export write each jar
@@ -1708,15 +1711,17 @@ MC Dashboard`).
   server is not at rest (running, transitional or under a running intent),
   so its live-edit clause is conditional: "While the server is running, file
   edits apply to it immediately." It also says that uploading, downloading,
-  creating folders, renaming, moving, deleting, extracting, pasting and
-  rolling back need the server stopped. The context menu then offers none of
-  them (rolling back is the history drawer's, above), and the drop zone and
-  the Delete / F2 / paste keys do nothing. The viewer's Download and Delete and
-  the bulk delete, download and move show disabled with one action-neutral
-  reason as their tooltip, "The server must be stopped for this operation." A
-  Files operation the API refuses with `409 server_unsettled` toasts the same
-  words, a Save in a transitional state included; opening a file shows its
-  own message in the viewer instead (#4183).
+  searching, creating folders, renaming, moving, deleting, extracting, pasting
+  and rolling back need the server stopped. The context menu then offers none
+  of them (rolling back is the history drawer's, above), and the drop zone and
+  the Delete / F2 / paste keys do nothing. The viewer's Download and Delete,
+  the search button (a search reads the stored copy, so the API serves it only
+  at rest) and the bulk delete, download and move show disabled with one
+  action-neutral reason as their tooltip, "The server must be stopped for this
+  operation." A Files operation the API refuses with `409 server_unsettled`
+  toasts the same words, a Save in a transitional state included, and a search
+  refused so shows no other error (#6429); opening a file shows its own message
+  in the viewer instead (#4183).
 - The API reads the stored copy of a server at rest and the Worker's live copy
   of a running one, and refuses a read in any other state (`409
   server_unsettled`). The tab reads the listing and the open file again when
@@ -2217,7 +2222,8 @@ MC Dashboard`).
   delete some JARs names their count in an error toast; a `409
   store_not_owned` says nothing was deleted and gives the steps of
   [`STORAGE.md`](../app/STORAGE.md) Section 4.3, with the API's `detail` under
-  it (#3887). Before the first step it says what they lead to, the API's
+  it (#3887). It first says to bring back a storage that is missing and
+  restart the API. Before the first step it says what they lead to, the API's
   clean-ups deleting every file in the storage that the database does not
   list, and that they are only for a storage this database should own and
   no other dashboard uses (#5979).
@@ -2263,7 +2269,7 @@ numbers): the UI for the general scheduler.
   hours), is an inline error before anything is sent (#4521), and so is an
   empty name, or one the API trims to nothing (#4517), and a warning step
   with an empty message or an offset that is not a whole number from 1 to
-  120 (#4781, #4853).
+  120 (#4781, #4853), and a Daily or Weekly hour or minute left blank (#6427).
   An edit sends only the fields the user changed, so it does not write an old
   value back over a change made since the dialog opened, such as another
   member's disabling of the schedule (#5710). A schedule stored with a longer

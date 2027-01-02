@@ -1129,7 +1129,10 @@ Notes:
   `session_ended` and `awaiting_hydrate`, publishes the release frame, and
   leaves `observed` as it was. Like every release, it closes the server's
   Bedrock tunnel if it has one: its tunnel token stops validating, and the
-  Worker is sent `CloseBedrockTunnel` (the table above). The Worker is sent
+  Worker is sent `CloseBedrockTunnel` (the table above). It closes it when its
+  COMMIT raises too, since a COMMIT whose answer was lost has landed and a
+  retry would find the server released. A close that cannot read whether the
+  server loads a Geyser goes ahead (issue #6444). The Worker is sent
   nothing else: it keeps the scratch, and a container a failed start left
   running may run there until the Worker next starts the server, reclaims it
   or boots.

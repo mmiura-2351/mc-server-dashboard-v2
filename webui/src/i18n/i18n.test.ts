@@ -84,12 +84,12 @@ describe("dictionaries", () => {
       [
         en,
         /the API's clean-ups delete every file in the storage that this database does not list/,
-        /stop every API that uses/i,
+        /stop every other API that uses/i,
       ],
       [
         ja,
         /記録されていないストレージ内のファイルが、API のクリーンアップですべて削除されます/,
-        /ストレージを使うすべての API を停止/,
+        /ストレージを使う他のすべての API を停止/,
       ],
     ] as const) {
       const text = dictionary["admin.versions.gcStoreNotOwned"];

@@ -99,15 +99,21 @@ rebuild ships.
     ([`../app/STORAGE.md`](../app/STORAGE.md) Section 4.3). It does not stop the
     probe's writes, which the live API then reclaims as orphans. On an
     unmarked store that holds objects (after the upgrade, or a deleted
-    marker), the probe claims it only if the up to three communities and
+    marker), the probe claims it only if its database has never had a
+    marked store, and the up to three communities and
     resource packs it samples from the store are rows of its own database
     (issue #3886). Its own communities do not match the live store's, so it
-    does not claim it. It does claim, become the owner and GC the live
+    does not claim it. A probe database that has never had a marked store
+    does claim, become the owner and GC the live
     objects when its own uploads to the live store are the lowest-sorted
     ones sampled, or when the store holds only JARs and plugin blobs and its
     database has a server or a resource pack. A probe whose database is a
     dump of the live one carries the live installation id and is not
-    refused at all.
+    refused at all. Such a dump also carries the live database's record of a
+    marked store, once the live API has written it
+    ([`../app/STORAGE.md`](../app/STORAGE.md) Section 4.3), so a probe with an
+    empty store of its own claims nothing at startup: run the claim command in
+    the probe stack first, then restart its API.
   - alternate host ports. `API_HTTP_PORT` (live: 8000) is a variable; the
     `relay` profile's `25565`, `25665`, `25675/udp` and `19132-19231/udp` are
     literals in `compose.yaml` and need an override file. MC server game ports
