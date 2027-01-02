@@ -293,8 +293,11 @@ _WORKING_SET_ABSENT_REASON = "working_set_absent"
 #
 # ``INVALID_STATE`` (a live instance) has its own arm. Every other answer gives
 # the Worker back: ``TRANSFER_FAILED`` comes after both checks passed, with the id
-# held through the transfer, and the rest are not reachable on a hydrate this API
-# sends (CONTROL_PLANE.md Section 5).
+# held through the transfer. ``WORKING_SET_TORN`` comes after ``reserve()``, and
+# over a recorded verdict before the leftover check, but the start also marks the
+# row torn (``_hold_torn_working_set``), so no start of the server is sent to any
+# Worker until the mark is cleared. The rest are not reachable on a hydrate this
+# API sends (CONTROL_PLANE.md Section 5).
 _HYDRATE_REFUSALS_KEEPING_THE_WORKER = frozenset(
     {CommandStatus.BUSY, CommandStatus.UNAVAILABLE, CommandStatus.EXPIRED}
 )
