@@ -18,7 +18,7 @@
 > [Section 6](#6-minecraft-server-container-trust-model), which records what a
 > Minecraft server container is trusted to do, which of the two docker networks
 > each service is attached to, and what is reachable from where, and
-> [Section 7](#7-platform-admin-reach-into-communities), which records the two
+> [Section 7](#7-platform-admin-reach-into-communities), which records the three
 > exceptions to community isolation a platform admin has, and
 > [Section 8](#8-when-community-authorization-is-evaluated), which records when a
 > community permission is checked and what a revocation stops. This document
@@ -114,12 +114,14 @@ password change (`PUT /users/me/password`), and admin user creation
 
 ### Re-authentication for destructive self-service actions
 
-Both self-service actions that are irreversible or revoke every session require
-the caller to re-supply their current password, verified against the stored hash
-before the action proceeds: password change (`PUT /users/me/password`, the
-`current_password` field) and account deletion (`DELETE /users/me`, the
-`password` field). A wrong current password returns the same uniform
-`401 invalid_credentials` that login returns. This
+Password change (`PUT /users/me/password`, the `current_password` field) and
+account deletion (`DELETE /users/me`, the `password` field) require the caller
+to re-supply their current password, verified against the stored hash before
+the action proceeds. A wrong current password returns the same uniform
+`401 invalid_credentials` that login returns. Ending sessions does not ask for
+it: `DELETE /users/me/sessions` that names no session to keep revokes every
+session of the caller on the access token alone
+([`AUTH_API.md`](AUTH_API.md) Section 7). This
 re-auth check sits behind a valid access token and is therefore *not* fed into
 the Section 2 brute-force counters (those defend the unauthenticated login
 surface against username enumeration).
@@ -1061,8 +1063,9 @@ mid-snapshot is skipped instead of being packed from outside the working set or
 blocking the worker. The walk holds one descriptor per directory level and
 refuses a working set nested deeper than 128 directories. The API creates no
 name past that bound (issue #3973): the files API's write, make-dir, upload,
-extract and rename, a server import and a backup upload — every door that
-creates one except those tracked in issue #4008 — refuse a name more than 128
+extract and rename, a rollback of a file that no longer exists, a plugin's
+enable, disable and side change, a server import and a backup upload — every
+door that creates one — refuse a name more than 128
 directory levels deep, counted as the walk counts them (the root is level 0 and
 only directories count), a component past 255 bytes, or a path past 847 bytes,
 the walk's own member bound and what an object key holds
@@ -1144,9 +1147,11 @@ write fails while it stays; each failure removes its temporary file and logs a
 a tree the server is still writing. Once the server has a published
 generation this costs it one hydrate: the set reads as generation 0, and that
 hydrate replaces the working set whole, directory included (issue #3350). With
-nothing published (store generation 0) the hydrate transfers nothing and
-leaves the working set, directory included, in place, so the directory goes on
-failing the launch guard and the server does not start until it is removed.
+nothing published (store generation 0) the hydrate sends the server's resolved
+JAR alone, and that too replaces the working set whole, directory included. A
+start records its resolved JAR before it hydrates. The hydrate transfers
+nothing, and leaves the working set as it is, only for a server with nothing
+published and no resolved JAR.
 None of this settles the marker's *value*, which the server's code can also
 rewrite; that is what the worker's signature on it is for (issue #3349).
 
@@ -1263,9 +1268,10 @@ security model, and the following remain true:
   read-only root filesystem, with a bounded log. The rest is not implemented —
   there is no custom seccomp or AppArmor profile (Docker's defaults apply) or
   user namespace.
-  **TLS on the control and data planes is deferred** (owner decision on issue
-  #2600): with MC containers off `mcsd`, the remaining observers of those
-  plaintext planes are the first-party services and the host itself, and a
+  **TLS on the control and data planes is deferred in the bundled Compose
+  deployment** (owner decision on issue #2600): with MC containers off
+  `mcsd`, the remaining observers of those plaintext planes are the
+  first-party services and the host itself, and a
   compromised host-level observer is outside this trust model. Revisit it if a
   worker is ever deployed across an untrusted network
   ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 8).
@@ -1417,7 +1423,9 @@ governs the fleet and community provisioning, not what happens inside a
 community. A platform admin who is not a member of a community gets the
 non-member answer from its routes, `404` with no existence signal, as anyone
 else does. Two exceptions let an admin clean up a community that no member is
-left to clean up: an abandoned one, an abuse case, an owner who left.
+left to clean up: an abandoned one, an abuse case, an owner who left. A third,
+read-only, is the platform-wide audit log
+([`../REQUIREMENTS.md`](../REQUIREMENTS.md) FR-AUD-3).
 
 1. **Deleting the community** (issue #489). `DELETE /communities/{cid}` passes
    `allow_platform_admin=True` (`require_permission` in `dependencies.py`).
@@ -1456,6 +1464,15 @@ left to clean up: an abandoned one, an abuse case, an owner who left.
    member list and read answer `ServerResponse`, which carries the
    configuration, the join address and the crash detail, so those routes keep
    `allow_platform_admin` off.
+3. **Reading its audit rows** (FR-AUD-3). `GET /audit`, the platform-wide
+   audit log, is gated by the platform-admin flag (`require_platform_admin`, in
+   `audit/api/audit.py`) rather than by membership. It answers every
+   community's rows, or one community's with `?community=<cid>`, each with the
+   actor's username, the community's name and, for a user, server or file
+   target, the user's or the server's name. It writes nothing. The
+   community's own log, `GET /communities/{cid}/audit`, stays
+   membership-scoped: it needs `audit:read`, and an admin who is not a member
+   gets `404` from it.
 
 **What stays closed.** For a community it is not a member of, an admin still
 gets `404` from every other server route: start, restart, the console command
