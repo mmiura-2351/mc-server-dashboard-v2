@@ -279,8 +279,8 @@ class ControlPlaneState:
         # periodic or on-demand snapshot, and for one whose pending future was
         # discarded on a dispatch timeout or cancellation. They mirror
         # ``_snapshot_servers`` and ``_late_snapshots``, apart from them because
-        # such a snapshot holds nothing, so that a late success still records the
-        # held generation it declares in ``registry``.
+        # no assignment is held for such a snapshot, so that a late success still
+        # records the held generation it declares in ``registry``.
         self._snapshot_declarations: dict[str, _DeclarationRecord] = {}
         self._late_snapshot_declarations: dict[str, _DeclarationRecord] = {}
         self._registry = registry
@@ -577,9 +577,9 @@ class ControlPlaneState:
         leaves the record and is ignored. Any other answer consumes the record, and
         only a success that declares a held generation writes it, the same fact the
         snapshot's caller records from an answer in time. Left unrecorded, the
-        held-working-set map understates the Worker's scratch, and the next start
-        there hydrates over a world newer than the store's (CONTROL_PLANE.md
-        Section 5.1).
+        held-working-set map understates the Worker's scratch, and a start there
+        can hydrate over a world newer than the store's (CONTROL_PLANE.md Section
+        5.1).
 
         Two guards keep the write from naming more than the Worker holds. The
         session that carried the snapshot must still be the Worker's current
