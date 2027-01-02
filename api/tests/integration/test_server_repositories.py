@@ -90,6 +90,7 @@ from tests.servers.fakes import (
     FakeFileStore,
     FakeVersionValidator,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -277,6 +278,7 @@ async def test_delete_cascades_to_resource_grants(engine: AsyncEngine) -> None:
     await DeleteServer(
         uow=ServersUnitOfWork(factory, InProcessRealTimeEvents()),
         backup_store=FakeBackupArchiveStore(),
+        ownership=FakeStoreOwnership(),
     )(community_id=CommunityId(community_id), server_id=server.id)
 
     async with ServersUnitOfWork(factory) as uow:

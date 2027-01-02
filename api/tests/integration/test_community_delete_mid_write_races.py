@@ -129,6 +129,7 @@ from tests.integration.races import (
     race_database,
 )
 from tests.servers.fakes import FakeBackupArchiveStore
+from tests.store_ownership import FakeStoreOwnership
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -1001,6 +1002,7 @@ async def _delete_the_server(world: _World, pid: asyncio.Future[int]) -> None:
     await DeleteServer(
         uow=ServerDeletePidUnitOfWork(world.factory, pid),
         backup_store=FakeBackupArchiveStore(),
+        ownership=FakeStoreOwnership(),
     )(
         community_id=ServersCommunityId(world.community_id.value),
         server_id=ServerId(world.server_id),

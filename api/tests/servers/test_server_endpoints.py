@@ -175,6 +175,7 @@ from tests.servers.fakes import (
     FakeUnitOfWork,
     FakeVersionValidator,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -1783,7 +1784,9 @@ def test_delete_of_a_server_a_worker_still_holds_is_409_server_assigned() -> Non
     app = _app(
         member=True,
         allow=True,
-        delete=DeleteServer(uow=uow, backup_store=store),
+        delete=DeleteServer(
+            uow=uow, backup_store=store, ownership=FakeStoreOwnership()
+        ),
     )
     client = _client(app)
     resp = client.delete(f"/api/communities/{community}/servers/{server_id}")
@@ -1821,6 +1824,7 @@ def test_delete_while_the_server_lock_is_held_is_409_server_busy() -> None:
         delete=DeleteServer(
             uow=uow,
             backup_store=FakeBackupArchiveStore(),
+            ownership=FakeStoreOwnership(),
             lifecycle_lock=_HeldLifecycleLock(),
         ),
     )
@@ -1844,7 +1848,10 @@ def test_delete_that_lost_the_server_lock_is_503_lifecycle_lock_lost() -> None:
         member=True,
         allow=True,
         delete=DeleteServer(
-            uow=uow, backup_store=FakeBackupArchiveStore(), lifecycle_lock=lock
+            uow=uow,
+            backup_store=FakeBackupArchiveStore(),
+            ownership=FakeStoreOwnership(),
+            lifecycle_lock=lock,
         ),
         recorder=recorder,
     )
@@ -1891,7 +1898,9 @@ def test_delete_that_fails_after_its_prune_audits_an_error(
     app = _app(
         member=True,
         allow=True,
-        delete=DeleteServer(uow=uow, backup_store=store),
+        delete=DeleteServer(
+            uow=uow, backup_store=store, ownership=FakeStoreOwnership()
+        ),
         recorder=recorder,
     )
     with caplog.at_level(logging.WARNING):
@@ -1928,7 +1937,12 @@ def test_delete_that_loses_the_lock_after_its_archive_deletes_audits_an_error(
     app = _app(
         member=True,
         allow=True,
-        delete=DeleteServer(uow=uow, backup_store=store, lifecycle_lock=lock),
+        delete=DeleteServer(
+            uow=uow,
+            backup_store=store,
+            ownership=FakeStoreOwnership(),
+            lifecycle_lock=lock,
+        ),
         recorder=recorder,
     )
     with caplog.at_level(logging.WARNING):

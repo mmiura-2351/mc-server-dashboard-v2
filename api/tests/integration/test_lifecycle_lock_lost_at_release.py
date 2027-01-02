@@ -75,6 +75,7 @@ from tests.servers.test_export_import import (
     _create_server,
     _export_archive,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -226,6 +227,7 @@ async def test_a_delete_reclaims_although_its_session_ended_after_the_row(
     await DeleteServer(
         uow=FakeUnitOfWork(servers=repo),
         backup_store=FakeBackupArchiveStore(),
+        ownership=FakeStoreOwnership(),
         lifecycle_lock=lock,
         deleted_server_reclaim=reclaim,
     )(community_id=_COMMUNITY, server_id=server.id)

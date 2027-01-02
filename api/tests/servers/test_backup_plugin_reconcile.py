@@ -107,6 +107,7 @@ from tests.servers.fakes import (
 )
 from tests.storage.fake_s3 import FakeS3Client, FakeS3Store, fake_s3_factory
 from tests.storage.helpers import tar_stream
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 20, 12, 0, tzinfo=dt.timezone.utc)
 _COMMUNITY = CommunityId(uuid.uuid4())
@@ -188,6 +189,7 @@ def _make_restore(
     return RestoreBackup(
         uow=uow,
         backup_store=archive,
+        ownership=FakeStoreOwnership(),
         file_store=file_store or FakeFileStore(),
         cache=cache or FakePluginCacheStore(),
         clock=clock or FakeClock(_NOW),
@@ -1304,6 +1306,7 @@ async def test_a_restore_of_an_older_jar_under_the_same_name_offers_the_update(
     await RestoreBackup(
         uow=uow,
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
         file_store=file_store,
         cache=cache,
         clock=FakeClock(_NOW),
@@ -1371,6 +1374,7 @@ async def test_a_restore_of_the_same_floodgate_jar_keeps_its_version(
     await RestoreBackup(
         uow=uow,
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
         file_store=file_store,
         cache=cache,
         clock=FakeClock(_NOW),
@@ -1503,6 +1507,7 @@ async def test_a_restore_moves_the_bedrock_port_with_geyser(
     await RestoreBackup(
         uow=uow,
         backup_store=archive,
+        ownership=FakeStoreOwnership(),
         file_store=file_store,
         cache=FakePluginCacheStore(),
         clock=FakeClock(_NOW),

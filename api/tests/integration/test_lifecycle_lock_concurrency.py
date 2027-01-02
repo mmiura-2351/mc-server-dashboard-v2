@@ -90,6 +90,7 @@ from tests.servers.fakes import (
     FakeStoreGenerationReader,
     FakeVersionValidator,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -220,6 +221,7 @@ async def test_start_blocks_until_restore_releases_the_lock(
     restore = RestoreBackup(
         uow=ServersUnitOfWork(create_session_factory(engine)),
         backup_store=blocking_store,
+        ownership=FakeStoreOwnership(),
         lifecycle_lock=lock,
     )
     start = StartServer(

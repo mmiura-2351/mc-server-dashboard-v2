@@ -27,6 +27,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from tests.fleet.fakes import FakeClock, make_worker
 from tests.servers.fakes import FakeBackupArchiveStore
+from tests.store_ownership import FakeStoreOwnership
 
 _T0 = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _TIMEOUT = dt.timedelta(seconds=30)
@@ -103,6 +104,7 @@ async def test_the_delete_use_case_reports_through_the_fleet() -> None:
     app.state.control_plane = GrpcControlPlane(
         state, clock=FakeClock(_T0), timeout_seconds=5.0
     )
+    app.state.store_ownership = FakeStoreOwnership()
     server_id = ServerId.new()
     try:
         delete = get_delete_server(

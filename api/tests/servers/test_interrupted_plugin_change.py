@@ -61,6 +61,7 @@ from tests.servers.test_catalog import (
     _version,
 )
 from tests.servers.test_interrupted_restore import exported_plugins
+from tests.store_ownership import FakeStoreOwnership
 
 _OLD, _NEW = b"old-jar", b"new-jar"
 _OLD_PATH, _NEW_PATH = "mods/fabric-api-0.92.0.jar", "mods/fabric-api-0.93.0.jar"
@@ -127,7 +128,9 @@ class _World:
         }
         archive = FakeBackupArchiveStore()
         archive.archives.add("ref")
-        self.restore = RestoreBackup(backup_store=archive, cache=cache, **parts)
+        self.restore = RestoreBackup(
+            backup_store=archive, ownership=FakeStoreOwnership(), cache=cache, **parts
+        )
         parts["finish"] = self.restore.finish
         ids: dict[str, Any] = {
             "community_id": _COMMUNITY,

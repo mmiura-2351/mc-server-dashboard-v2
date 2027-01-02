@@ -65,6 +65,7 @@ from tests.servers.fakes import (
     FakeUnitOfWork,
 )
 from tests.storage.helpers import tar_stream
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 8, 21, 12, 0, tzinfo=dt.timezone.utc)
 _BASE_URL = "https://mcsd.example"
@@ -188,6 +189,7 @@ async def _restored_properties(
     await RestoreBackup(
         uow=uow,
         backup_store=backup_store,
+        ownership=FakeStoreOwnership(),
         file_store=file_store,
         cache=FakePluginCacheStore(),
         clock=FakeClock(_NOW),
@@ -294,6 +296,7 @@ async def test_restore_preserves_a_non_utf8_line(tmp_path: Path) -> None:
     await RestoreBackup(
         uow=FakeUnitOfWork(servers=servers, backups=backups),
         backup_store=backup_store,
+        ownership=FakeStoreOwnership(),
         file_store=file_store,
         cache=FakePluginCacheStore(),
         clock=FakeClock(_NOW),
@@ -325,6 +328,7 @@ async def test_restore_reports_seed_failure_when_the_rewrite_fails() -> None:
         await RestoreBackup(
             uow=FakeUnitOfWork(servers=servers, backups=backups),
             backup_store=backup_store,
+            ownership=FakeStoreOwnership(),
             file_store=FakeFileStore(fail_write=True),
             cache=FakePluginCacheStore(),
             clock=FakeClock(_NOW),
@@ -351,6 +355,7 @@ async def test_a_seed_failure_names_the_forced_corrupt_publish() -> None:
         await RestoreBackup(
             uow=FakeUnitOfWork(servers=servers, backups=backups),
             backup_store=backup_store,
+            ownership=FakeStoreOwnership(),
             file_store=FakeFileStore(fail_write=True),
             cache=FakePluginCacheStore(),
             clock=FakeClock(_NOW),

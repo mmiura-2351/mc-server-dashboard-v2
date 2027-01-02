@@ -218,6 +218,7 @@ from tests.storage.helpers import (
     stream_of,
     tar_stream,
 )
+from tests.store_ownership import FakeStoreOwnership
 from tests.test_http_body_limit import _request
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
@@ -932,6 +933,7 @@ def _force_restore_through_the_route(
     use_case = RestoreBackup(
         uow=ServersFakeUnitOfWork(servers=servers, backups=backups, plugins=plugins),
         backup_store=backup_store,
+        ownership=FakeStoreOwnership(),
         lifecycle_lock=lifecycle_lock or NullLifecycleLock(),
         file_store=file_store,
         cache=cache if cache is not None else FakePluginCacheStore(),
