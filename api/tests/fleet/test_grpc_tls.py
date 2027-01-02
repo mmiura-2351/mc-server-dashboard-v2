@@ -23,7 +23,6 @@ from pathlib import Path
 import grpc
 import pytest
 from grpc import aio
-from grpc.aio._server import Server as ConcreteAioServer
 
 from mc_server_dashboard_api.fleet.adapters.control_plane import ControlPlaneState
 from mc_server_dashboard_api.fleet.adapters.grpc_server import make_grpc_server
@@ -97,17 +96,24 @@ async def test_tls_server_accepts_tls_client(
     # encrypted end to end (NFR-SEC-1). The server exposes no port getter, so
     # capture the OS-assigned port from add_secure_port's return value.
     bound_port: int | None = None
-    real_add = ConcreteAioServer.add_secure_port
+    real_server = aio.server
 
-    def _spy_add_secure_port(
-        self: aio.Server, address: str, credentials: grpc.ServerCredentials
-    ) -> int:
-        nonlocal bound_port
-        port = int(real_add(self, address, credentials))
-        bound_port = port
-        return port
+    def _spy_server(*args: object, **kwargs: object) -> aio.Server:
+        server = real_server(*args, **kwargs)
+        real_add = server.add_secure_port
 
-    monkeypatch.setattr(ConcreteAioServer, "add_secure_port", _spy_add_secure_port)
+        def _spy_add_secure_port(
+            address: str, credentials: grpc.ServerCredentials
+        ) -> int:
+            nonlocal bound_port
+            port = int(real_add(address, credentials))
+            bound_port = port
+            return port
+
+        monkeypatch.setattr(server, "add_secure_port", _spy_add_secure_port)
+        return server
+
+    monkeypatch.setattr(aio, "server", _spy_server)
 
     server = _make_server(cert_file=str(_CERT_FILE), key_file=str(_KEY_FILE))
     await server.start()

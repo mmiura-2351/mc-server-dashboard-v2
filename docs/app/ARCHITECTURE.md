@@ -24,13 +24,16 @@
 
 ## 1. Goals & posture
 
-The system is two cooperating services in one repository:
+The system is three cooperating services in one repository:
 
 - **`api/`** (Python) — the authoritative service. Owns identity, Communities,
   authorization, the server lifecycle records, the pluggable `Storage`, the
   Worker registry, and both ends of the API↔Worker channel.
 - **`worker/`** (Go) — a stateless, replaceable agent that actually runs
   Minecraft via a pluggable `ExecutionDriver`. Holds no authoritative data.
+- **`relay/`** (Go) — the optional game-ingress relay: players join through
+  it, and it reaches a Worker over a tunnel the Worker dials
+  ([`RELAY.md`](RELAY.md)). Holds no persistent state.
 - **`proto/`** (buf) — the shared protobuf/gRPC contract for the control plane,
   consumed by both sides.
 

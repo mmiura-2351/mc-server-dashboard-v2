@@ -121,8 +121,10 @@ const (
 )
 
 // RunsInstaller reports whether the mode installs the server with a supervised
-// installer (`java -jar <jar> --installServer`) before its first launch: the
-// Forge and the NeoForge args-file launches.
+// installer (`java -jar <jar> --installServer`) before a launch whenever no
+// completed install by the installer at hand is recorded: before the first
+// launch, and again after the installer changes or an install fails. These are
+// the Forge and the NeoForge args-file launches.
 func (m LaunchMode) RunsInstaller() bool {
 	return m == LaunchModeForgeArgsfile || m == LaunchModeNeoForgeArgsfile
 }
