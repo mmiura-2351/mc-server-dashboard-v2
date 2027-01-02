@@ -2,8 +2,9 @@
 
 Binds the skip-hydrate threshold to Storage's authoritative generation — the single
 source of truth that advances atomically with the published working set — and the
-publisher and declared base stamped with it, read as ``settled_stamp``, so it waits for
-a publish in progress. It maps the servers value objects onto the storage value objects
+publisher and declared base stamped with it, and whether the commit that stamped it
+flipped the store to its upload, read as ``settled_stamp``, so it waits for a publish in
+progress. It maps the servers value objects onto the storage value objects
 at the bounded-context boundary (the lifecycle layer never imports the storage domain).
 
 The wait for a Worker's snapshot uploads before a hydrate waits in the data plane's

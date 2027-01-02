@@ -18,6 +18,11 @@ from pathlib import Path
 
 import pytest
 
+from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
+from mc_server_dashboard_api.servers.adapters.store_generation import (
+    StorageGenerationReader,
+)
+from mc_server_dashboard_api.servers.domain import value_objects as servers
 from mc_server_dashboard_api.storage.adapters import fs as fs_adapter
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
@@ -191,10 +196,13 @@ async def test_a_stamp_tells_whether_its_commit_flipped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str, arm: _Arm
 ) -> None:
     """A commit whose flip failed leaves the stamp naming its Worker over the
-    world from before, and the stamp says its commit did not flip; the same
-    Worker's next commit that lands says it did."""
+    world from before, and the stamp the servers context reads says its commit
+    did not flip; the same Worker's next commit that lands says it did."""
 
     rig = _rig(backend, tmp_path)
+    reader = StorageGenerationReader(storage=rig.storage, uploads=SnapshotUploads())
+    community = servers.CommunityId(rig.community.value)
+    server = servers.ServerId(rig.server.value)
     await _commit(rig, OLD, publisher="worker-a")
     arm(rig, monkeypatch)
 
@@ -202,9 +210,9 @@ async def test_a_stamp_tells_whether_its_commit_flipped(
         await _commit(rig, NEW, publisher="worker-b")
     monkeypatch.undo()
     rig.faults.clear()
-    failed = await rig.storage.settled_stamp(rig.community, rig.server)
+    failed = await reader.current_stamp(community_id=community, server_id=server)
     await _commit(rig, NEW, publisher="worker-b")
-    landed = await rig.storage.settled_stamp(rig.community, rig.server)
+    landed = await reader.current_stamp(community_id=community, server_id=server)
 
     assert [(s.publisher, s.flipped) for s in (failed, landed)] == [
         ("worker-b", False),

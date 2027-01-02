@@ -2877,10 +2877,11 @@ async def test_a_start_answered_late_then_reported_running_owes_no_group_list(
     engine: AsyncEngine, change: str | None, carried: bool
 ) -> None:
     """A start hydrates its Worker and launches with the owed ``ops.json``, but
-    its answer never comes in time. The Worker then reports the server running
-    (real sink), an operator is added in game, and a stop's final snapshot
-    publishes the set. The next start launches that file as the game left it, and
-    carries the group list only for a change made after the late start read it."""
+    its answer never comes in time. The reconciler's start meets the launch still
+    in flight, answered ``BUSY``. The Worker then reports the server running (real
+    sink), an operator is added in game, and a stop's final snapshot publishes the
+    set. The next start launches that file as the game left it, and carries the
+    group list only for a change made after the late start read it."""
 
     clock = _AdvancingClock(_NOW)
     server = await _create_server(engine, FakeFileStore(), clock)
@@ -2903,6 +2904,15 @@ async def test_a_start_answered_late_then_reported_running_owes_no_group_list(
             community_id=server.community_id, server_id=server.id
         )
     assert [e.rel_path for e in late.start_edits[-1]] == ["ops.json"]
+    held = late.held_generation(worker_id=worker, server_id=server.id)
+    assert held is not None
+    busy = FakeControlPlane(
+        place_to=worker,
+        held={(worker, server.id): held},
+        outcomes={"start": CommandOutcome(status=CommandStatus.BUSY)},
+    )
+    await _reconciler_tick(engine, busy, clock)
+    assert [kind for kind, _, _ in busy.dispatched] == ["start"]
 
     if change == "before_the_report":
         await _mark_ops(engine, server)
