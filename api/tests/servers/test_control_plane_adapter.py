@@ -12,6 +12,10 @@ import uuid
 import pytest
 
 from mc_server_dashboard_api.config import ControlSettings
+from mc_server_dashboard_api.fleet.adapters.control_plane import (
+    ControlPlaneState,
+    GrpcControlPlane,
+)
 from mc_server_dashboard_api.fleet.adapters.registry import InMemoryWorkerRegistry
 from mc_server_dashboard_api.fleet.domain.control_plane import (
     EXPIRY_MARGIN_SECONDS,
@@ -76,6 +80,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
     WorkerId,
 )
+from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from tests.fleet.fakes import FakeClock, make_worker, register_rebuilt
 
 _T0 = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
@@ -1492,6 +1497,64 @@ async def test_a_successful_snapshot_that_declares_nothing_forgets_the_held_entr
 
     assert adapter.held_generation(worker_id=worker_id, server_id=server_id) == (
         held_after
+    )
+
+
+@pytest.mark.parametrize(
+    ("recorded", "late_generations"),
+    [(False, (5,)), (True, (5, 6))],
+    ids=["one-late-since-registration", "two-late-in-a-row"],
+)
+async def test_a_start_after_late_snapshot_answers_keeps_the_workers_world(
+    recorded: bool, late_generations: tuple[int, ...]
+) -> None:
+    # The Worker holds generation 4: advertised as it registered, or recorded since.
+    # Periodic snapshots publish 5 from 4, then 6 from 5, and each answer comes
+    # after the API stopped waiting for it. The game plays on past the last one,
+    # so the Worker's scratch is newer than the store. A crash recovery, or a start
+    # after a failed final save, runs this predicate on the store's stamp, and a
+    # hydrate would replace that scratch with the store's older copy.
+    worker_uuid, server_uuid = uuid.uuid4(), uuid.uuid4()
+    worker_id, server_id = WorkerId(worker_uuid), ServerId(server_uuid)
+    registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
+    worker = make_worker(worker_id=str(worker_uuid), at=_T0)
+    state = ControlPlaneState(registry=registry)
+    queue = state.open_session(
+        worker.id,
+        registry.register(
+            worker, held_servers={} if recorded else {str(server_uuid): 4}
+        ),
+    )
+    adapter = FleetControlPlaneAdapter(
+        registry=registry,
+        control_plane=GrpcControlPlane(state, clock=FakeClock(_T0), timeout_seconds=5),
+        data_plane_base_url="https://api.example/",
+        worker_credential="shhh",
+        snapshot_timeout_seconds=0.05,
+    )
+    if recorded:
+        adapter.record_held_generation(
+            worker_id=worker_id, server_id=server_id, generation=4
+        )
+    for generation in late_generations:
+        with pytest.raises(WorkerUnavailableError):
+            await adapter.snapshot(
+                worker_id=worker_id,
+                community_id=CommunityId(uuid.uuid4()),
+                server_id=server_id,
+            )
+        await state.resolve(
+            queue.get_nowait().correlation_id,
+            worker.id,
+            pb.CommandResult(success=True, held_generation=generation),
+            received_at=_T0,
+        )
+
+    last = late_generations[-1]
+    assert adapter.holds_fresh_working_set(
+        worker_id=worker_id,
+        server_id=server_id,
+        store=StoreStamp(last, str(worker_uuid), last - 1, flipped=True),
     )
 
 

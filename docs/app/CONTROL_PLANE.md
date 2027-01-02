@@ -1442,8 +1442,10 @@ Notes:
     rather than `failure` (DATABASE.md Section 8).
   - A **result that arrives late** never resolves a later dispatch. Every
     dispatch has its own `command_id`, and a result whose dispatch the API no
-    longer waits for is dropped (Section 3). Two late results are acted on: a
-    final snapshot's, and an `EXPIRED` answer to a server's latest stop (below).
+    longer waits for is dropped (Section 3). Three late results are acted on: a
+    final snapshot's, an `EXPIRED` answer to a server's latest stop (below), and
+    the success of a periodic or on-demand snapshot that declares a held
+    generation, which the API records (Section 5.1).
 
   The expiry also assumes the command reaches the Worker promptly. It runs
   from the Worker's receipt, not from when the API sent the command, and the
@@ -1632,15 +1634,25 @@ within-session events the API can *prove* advance the Worker's scratch:
   declaration, taken at completion, cannot understate that way, so preferring it when
   present and the pre-read otherwise records the greater of the two.
 - A **snapshot publish the Worker declared it retained**, recorded at
-  the generation the Worker states in `CommandResult.held_generation`.
+  the generation the Worker states in `CommandResult.held_generation`. The answer
+  of a periodic or on-demand snapshot counts even when it comes after the API
+  stopped waiting for it (issue #6389). The API records it as it reads it, but only
+  while the session that carried the snapshot is still the Worker's current
+  registration, and only above the generation already recorded. So a late answer
+  never lowers the record, and never writes into a newer registration, which the
+  Worker's own scan seeded.
 
-The asymmetry is the point: understating what a Worker holds only costs an
-unnecessary hydrate, while overstating it would make a start skip a hydrate it needs
-and boot a stale or absent world. The snapshot case is the one where only the Worker
-can supply the proof, so the API does not infer it. Whether the Worker still holds
-what it published depends on which branch it took — a running-id snapshot keeps the
-scratch, a stopped-id one GCs it and then holds nothing at all —
-and that choice is made Worker-side from its own instance map. A server observed
+The asymmetry is the point: overstating what a Worker holds would make a start skip
+a hydrate it needs and boot a stale or absent world, while understating it makes a
+start hydrate when it need not. That hydrate is not free. It replaces the Worker's
+scratch with the store's copy, and keeps the old scratch at most as a recovery tree
+that a later successful snapshot there removes (STORAGE.md Section 4.6). When the
+scratch is ahead of the store, as after a crash or a stop whose final snapshot
+failed, the start therefore loses the play since the store's copy. The snapshot
+case is the one where only the Worker can supply the proof, so the API does not
+infer it. Whether the Worker still holds what it published depends on which branch
+it took — a running-id snapshot keeps the scratch, a stopped-id one GCs it and then
+holds nothing at all — and that choice is made Worker-side from its own instance map. A server observed
 **crashed** under `desired=running` reaches the stopped-id branch with no race
 involved, since the crash drops the instance from that map. So the Worker states the
 outcome rather than the API guessing it, and states it from the *same fact that
@@ -1650,9 +1662,9 @@ deleting branch never reaches that write. A running-id snapshot whose marker sta
 refused because the working dir was replaced mid-flight likewise
 declares nothing, so the wire signal cannot claim a generation the marker does not
 carry. A successful snapshot whose declaration is absent makes the API forget
-the record (issue #4005), on time or late: that publish declared the record as
-its base, so the second case above would take it for the lineage of a scratch that
-is gone. A start in that session hydrates; a scratch that survives (its marker
+the record (issue #4005), on time, and late for a stop's final snapshot: that
+publish declared the record as its base, so the second case above would take it for
+the lineage of a scratch that is gone. A start in that session hydrates; a scratch that survives (its marker
 stamp failed, #2284, #3999) is advertised again at the Worker's next registration,
 at the marker it carries, which the second case never takes. A failed snapshot leaves
 the record as it is: the Worker still holds what it packed. Before
@@ -1727,8 +1739,11 @@ work marks the attempt committed as soon as its upload has returned a publish,
 and the command marks it abandoned at the deadline; whichever comes first wins.
 If the commit won, the answer is a success that declares no `held_generation`.
 The API then records nothing in its held inventory and treats the result like
-any other successful snapshot. That costs at most one hydrate, and the publish
-it reports did happen. A success therefore means the commit mark won, not merely
+any other successful snapshot, and the publish it reports did happen. The
+inventory then names a generation below the store's or none, so a start on that
+Worker hydrates unless the second case of Section 5.1 applies. After a crash, or
+a stop whose final snapshot failed, that hydrate loses the play since this
+publish. A success therefore means the commit mark won, not merely
 that the store published. A publish can also land without the mark: an upload
 the API has already accepted while the work is still blocked, for instance a
 stopped server's combined pack and upload stuck in its spool cleanup. The command
