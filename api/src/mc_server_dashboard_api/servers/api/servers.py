@@ -2222,7 +2222,7 @@ async def release_server_without_snapshot(
     Not a ``/stop`` parameter: ``force`` only cuts the shutdown short (it skips the
     flush and the RCON stop), while this gives up the progression since the last
     snapshot, so it has its own route, audit operation and confirmation. It sends the
-    Worker nothing.
+    Worker nothing but the close of the server's Bedrock tunnel, as every release does.
     """
 
     try:
