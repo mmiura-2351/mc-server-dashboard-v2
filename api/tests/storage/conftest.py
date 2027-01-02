@@ -107,11 +107,12 @@ class StorageHarness:
         """Stage ``files`` as a snapshot and publish it (the common arrange step).
 
         The publish gate uses the single region rule set, so a legitimate
-        unpadded working set lands in the store.
+        unpadded working set lands in the store. The tar goes in coarse chunks,
+        each one an executor job; a test of chunked streaming stages its own.
         """
 
         handle = await self.storage.begin_snapshot(community, server)
-        await self.storage.write_snapshot(handle, tar_stream(files))
+        await self.storage.write_snapshot(handle, tar_stream(files, chunk=64 * 1024))
         await self.storage.commit_snapshot(handle)
 
     async def sweep(self) -> None:
