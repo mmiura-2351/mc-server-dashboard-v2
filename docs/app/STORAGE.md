@@ -441,9 +441,16 @@ to reclaim.
 the pool **before** it commits the server row carrying that JAR's key
 (ensure-then-commit ordering). So a freshly-pooled JAR is briefly present but
 unreferenced — exactly an orphan to the GC — while an in-flight start finishes
-committing. The GC therefore never deletes a JAR younger than a fixed safety
-window (one hour, comfortably beyond a normal start's put-to-commit gap), keyed
-off the JAR's store/upload time.
+committing. A pass therefore lists the pool once, at its start, and spares each
+JAR whose store/upload time in that listing is less than a fixed safety window old
+(one hour, comfortably beyond a normal start's put-to-commit gap). A JAR first
+pooled after the listing is not in the pass. One the listing shows older than the
+window is judged by that time even when a start pools it again during the pass:
+on fs and remote-fs the put replaces the file, restarting its time after the
+listing read it, and on the object backend the put skips the upload, so the time
+does not change. Such a JAR is kept only by the re-check of the live references
+immediately before its delete, which sees a row committed by then and none
+committed later.
 
 *Record and failures* (issue #3871). The JAR-pool GC, the plugin-cache GC and the
 resource-pack GC (Section 4.3) run a pass the same way:
@@ -2876,8 +2883,8 @@ emptied folder in the background, a few minutes after its last key is deleted
 a second time, from a second delivery of the cleaner's own delete event, so a
 file stored at that folder's path between the two passes was deleted as if it
 were the empty folder. The second queueing is a race: that delivery is lost when
-it arrives before the folder is taken off the queue, and under load 4% to 12.5%
-of the removed folders were not queued again. The API had answered success, and
+it arrives before the folder is taken off the queue, so some removed folders are
+not queued again. The API had answered success, and
 nothing was logged there. Only the creation of a folder takes a path out of the
 queue. So before `write_file`, `rename_file` or `rename_dir` stores a file at a
 path that holds none, the adapter deletes, puts and deletes an empty `<key>/`,
@@ -3417,7 +3424,10 @@ older generation replaced the scratch since. The lags that reach the allowance:
 - The Worker's own upload committed after its command ended, at its transfer
   deadline or across a Worker restart. A start that hydrates that Worker waits
   for the commit, so the hydrate serves it, and a start that skips the hydrate
-  runs on the tree the upload packed, or a newer one.
+  runs on the tree the upload packed, or a newer one, unless the Worker's host
+  lost power since the pack: the Worker makes the packed tree durable only once
+  the publish's answer reaches it, so its working set can then be older
+  ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1).
 - The Worker's own commit whose bump landed and whose flip failed (issue
   #4495, Section 2). The marker names the Worker at the new generation, with
   the base its publish declared, while `current` still holds the world from

@@ -1643,10 +1643,12 @@ class StartServer:
             # is assigned. Every caller runs this outside the lifecycle lock and its
             # unit of work, and the wait holds nothing an upload needs. A skipped
             # hydrate does not wait: the Worker runs on the tree such an upload
-            # packed, or a newer one. An upload that registers only after the wait is
-            # refused by the ``awaiting_hydrate`` mark, which every caller has set
-            # before it: the placement's commit, ``redispatch_start`` and the replay
-            # below.
+            # packed, or a newer one, unless its host lost power since the pack. The
+            # Worker makes the packed tree durable only once the upload's answer
+            # reaches it, so the working set can then be older. An upload that
+            # registers only after the wait is refused by the ``awaiting_hydrate``
+            # mark, which every caller has set before it: the placement's commit,
+            # ``redispatch_start`` and the replay below.
             #
             # The wait and the hydrate share one deadline, the hydrate budget from
             # the moment the wait begins, measured on the monotonic clock. A wait that

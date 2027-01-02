@@ -1459,9 +1459,13 @@ MC Dashboard`).
   on another Worker, or a start on that same Worker after an edit or restore of
   the files, or while a player-group change made since the server last started
   is still owed (#4311), or a delete of the server (#6248,
-  [`STORAGE.md`](../app/STORAGE.md) Section 2.1). The start writes that change
-  to the store first and the Worker then hydrates over the files it holds; the
-  notice does not say why. It also says that a Worker
+  [`STORAGE.md`](../app/STORAGE.md) Section 2.1). A player-group change is
+  written to the store's player file, when it is made if the server is at rest
+  and released and by the start otherwise, and that write makes the start
+  hydrate the Worker over the files it holds; the notice does not say why. A
+  change that leaves the store's file as it was writes nothing, so it does not
+  make the start hydrate ([`DATABASE.md`](../app/DATABASE.md) Section 7,
+  "Player groups"). It also says that a Worker
   that finds those files damaged keeps them instead and does not start the
   server until a platform administrator has recovered the world (#3204). It
   does not hold Start. There
