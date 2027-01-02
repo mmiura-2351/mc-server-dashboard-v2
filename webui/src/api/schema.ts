@@ -1621,6 +1621,10 @@ export interface paths {
          *     jar first. Nothing changes either way; removing the plugin and installing it again
          *     restores its jar. The probe looks for no jar, so it answers neither.
          *
+         *     While the server owes the steps of a restore or a plugin change, its plugin rows
+         *     can still name the mods from before it: the ``GET`` and the probe answer ``503``
+         *     ``seed_failed``. A start of the server, or a repeat of the restore, runs them.
+         *
          *     A jar that goes missing or unreachable later is met with the body flowing: the
          *     connection closes before the zip's final chunk, so the client sees an
          *     incomplete transfer rather than a complete ``mods.zip``.
@@ -1646,6 +1650,10 @@ export interface paths {
          *     ``storage_unavailable`` -- both before the headers: the ``GET`` looks for every
          *     jar first. Nothing changes either way; removing the plugin and installing it again
          *     restores its jar. The probe looks for no jar, so it answers neither.
+         *
+         *     While the server owes the steps of a restore or a plugin change, its plugin rows
+         *     can still name the mods from before it: the ``GET`` and the probe answer ``503``
+         *     ``seed_failed``. A start of the server, or a repeat of the restore, runs them.
          *
          *     A jar that goes missing or unreachable later is met with the body flowing: the
          *     connection closes before the zip's final chunk, so the client sees an
@@ -1680,6 +1688,9 @@ export interface paths {
          *     ``storage_unavailable`` when it is down. An embedded jar that goes missing or
          *     unreachable later closes the connection before the pack's final chunk.
          *
+         *     While the server owes the steps of a restore or a plugin change, the ``GET`` and
+         *     the probe answer ``503`` ``seed_failed``, as for ``mods.zip``.
+         *
          *     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
          *     resolves no loader, looks nothing up and opens no jar. Neither declares a
          *     ``Content-Length``, and neither is audited, as for ``mods.zip``.
@@ -1706,6 +1717,9 @@ export interface paths {
          *     ``plugins`` of the ``mods.zip`` download's, and ``503``
          *     ``storage_unavailable`` when it is down. An embedded jar that goes missing or
          *     unreachable later closes the connection before the pack's final chunk.
+         *
+         *     While the server owes the steps of a restore or a plugin change, the ``GET`` and
+         *     the probe answer ``503`` ``seed_failed``, as for ``mods.zip``.
          *
          *     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
          *     resolves no loader, looks nothing up and opens no jar. Neither declares a

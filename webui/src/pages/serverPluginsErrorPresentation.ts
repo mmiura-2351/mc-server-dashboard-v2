@@ -97,6 +97,9 @@ export type PluginJarOperation =
  * The "browse" routes and the client-mods downloads name no installed plugin.
  * They answer 404 `not_found` alike for a server that is gone and for a caller no longer a member of its community (REQUIREMENTS.md
  * Section 6.4), never for a mod.
+ *
+ * A download answers 503 `seed_failed` while a backup restore or a plugin
+ * change owes its steps: unlike a change, it did not try to finish them.
  */
 export function pluginErrorPresentation(
   error: unknown,
@@ -119,6 +122,9 @@ export function pluginErrorPresentation(
     error.reason === "not_found"
   ) {
     return "plugins.error.serverNotFound";
+  }
+  if (operation === "download" && error.reason === "seed_failed") {
+    return "plugins.error.downloadStepsOwed";
   }
   if (error.reason !== undefined) {
     const presentation = PLUGIN_REASON_PRESENTATION[error.reason];
