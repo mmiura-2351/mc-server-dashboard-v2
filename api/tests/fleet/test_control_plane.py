@@ -72,6 +72,7 @@ from tests.fleet.fakes import (
     FakeDatabasePing,
     FakeServerStateSink,
     RecordingRealTimeEvents,
+    make_worker,
 )
 
 _T0 = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
@@ -981,6 +982,47 @@ async def test_a_late_snapshot_result_reaches_the_sink_with_the_instant_it_was_r
     )
 
     assert sink.received == [read_at]
+
+
+@pytest.mark.parametrize(
+    ("meanwhile", "held_after"),
+    [(None, 8), ("registered_again", 5), ("newer_record", 9)],
+    ids=["in-its-session", "after-a-newer-registration", "below-a-newer-record"],
+)
+async def test_a_late_snapshot_success_records_its_declared_generation(
+    meanwhile: str | None, held_after: int
+) -> None:
+    # A periodic or on-demand snapshot answered after its dispatch timed out still
+    # says what the Worker's scratch holds: the held note takes it. Only in the
+    # registration that sent the snapshot, though: one made since carries the
+    # Worker's own scan. And never below a generation the note took meanwhile.
+    registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
+    worker = make_worker(worker_id=_WORKER, at=_T0)
+    state = ControlPlaneState(registry=registry)
+    queue = state.open_session(
+        worker.id, registry.register(worker, held_servers={_SERVER: 5})
+    )
+    control_plane = GrpcControlPlane(state, clock=FakeClock(_T0), timeout_seconds=0.05)
+    with pytest.raises(CommandTimedOutError):
+        await control_plane.dispatch(
+            worker_id=worker.id,
+            server_id=_SERVER,
+            command=SnapshotCommand(transfer_url="u", transfer_token="t"),
+        )
+    command_id = queue.get_nowait().correlation_id
+    if meanwhile == "registered_again":
+        registry.register(worker, held_servers={_SERVER: 5})
+    elif meanwhile == "newer_record":
+        registry.record_held_generation(worker.id, _SERVER, 9)
+
+    await state.resolve(
+        command_id,
+        worker.id,
+        pb.CommandResult(success=True, held_generation=8),
+        received_at=_T0,
+    )
+
+    assert registry.held_generation(worker.id, _SERVER) == held_after
 
 
 async def test_unmatched_non_snapshot_result_is_dropped() -> None:
