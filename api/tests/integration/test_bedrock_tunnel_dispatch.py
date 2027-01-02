@@ -574,6 +574,10 @@ async def test_releasing_a_held_server_closes_its_tunnel_when_the_database_then_
         sa_event.remove(engine.sync_engine, "before_cursor_execute", _refuse_when_down)
 
     assert released.assigned_worker_id is None
+    async with ServersUnitOfWork(create_session_factory(engine)) as uow:
+        row = await uow.servers.get_by_id(held.row.id)
+    assert row is not None
+    assert row.assigned_worker_id is None
     assert not held.token_valid()
     command = held.harness.queue.get_nowait().api_command
     assert command.WhichOneof("command") == "close_bedrock_tunnel"
