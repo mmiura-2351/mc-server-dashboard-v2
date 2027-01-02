@@ -304,7 +304,11 @@ its delete dialog say so ([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Sections
 Everything else for the server is removed; after the prune the server directory
 holds only `backups/<newest-id>.tar.gz` (if any), `final.tar.gz` (if published),
 the `generation` marker and the `kept-backup.json` record (below) — no
-`snapshots/`, `incoming/`, `versions/`, or `current` pointer remain. Nothing
+`snapshots/`, `incoming/`, `versions/`, or `current` pointer remain. On fs, what
+the prune fails to remove of `snapshots/` and `incoming/` is left to the sweep
+(Section 4.3), but nothing sweeps `versions/`: a fault removing it, such as an
+`EIO`, fails the delete. The row stays, marked `deletion_incomplete`, and the
+retry removes the rest (Crash-retry safety, below). Nothing
 removes the server directory after a successful delete, so the few-byte marker
 and record are retained with the archives until an operator reclaims the
 directory. The retained archives are unreferenced orphans by design (not the bug the
@@ -388,6 +392,26 @@ such as `NotFoundError`. A standing condition an operator has to clear (`EACCES`
 `EPERM`, `EROFS`, `ENOSPC`, `EDQUOT`) stays the raw `OSError`, which the API
 answers 500: a 503 would invite a retry that never succeeds.
 
+**What the API log says.** The fs adapter, and the object adapter for its
+spools, log each fault they translate at WARNING, naming the errno and the path
+the `OSError` names, at most once every 30 seconds for each errno, since a
+failing disk fails every request and the 503 names no cause. The
+`StorageUnavailableError` this translation raises leaves the fault out of its
+message, so a caller that logs it does not name it again:
+
+```text
+storage I/O fault, answered as storage unavailable (EIO: [Errno 5] Input/output error: '<root>/communities/<id>/servers/<id>/current'): faults with this errno are not logged again for 30 s
+```
+
+A fault on an open descriptor, such as a read or a write of a file, names no
+path. A fault that stops the fs pack of a deleted server's `final.tar.gz` is
+logged by the pack instead, on every attempt, with the file it stopped at
+(Section 2.1). A raw `OSError` that the API answers 500 is logged with its
+traceback. A create, an import, a change of the port or of the overrides and a
+restore's rewrite of `server.properties` answer one of their writes that fails
+503 `seed_failed`, and their WARNING names the error, such as
+`OSError: [Errno 28] No space left on device`.
+
 ### 3.1 Working-set hydrate / snapshot
 
 Serve the runtime data lifecycle (FR-DATA-4). These move the whole working set
@@ -407,7 +431,7 @@ authoritative-side stream and the atomic-publish handshake.
 | `settled_stamp(community_id, server_id) -> GenerationStamp` | Return the whole generation marker once no publish is in progress | The generation, the publisher, the declared base (issue #4005) and the snapshot a commit wrote the marker for, from one read of the marker, under the same lock as `settled_generation`. Generation 0 with none of them while no marker has been written. Under the same lock it reads the snapshot `current` names, and `flipped` says whether that is the marker's snapshot: whether the commit that wrote the marker published (Section 2). The servers context's skip-hydrate decision reads it ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1), and so does its group-file drop ([`DATABASE.md`](DATABASE.md) Section 7). |
 | `current_publisher(community_id, server_id) -> str \| None` | Return the publisher the generation marker records | The id the latest write of the marker recorded: a `commit_snapshot` records its Worker, and a restore or an at-rest edit an API sentinel. Read back from the combined `generation` marker so the publish-time generation guard (Section 8) can allow a same-Worker re-publish (lost-response self-heal) while refusing a different-Worker stale publish (A→B→A). `None` when no snapshot has been published, or the last write recorded no publisher (a publish that sent no `X-Worker-Id`, or a prune) — in which case the guard cannot prove a foreign publisher and refuses no stale base on that ground. |
 | `check_current_health(community_id, server_id) -> WorkingSetReport \| None` | Structurally fsck the on-disk authoritative snapshot | Walk `current/` for corrupt `.mca` region files. On fs the walk holds a reader lease, which is per process, so a publish in another process can reclaim the snapshot under it: the API's, under the integrity-sweep CLI's walk. So once the walk ends, or fails with an I/O error, it re-reads `current`: moved by a publish, the new `current` is walked (issue #3537). Read-only — never mutates `current/`. Raises `NotFoundError` if no snapshot has been published, or if `current` is gone once the walk ends (a delete's prune). `None` means the backend **examined nothing** — the answer of an adapter with no local working set to walk (object, the Section 7.3 limitation), deliberately not a healthy report, so the sweep can tell "nothing was looked at" from "looked at and clean". A backend answering `None` answers it for every server, published or not, since it reads nothing that would tell the two apart; the `NotFoundError` clause is the contract of an adapter that does examine. |
-| `prune_to_final_snapshot(community_id, server_id, *, fence=None)` | Collapse the working set to one retained `final.tar.gz` and drop the tree | The `DeleteServer` reclaim path (Section 2.1). Packs `current/` then removes `snapshots/`, `incoming/`, `versions/`, and the `current` pointer; advances the generation before the pointer goes, so the generation never goes down even when the caller's row delete then fails — carrying the current publisher forward until the pointer is gone, so a pointer that survives a failed prune keeps the publish-time guard refusing a stale different-publisher upload, and clearing it afterwards; leaves `backups/`. The pointer/symlink is invalidated the instant `final.tar.gz` is durable, so a crash-retry is idempotent and never re-packs over a good final. Fail-closed on a pack failure; bypasses the `.mca` gate so a corrupt server stays deletable; with nothing published there is nothing to pack, and it still removes `snapshots/`, `incoming/` and `versions/` and advances the generation, so an upload in flight is refused at commit (Section 2.1). `fence` is the caller's async check that it still holds the exclusion it started under (`DeleteServer` passes its lifecycle lock's, DATABASE.md Section 7), awaited once under the per-server lock after `final.tar.gz` is durable and before the generation advance, or before the GC when nothing is published; what it raises propagates with nothing removed or advanced. It runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. |
+| `prune_to_final_snapshot(community_id, server_id, *, fence=None)` | Collapse the working set to one retained `final.tar.gz` and drop the tree | The `DeleteServer` reclaim path (Section 2.1). Packs `current/` then removes `snapshots/`, `incoming/`, `versions/`, and the `current` pointer; advances the generation before the pointer goes, so the generation never goes down even when the caller's row delete then fails — carrying the current publisher forward until the pointer is gone, so a pointer that survives a failed prune keeps the publish-time guard refusing a stale different-publisher upload, and clearing it afterwards; leaves `backups/`. The pointer/symlink is invalidated the instant `final.tar.gz` is durable, so a crash-retry is idempotent and never re-packs over a good final. Fail-closed on a pack failure; on fs a failed removal of `versions/`, which no sweep reclaims, raises too, so the caller's retry finishes it; bypasses the `.mca` gate so a corrupt server stays deletable; with nothing published there is nothing to pack, and it still removes `snapshots/`, `incoming/` and `versions/` and advances the generation, so an upload in flight is refused at commit (Section 2.1). `fence` is the caller's async check that it still holds the exclusion it started under (`DeleteServer` passes its lifecycle lock's, DATABASE.md Section 7), awaited once under the per-server lock after `final.tar.gz` is durable and before the generation advance, or before the GC when nothing is published; what it raises propagates with nothing removed or advanced. It runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. |
 
 The hydrate/snapshot **wire transport** (how `ReadStream`/`WriteStream` bytes
 cross the API↔Worker boundary) is the data plane (Section 8). `Storage` only
@@ -3089,7 +3113,8 @@ part of a gzip bomb can still inflate to the whole cap, so the probe
 decompresses each part the store delivers on a worker thread, not on the event
 loop (issue #3914). The bytes the read delivers are
 spooled to a local temp file, which a sound read then walks member by member the
-way restore does, discarding the bytes: bytes the store can produce can still hold
+way restore does, discarding the bytes of every member but a `.mca` one
+(below): bytes the store can produce can still hold
 nothing restore can stage. A member the archive member rule (Section 3.3)
 refuses raises `ArchiveUnreadableError`, and so does an archive that does not
 read to its end the way restore reads it (One archive member rule, Section 3.3);
@@ -3650,7 +3675,11 @@ regardless as a regular file (hard link) or leaves it out (symlink), and an
 object has no way to be one, issue #3371), and the unpack refuses, before its
 swap, a body that does not end at the tar end-of-archive marker, issue #4812;
 snapshot = pack the
-working dir into a tar and POST it with a `Content-Length`. Before packing, the
+working dir into a tar and POST it with a `Content-Length`. Only the `204`
+above counts as a publish, and neither call follows a redirect, since no URL
+the API hands the Worker answers one: a redirect, or a `200` page from
+something in front of the API, fails the transfer, so a stop's final snapshot
+answered that way keeps the scratch (issue #6419). Before packing, the
 Worker runs a structural region fsck over the working set: if any
 `.mca` file is found corrupt, the snapshot is refused at source with a
 `TRANSFER_FAILED` outcome whose message reads `snapshot refused: <n>/<total>

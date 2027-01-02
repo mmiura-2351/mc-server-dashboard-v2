@@ -83,10 +83,20 @@ type Client struct {
 	logger *slog.Logger
 }
 
-// New builds a Client over the given *http.Client (built with the control
-// channel's TLS posture in the wiring layer).
+// New builds a Client over a copy of the given *http.Client (built with the
+// control channel's TLS posture in the wiring layer) that follows no redirect. No
+// URL the API hands the Worker redirects, so a redirect comes from something in
+// front of the API, such as a proxy's login page. The copy takes the redirect as
+// the answer, and Hydrate and UploadSnapshot fail on its status instead of taking
+// the page it names for the API's answer. A nil httpClient stands for the zero
+// http.Client.
 func New(httpClient *http.Client) *Client {
-	return &Client{http: httpClient, logger: slog.Default()}
+	var hc http.Client
+	if httpClient != nil {
+		hc = *httpClient
+	}
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Client{http: &hc, logger: slog.Default()}
 }
 
 // WithLogger sets the logger used for pack-time observability (cap/pad
@@ -250,7 +260,9 @@ func (cw ctxWriter) Write(p []byte) (int, error) {
 // UploadSnapshot streams the tar spool file at spoolPath to url, declaring
 // baseGeneration and workerID for the API's publish-time generation guard. It
 // returns the NEW store generation the publish produced (the value of the API's
-// response header); 0 when the header is absent.
+// response header); 0 when the header is absent. Only a 204 is a publish: the API
+// answers one with nothing else, so any other answer, a 200 page from a proxy
+// included, is an error.
 func (c *Client) UploadSnapshot(ctx context.Context, url, token, spoolPath string, baseGeneration uint64, workerID string) (uint64, error) {
 	f, err := os.Open(spoolPath)
 	if err != nil {
@@ -284,7 +296,7 @@ func (c *Client) UploadSnapshot(ctx context.Context, url, token, spoolPath strin
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusNoContent {
 		return 0, fmt.Errorf("datatransfer: snapshot: unexpected status %s", resp.Status)
 	}
 	return parseGeneration(resp.Header), nil

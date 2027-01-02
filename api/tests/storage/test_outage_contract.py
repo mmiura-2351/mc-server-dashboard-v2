@@ -35,7 +35,9 @@ import contextlib
 import contextvars
 import errno
 import functools
+import logging
 import os
+import re
 import resource
 import tempfile
 from collections.abc import Awaitable, Callable, Iterator
@@ -44,6 +46,7 @@ from typing import Any
 
 import pytest
 
+from mc_server_dashboard_api.storage.adapters import fs
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.domain.errors import StorageUnavailableError
@@ -320,6 +323,44 @@ async def test_fs_path_exists_does_not_take_a_fault_of_its_lstat_for_absent(
             await rig.storage.path_exists(*rig.scope, _FILE)
     finally:
         await rig.close()
+
+
+# 19 fsyncs on the fs backend, at 10 s each plus 30 s.
+@pytest.mark.timeout(19 * 10 + 30)
+async def test_an_fs_io_fault_is_logged_once_per_errno_with_its_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A route answers the fault with a bare 503, so this line is the cause."""
+
+    warned: dict[int, float] = {}
+    monkeypatch.setattr(fs, "_io_fault_warnings", warned)
+    rig = _Rig("fs", tmp_path)
+    await rig.arrange()
+    lstat = os.lstat
+
+    def _leaf_eio(path: Any, **kwargs: Any) -> os.stat_result:
+        if os.path.basename(path) == _FILE.value:
+            raise OSError(errno.EIO, os.strerror(errno.EIO), path)
+        return lstat(path, **kwargs)
+
+    async def read() -> list[str]:
+        caplog.clear()
+        with pytest.raises(StorageUnavailableError):
+            await rig.storage.read_file(*rig.scope, _FILE)
+        return [record.getMessage() for record in caplog.records]
+
+    monkeypatch.setattr(os, "lstat", _leaf_eio)
+    try:
+        with caplog.at_level(logging.INFO):
+            [line] = await read()
+            assert await read() == []
+            for fault in warned:
+                warned[fault] -= 30.0
+            assert len(await read()) == 1
+    finally:
+        await rig.close()
+    assert "EIO" in line
+    assert re.search(rf"'{re.escape(str(tmp_path))}/\S+/{_FILE.value}'", line), line
 
 
 _THROUGH_OUT: dict[str, _Call] = {

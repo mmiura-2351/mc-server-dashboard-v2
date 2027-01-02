@@ -8,13 +8,14 @@ transport. No test reaches Modrinth or a version catalog.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import hashlib
 import io
 import json
 import uuid
 import zipfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -42,6 +43,7 @@ from mc_server_dashboard_api.dependencies import (
     get_permission_checker,
 )
 from mc_server_dashboard_api.servers.adapters.modrinth_catalog import ModrinthCatalog
+from mc_server_dashboard_api.servers.application.backups import RestoreBackup
 from mc_server_dashboard_api.servers.application.client_modpack import (
     DownloadClientModpack,
     DownloadClientMrpack,
@@ -50,12 +52,19 @@ from mc_server_dashboard_api.servers.application.client_modpack_zip import (
     stream_client_modpack,
 )
 from mc_server_dashboard_api.servers.application.mrpack import parse_index
+from mc_server_dashboard_api.servers.domain.backup import (
+    Backup,
+    BackupHealth,
+    BackupId,
+    BackupSource,
+)
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogFile,
     CatalogProject,
     CatalogVersion,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
+from mc_server_dashboard_api.servers.domain.errors import BackupStorageUnavailableError
 from mc_server_dashboard_api.servers.domain.loader_versions import LoaderVersions
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
@@ -79,12 +88,14 @@ from mc_server_dashboard_api.servers.domain.version_validator import (
 from tests.client_utils import enter_client
 from tests.identity.fakes import make_user
 from tests.servers.fakes import (
+    FakeBackupArchiveStore,
     FakeCatalogProvider,
     FakeClock,
     FakePluginCacheStore,
     FakeUnitOfWork,
 )
 from tests.servers.test_modrinth_catalog_adapter import _route_to
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 12, 15, 12, 0, tzinfo=dt.UTC)
 _MEDIA_TYPE = "application/x-modrinth-modpack+zip"
@@ -526,6 +537,66 @@ def test_a_download_is_refused_while_a_restore_owes_its_steps(download: str) -> 
     assert resp.status_code == probed.status_code == 503
     assert resp.json()["reason"] == "seed_failed"
     assert env.cache.opens == []
+
+
+class _StoreDownAtThePublish(FakeBackupArchiveStore):
+    """Runs the restore's fence, then fails before the publish, as an outage does."""
+
+    async def restore(
+        self,
+        *,
+        community_id: ServersCommunityId,
+        server_id: ServerId,
+        storage_ref: str,
+        force: bool = False,
+        fence: Callable[[], Awaitable[None]] | None = None,
+        check_properties: Callable[[bytes | None], Awaitable[None]] | None = None,
+    ) -> int:
+        if fence is not None:
+            await fence()
+        raise BackupStorageUnavailableError(str(server_id.value))
+
+
+@pytest.mark.parametrize("download", ["mrpack", "download"])
+def test_a_restore_that_published_nothing_leaves_the_downloads_working(
+    download: str,
+) -> None:
+    # The store failed before it published, so the mods are the ones the rows name.
+    env = _env()
+    _mod(env, 1, "mod.jar", b"mod-bytes", side="both")
+    backup = Backup(
+        id=BackupId.new(),
+        server_id=env.server.id,
+        storage_ref="ref",
+        size_bytes=None,
+        source=BackupSource.MANUAL,
+        health=BackupHealth.HEALTHY,
+        created_by=None,
+        created_at=_NOW,
+    )
+    env.uow.backups.seed(backup)
+    restore = RestoreBackup(
+        uow=env.uow,
+        backup_store=_StoreDownAtThePublish(),
+        ownership=FakeStoreOwnership(),
+    )
+    with pytest.raises(BackupStorageUnavailableError):
+        asyncio.run(
+            restore(
+                community_id=env.server.community_id,
+                server_id=env.server.id,
+                backup_id=backup.id,
+            )
+        )
+    modpack = DownloadClientModpack(uow=env.uow, cache=env.cache)
+    _shared_app.dependency_overrides[get_download_client_modpack] = lambda: modpack
+    client = _client(env)
+    url = env.url.replace("mrpack", download)
+
+    resp = client.get(url)
+    probed = client.head(url)
+
+    assert resp.status_code == probed.status_code == 200
 
 
 def test_head_answers_the_gets_headers_and_calls_nothing() -> None:

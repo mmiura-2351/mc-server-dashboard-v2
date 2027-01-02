@@ -164,13 +164,17 @@ candidate, `vX.Y.Z-rc.N`, which dev checks before the final tag goes on the
 same commit. To cut a release:
 
 1. Pick the commit to release — normally the latest `main` — and confirm its CI
-   is green. Every line this prints must read `success`; a commit lists only
-   the workflows its paths trigger:
+   is green. Every line this prints must read `success`. It lists the commit's
+   push runs: `sanity`, which every push to `main` runs, the workflows that the
+   paths it changed trigger, and a `release` run for each tag already on it.
+   Without `--event push` the list also holds Dependabot's and scheduled runs,
+   and `gh run list` returns 20 runs unless `--limit` says otherwise:
 
    ```sh
    git fetch origin
    S="$(git rev-parse origin/main)"      # or "$(git rev-parse <sha>)"
-   gh run list --commit "$S" --json name,conclusion,status \
+   gh run list --commit "$S" --event push --limit 100 \
+     --json name,conclusion,status \
      --jq '.[] | "\((.conclusion | select(. != "")) // .status) \(.name)"'
    ```
 

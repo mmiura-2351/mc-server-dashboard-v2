@@ -23,7 +23,8 @@ How v2 takes on and updates third-party dependencies. This document fixes the
     path, so a major bump is inherently a separate, explicit change;
     minor/patch updates are selected by the module graph.
   - Node (`webui/`): caret ranges (`^x.y.z`), which admit minor/patch and cap
-    the next major (for a `0.x` library, the next minor).
+    the next major (for a `0.x` library, the next minor). The dev dependencies
+    take them too, except `@playwright/test`, which is pinned exactly.
 - **Dev / tooling dependencies** (linters, test runners, type checkers, build
   helpers) are kept current with lower-bound-style ranges that still **cap the
   next major** (e.g. `mypy-protobuf<6`, `pytest-asyncio<2`, `pytest-timeout<3`):
@@ -287,8 +288,8 @@ The resolver cutoff here complements the npm and Python merge-time resolved
 package checks in Section 3.
 
 **Pins no ecosystem watches:** the `docker` ecosystems read the `Dockerfile`s
-in `/api`, `/worker` and `/relay`, and `docker-compose` reads `compose.yaml`,
-so an image pinned anywhere else is
+in `/api`, `/worker` and `/relay`, and `docker-compose` reads the `image:`
+lines of `compose.yaml`, so an image named anywhere else is
 invisible to Dependabot and is bumped by hand:
 
 - **PostgreSQL** — `services.postgres.image` in `.github/workflows/api.yml`,
@@ -300,6 +301,12 @@ invisible to Dependabot and is bumped by hand:
   it drifts unnoticed (#2906).
 - **SeaweedFS** — the `docker run` line in `api.yml`'s `live-s3` job. Follows
   the `seaweedfs` image in `compose.yaml`.
+- **Java runtimes** — the per-Java-major images of the Minecraft server
+  containers, in the worker's `MCD_WORKER_DRIVER_CONTAINER_IMAGES` in
+  `compose.yaml`: an environment variable, not an `image:` line. They name
+  floating tags (`eclipse-temurin:<major>-jre`, `eclipse-temurin:16-jdk`,
+  `azul/zulu-openjdk:7`) and no digest, so the guard below has nothing to
+  check in them.
 
 **A guard enforces the follow-compose rule** (#2905). The re-pin stays manual,
 but a PR that moves either `compose.yaml` image without it no longer passes:

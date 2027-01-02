@@ -1,6 +1,7 @@
 /* MC Server Dashboard — Web UI mockup
- * Dark operations-console theme. All colors via custom properties so a light
- * theme later is a token swap (WEBUI_SPEC.md Section 7.5).
+ * Dark operations-console theme. Its base colors are custom properties, but
+ * the rules below also set colors as literals, so a light theme is not a
+ * token swap alone (WEBUI_SPEC.md Section 7.5).
  */
 
 :root {

@@ -82,6 +82,7 @@ from mc_server_dashboard_api.servers.application.import_detection import (
     detected_server_type,
 )
 from mc_server_dashboard_api.servers.application.load_server import load_server
+from mc_server_dashboard_api.servers.application.log_cause import log_cause
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.application.plugin_cache import (
     ingest_into_cache,
@@ -1643,8 +1644,10 @@ class ImportServer:
         in the archive are never used: a catalog install finds a cached jar by any
         community's row, so a row names no jar this import did not read. A row whose
         jar the archive lacks has no hash. A blob already cached is written
-        again, so that the cache's garbage collection does not take it for an old one
-        before the rows commit. A jar the cache cannot store leaves its row with no
+        again, which restarts its store time, the age the GC's safety window reads
+        (``plugin_cache_gc``). A GC pass that re-read that time before the write can
+        still delete the blob after it, and the row then names a blob the cache does
+        not hold. A jar the cache cannot store leaves its row with no
         ``sha256``, as a restore does. The next restore stores it, but for a
         client-only mod's, which the working set does not hold.
         """
@@ -1867,8 +1870,9 @@ async def publish_working_set(
         raise
     except Exception as exc:
         _logger.warning(
-            "working-set publish failed; server row committed but working set "
-            "is unpublished (delete it and create or import it again)",
+            "working-set publish failed (%s); server row committed but "
+            "working set is unpublished (delete it and create or import it again)",
+            log_cause(exc),
             extra={"server_id": str(server_id.value)},
         )
         raise WorkingSetSeedFailedError(str(server_id.value)) from exc

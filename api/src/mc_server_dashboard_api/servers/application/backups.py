@@ -105,6 +105,7 @@ from mc_server_dashboard_api.servers.application.files import (
     _refuse_reserved_root_name,
 )
 from mc_server_dashboard_api.servers.application.load_server import load_server
+from mc_server_dashboard_api.servers.application.log_cause import log_cause
 from mc_server_dashboard_api.servers.application.manage_server import (
     config_after_restore,
 )
@@ -157,6 +158,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupNotFoundError,
     BackupRestoreIncompleteError,
     BackupRestorePartiallyPublishedError,
+    BackupRestorePublicationUnknownError,
     BackupStorageLowError,
     BackupStorageUnavailableError,
     BackupUnchangedError,
@@ -173,6 +175,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     RetentionAlreadySetError,
     ServerBusyError,
     ServerFileNotFoundError,
+    ServerFileStorageUnavailableError,
     ServerNotStoppedError,
     StoreNotOwnedError,
     UnsupportedPluginServerTypeError,
@@ -653,9 +656,11 @@ class RestoreBackup:
 
     The two are owed from the publish on, and a process killed there runs neither. So
     the marks above commit with the server's ``restore_incomplete``, which the last
-    step clears. A server left with it gets the steps from :meth:`finish`, at the next
-    start of the API (:class:`FinishInterruptedRestores`) or, before that, of the
-    server. The quarantine of a forced corrupt backup is not among them: the backup
+    step clears. A store that then fails without publishing
+    (:class:`BackupStorageUnavailableError`) clears it again, unless the server had it
+    before the restore. A server left with it gets the steps from :meth:`finish`, at
+    the next start of the API (:class:`FinishInterruptedRestores`) or, before that, of
+    the server. The quarantine of a forced corrupt backup is not among them: the backup
     reads as before until a check or an unforced restore finds it corrupt again.
 
     The post-publication steps run for EVERY restore that published, a forced corrupt
@@ -669,7 +674,8 @@ class RestoreBackup:
     carrying the corrupt count of a forced corrupt backup that published, so the edge
     audits the force-restore whatever failed after it. A store that fails past its flip
     has published, so the steps still run over the restored working set; one of them
-    failing is then the answer, with the store's failure logged.
+    failing is then the answer, with the store's failure logged. When the store could
+    not confirm its flip, the error says so (``publication_unknown``).
     """
 
     uow: UnitOfWork
@@ -729,9 +735,12 @@ class RestoreBackup:
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerNotStoppedError)
                 keys = await self._platform_keys(server_id)
+                owed = False
 
                 async def before_publish() -> None:
+                    nonlocal owed
                     await self._owe_steps(server_id)
+                    owed = True
                     await lock.ensure_held()
 
                 try:
@@ -739,9 +748,11 @@ class RestoreBackup:
                     # the slow staging and right before it publishes: a check here would
                     # leave the whole staging unguarded. What the restore owes from the
                     # publish on is recorded there too, so a restore refused earlier
-                    # records nothing; one that fails between the two leaves steps that
-                    # are harmless over the prior set. Before that it hands over the
-                    # staged server.properties, which the keys must not take past 4 MiB.
+                    # records nothing. One whose store fails between the two takes the
+                    # server's mark back below; any other failure there leaves steps
+                    # that are harmless over the prior set. Before that it hands over
+                    # the staged server.properties, which the keys must not take past
+                    # 4 MiB.
                     corrupt_count = await self.backup_store.restore(
                         community_id=community_id,
                         server_id=server_id,
@@ -812,6 +823,23 @@ class RestoreBackup:
                     raise BackupUnreadableError(
                         storage_ref, why="the archive is missing"
                     ) from exc
+                except BackupStorageUnavailableError:
+                    # The store published nothing, so the steps the fence recorded are
+                    # not owed: the server's mark, which the client modpack downloads
+                    # refuse on, goes back to what it was. An earlier restore's mark
+                    # stays. The group-sync marks stay too, harmless over the prior
+                    # files.
+                    if owed and not server.restore_incomplete:
+                        try:
+                            await self._disown_steps(lock, server_id)
+                        except Exception:  # noqa: BLE001
+                            _LOG.warning(
+                                "a restore that published nothing could not take "
+                                "back its restore_incomplete mark",
+                                exc_info=True,
+                                extra={"server_id": str(server_id.value)},
+                            )
+                    raise
                 except BackupRestorePartiallyPublishedError as exc:
                     # The store published the backup, then failed before its restore
                     # returned, or cannot tell whether it published. The restored
@@ -821,6 +849,7 @@ class RestoreBackup:
                     partial = exc
                     corrupt_count = exc.corrupt_count
                 published = corrupt_count
+                unconfirmed = isinstance(partial, BackupRestorePublicationUnknownError)
                 # Published: the restored working set stands whatever fails from here
                 # on, so every later step's failure carries the restore's identity —
                 # above all a forced corrupt one, which the edge must still audit as the
@@ -846,6 +875,7 @@ class RestoreBackup:
                         str(server_id.value),
                         cause=exc,
                         forced_corrupt_count=corrupt_count,
+                        publication_unknown=unconfirmed,
                     )
                     raise incomplete from exc
                 if partial is not None:
@@ -853,6 +883,7 @@ class RestoreBackup:
                         str(server_id.value),
                         cause=partial,
                         forced_corrupt_count=corrupt_count,
+                        publication_unknown=unconfirmed,
                     )
                     raise incomplete from partial
                 return RestoreResult(
@@ -954,6 +985,13 @@ class RestoreBackup:
                 if kind in managed:
                     await self.uow.groups.mark_sync_pending([server_id], kind)
             await self.uow.servers.set_restore_incomplete(server_id, True)
+            await self.uow.commit()
+
+    async def _disown_steps(self, lock: HeldLifecycleLock, server_id: ServerId) -> None:
+        # Another restore can set the mark once the lock is gone.
+        await lock.ensure_held()
+        async with self.uow:
+            await self.uow.servers.set_restore_incomplete(server_id, False)
             await self.uow.commit()
 
     async def _run_steps(
@@ -1077,7 +1115,8 @@ class RestoreBackup:
         except Exception as exc:
             _LOG.warning(
                 "re-applying the platform-managed server.properties keys after a "
-                "restore failed; the restored file may bind a stale port",
+                "restore failed (%s); the restored file may bind a stale port",
+                log_cause(exc),
                 extra={"server_id": str(server_id.value)},
             )
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
@@ -1240,7 +1279,8 @@ async def _reconcile_plugins(
     already holds its blob, which restarts the blob's store time for the plugin-cache
     GC. Once the rows have committed, each blob they stored is checked, and one the GC
     took in between is stored again from its jar. One that cannot be leaves its rows
-    naming no blob, as a failed store in step 3 does.
+    naming no blob, as a failed store in step 3 does. A store outage stops the check,
+    and leaves the rows of the blobs it had not settled as they are.
 
     A ghost whose ingestion fails is logged and skipped, and a jar whose manifest cannot
     be read, a ghost or a shifted one, leaves its row with empty manifest fields (the
@@ -1545,22 +1585,36 @@ async def _store_again_if_gone(
     A committed row keeps its blob from the plugin-cache GC, which re-reads the rows
     before each delete, but a pass that made that read, and the one of the blob's
     store time, before the reconcile wrote the blob can still delete it. So each blob
-    the reconcile stored is checked once its rows have committed, and a gone one is
-    stored again from the jar it was read from. One that cannot be leaves its rows
-    naming no blob, as a failed store before the commit does, so a later restore
-    stores the jar again. Returns the blobs that could not be stored again.
+    the reconcile stored is checked once its rows have committed, and one the cache
+    answers is gone is stored again from the jar it was read from. One that cannot be
+    leaves its rows naming no blob, as a failed store before the commit does, so a
+    later restore stores the jar again. A store outage says nothing about a blob, so
+    it stops the check and leaves the rows of the blobs not yet settled as they are:
+    each further call would wait out the same refusal under the lifecycle lock.
+    Returns the blobs that could not be stored again.
     """
 
     lost: set[str] = set()
     for sha256, jar_path in stored.items():
-        if await _holds_blob(cache, sha256):
-            continue
+        try:
+            if await holds_blob(cache, sha256):
+                continue
+        except PluginCacheStorageUnavailableError:
+            _LOG.warning(
+                "plugin reconcile: the plugin cache could not be reached to check "
+                "the blob of %s; the check is stopped and the rows are left as "
+                "they are",
+                jar_path,
+                exc_info=True,
+                extra={"server_id": str(server_id.value)},
+            )
+            break
         try:
             jar_bytes = await file_store.read_file(
                 community_id=community_id, server_id=server_id, rel_path=jar_path
             )
             await ingest_into_cache(cache, jar_bytes)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             _LOG.warning(
                 "plugin reconcile: the plugin cache lost the blob of %s and could "
                 "not store it again; its row is left for the next restore",
@@ -1569,6 +1623,11 @@ async def _store_again_if_gone(
                 extra={"server_id": str(server_id.value)},
             )
             lost.add(sha256)
+            if isinstance(
+                exc,
+                (PluginCacheStorageUnavailableError, ServerFileStorageUnavailableError),
+            ):
+                break
     if not lost:
         return lost
     await lock.ensure_held()

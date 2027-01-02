@@ -2555,9 +2555,11 @@ type CommandResult struct {
 	// not written reports (e.g. a snapshot whose working dir was replaced
 	// mid-flight). The API records a held generation only when this is present,
 	// so an absent field — including from an older Worker that never sets it —
-	// leaves its inventory stale and the next start hydrates, which is the safe
-	// direction: understating what a Worker holds costs one hydrate, while
-	// overstating it makes a start skip a hydrate it needs and boot an empty or
+	// leaves its inventory stale and the next start hydrates. Understating what a
+	// Worker holds makes a start hydrate when it need not, and the hydrate replaces
+	// the scratch with the store's copy, so a scratch ahead of the store (after a
+	// crash, or a stop whose final snapshot failed) loses the play since that copy.
+	// Overstating it makes a start skip a hydrate it needs and boot an empty or
 	// stale world.
 	HeldGeneration *uint64 `protobuf:"varint,6,opt,name=held_generation,json=heldGeneration,proto3,oneof" json:"held_generation,omitempty"`
 	unknownFields  protoimpl.UnknownFields
