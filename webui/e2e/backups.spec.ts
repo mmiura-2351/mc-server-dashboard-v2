@@ -1,4 +1,9 @@
-import { type APIRequestContext, expect, test } from "@playwright/test";
+import {
+  type APIRequestContext,
+  expect,
+  type Page,
+  test,
+} from "@playwright/test";
 import {
   createServer,
   login,
@@ -70,6 +75,18 @@ async function setupBackup(request: APIRequestContext) {
   };
 }
 
+// The requests the page sends from now on with this method and path. A flow that
+// cancels once and confirms once sends one.
+function sentRequests(page: Page, method: string, path: RegExp): string[] {
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === method && path.test(new URL(r.url()).pathname)) {
+      sent.push(r.url());
+    }
+  });
+  return sent;
+}
+
 // The confirm stays disabled until DELETE is typed, and Cancel keeps the
 // backup.
 test("owner deletes a backup after typing DELETE", async ({
@@ -77,6 +94,7 @@ test("owner deletes a backup after typing DELETE", async ({
   request,
 }) => {
   const { owner, path, backup, backupIds } = await setupBackup(request);
+  const sent = sentRequests(page, "DELETE", /\/backups\/[^/]+$/);
 
   await signIn(page, owner.username, owner.password);
   await page.goto(path);
@@ -103,6 +121,7 @@ test("owner deletes a backup after typing DELETE", async ({
   await phrase.fill("DELETE");
   await confirm.click();
   await expect(page.getByText("No backups yet.")).toBeVisible();
+  expect(sent).toHaveLength(1);
   expect(await backupIds()).not.toContain(backup.id);
 });
 
@@ -114,6 +133,7 @@ test("owner restores a backup after typing RESTORE", async ({
 }) => {
   const { owner, path, writeMarker, readMarker } = await setupBackup(request);
   await writeMarker("changed since");
+  const sent = sentRequests(page, "POST", /\/restore$/);
 
   await signIn(page, owner.username, owner.password);
   await page.goto(path);
@@ -140,4 +160,5 @@ test("owner restores a backup after typing RESTORE", async ({
   await confirm.click();
   await expect(dialog).toBeHidden();
   expect(await readMarker()).toBe("backed up");
+  expect(sent).toHaveLength(1);
 });
