@@ -732,15 +732,15 @@ async def assign_resource_pack(
 
     A ``server.properties`` the pack keys would take past 4 MiB, the most the
     Worker reads at start, as written or once the server's next start writes
-    its port and RCON settings over it, is 413 ``file_too_large``, before the
-    assignment changes.
+    its port, RCON and resource-pack settings over it, is 413 ``file_too_large``,
+    before the assignment changes.
 
     A ``server.properties`` that a Java the server may run on would read, once its next
-    start writes its port and RCON settings over it, with a pack key other than the one
-    the assign writes, or with another platform-managed key otherwise than before, is
-    422 ``platform_managed_key`` naming the key, before the assignment changes. Java 7
-    and 8 read some crafted lines otherwise than later Javas do; the files API repairs
-    such a file.
+    start writes its port, RCON and resource-pack settings over it, with a pack key
+    other than the one the assign writes, or with another platform-managed key
+    otherwise than before, is 422 ``platform_managed_key`` naming the key, before the
+    assignment changes. Java 7 and 8 read some crafted lines otherwise than later Javas
+    do; the files API repairs such a file.
     """
 
     from mc_server_dashboard_api.servers.domain.value_objects import (

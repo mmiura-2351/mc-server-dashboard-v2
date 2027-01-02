@@ -1300,8 +1300,8 @@ def test_a_write_that_repairs_a_file_java_throws_on_is_allowed() -> None:
 
 
 # A file as the platform writes it, and writes a user may make to it. A start of
-# a server with an assigned port drops the file's port and RCON lines and writes
-# its seed's before and after the rest (javaproperties.ReplaceKeys).
+# a server with an assigned port drops the file's port, RCON and resource-pack
+# lines and writes its seed's before and after the rest (javaproperties.ReplaceKeys).
 STARTED_FILE = (
     b"motd=A Minecraft Server\nenable-rcon=true\nrcon.port=25575\n"
     b"rcon.password=tok\nserver-port=30001\n"
