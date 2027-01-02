@@ -3,8 +3,9 @@
 // Bedrock-enabled server it dials the relay's Bedrock tunnel QUIC listener
 // outbound, authenticates with the OpenBedrockTunnel command's token, and
 // pumps RakNet datagrams both directions between the relay and the
-// container's Geyser port (docker network, :19132/udp — the same host the
-// TCP tunnel resolves via dialHost, worker/internal/adapters/tunnel/tunnel.go).
+// container's Geyser port, at the address the container driver resolves for the
+// server: its container name over a user-defined network, else the host
+// loopback port the driver published Geyser's UDP port on.
 //
 // One Manager serves the whole Worker; it owns at most one live-or-reconnecting
 // tunnel per server. Open is idempotent for a repeated command carrying the
@@ -42,12 +43,6 @@ import (
 // Bedrock tunnel listener (docs/app/BEDROCK_TUNNEL.md Section 4); it must
 // match relay/internal/bedrock.ALPN exactly.
 const ALPN = "mcsd-bedrock/1"
-
-// geyserPort is Geyser's constant in-container RakNet port
-// (docs/app/BEDROCK_TUNNEL.md Section 2): every server's container listens
-// here regardless of its public bedrock_port, since each server has its own
-// container.
-const geyserPort = "19132"
 
 // handshakeTimeout bounds one dial-and-handshake attempt: the QUIC dial, the
 // TunnelHello send, and the TunnelHelloAck read must complete within it
@@ -121,9 +116,9 @@ type Manager struct {
 	// baseCtx bounds every tunnel's lifetime: cancelling it (Worker shutdown)
 	// gracefully closes every open connection, mirroring
 	// worker/internal/adapters/tunnel.Dialer's baseCtx.
-	baseCtx    context.Context
-	gameBindIP string
-	gameHost   func(serverID string) string
+	baseCtx context.Context
+	// geyserAddr resolves the host:port a server's Geyser port is dialed at.
+	geyserAddr func(serverID string) (string, error)
 	logger     *slog.Logger
 
 	backoff   session.Backoff
@@ -159,23 +154,17 @@ type tunnelHandle struct {
 	connected bool
 }
 
-// New builds a Manager. baseCtx bounds every tunnel's lifetime. gameBindIP and
-// gameHost resolve the per-server Geyser dial target exactly as the TCP
-// tunnel's dialHost does (worker/internal/adapters/tunnel/tunnel.go): the
-// container name over a user-defined network (gameHost), else the
-// gameBindIP-derived loopback. A nil gameHost is treated as the no-network
-// case (always loopback), mirroring tunnel.New.
-func New(baseCtx context.Context, gameBindIP string, gameHost func(serverID string) string, logger *slog.Logger) *Manager {
+// New builds a Manager. baseCtx bounds every tunnel's lifetime. geyserAddr
+// resolves the host:port to send a server's datagrams to, the container
+// driver's GeyserAddr; each connection resolves it anew, as a relaunch moves a
+// server's Geyser port when no network is configured.
+func New(baseCtx context.Context, geyserAddr func(serverID string) (string, error), logger *slog.Logger) *Manager {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	if gameHost == nil {
-		gameHost = func(string) string { return "" }
-	}
 	m := &Manager{
 		baseCtx:    baseCtx,
-		gameBindIP: gameBindIP,
-		gameHost:   gameHost,
+		geyserAddr: geyserAddr,
 		logger:     logger,
 		backoff:    session.DefaultBackoff,
 		randFloat:  rand.Float64,
@@ -348,13 +337,21 @@ func (m *Manager) dialAndHandshake(ctx context.Context, spec Spec, tlsCfg *tls.C
 	return conn, nil
 }
 
-// pump exchanges RakNet datagrams over conn until ctx is cancelled or the
-// connection drops. Flow state (the per-flow local UDP sockets) is entirely
-// local to this call and is discarded when it returns: a redial starts a
+// pump exchanges RakNet datagrams over conn, with the Geyser address geyserAddr
+// resolves for spec's server, until ctx is cancelled or the connection drops. A
+// server with no address has nothing to forward to: pump closes conn at once, and
+// run redials after its backoff. Flow state (the per-flow local UDP sockets) is
+// entirely local to this call and is discarded when it returns: a redial starts a
 // fresh flow registry, since flow ids are connection-scoped
 // (docs/app/BEDROCK_TUNNEL.md Section 5).
 func (m *Manager) pump(ctx context.Context, conn *quic.Conn, spec Spec) {
-	target := net.JoinHostPort(m.dialHost(spec.ServerID), geyserPort)
+	target, err := m.geyserAddr(spec.ServerID)
+	if err != nil {
+		m.logger.Warn("bedrock tunnel: no Geyser address to forward to; closing the connection",
+			"server_id", spec.ServerID, "error", err)
+		_ = conn.CloseWithError(0, "worker closing")
+		return
+	}
 	flows := newFlowRegistry(m.dialUDP, target, conn, m.logger, spec.ServerID)
 	defer flows.closeAll()
 
@@ -397,21 +394,6 @@ func (m *Manager) pump(ctx context.Context, conn *quic.Conn, spec Spec) {
 	// CONNECTION_CLOSE rather than waiting out its idle timeout
 	// (docs/app/BEDROCK_TUNNEL.md Section 3: graceful close is binding).
 	_ = conn.CloseWithError(0, "worker closing")
-}
-
-// dialHost picks the host to reach serverID's Geyser port at, mirroring
-// worker/internal/adapters/tunnel.Dialer.dialHost exactly so the TCP tunnel
-// and the Bedrock tunnel can never target different hosts for the same
-// server's container.
-func (m *Manager) dialHost(serverID string) string {
-	if host := m.gameHost(serverID); host != "" {
-		return host
-	}
-	switch m.gameBindIP {
-	case "", "0.0.0.0", "::", "[::]":
-		return "127.0.0.1"
-	}
-	return m.gameBindIP
 }
 
 // tlsConfig builds the relay-dial TLS config: ALPN mcsd-bedrock/1, and a

@@ -171,10 +171,18 @@ var defaultImagePullTimeout = 10 * time.Minute
 // defaultGameBindIP is the host interface the game port is published on when
 // Options.GameBindIP is unset: loopback.
 // rconBindIP is fixed: RCON is a control channel and must not be exposed.
+// geyserBindIP is fixed too: players reach Geyser through the relay's Bedrock
+// tunnel, whose Worker end is its only direct client.
 const (
 	defaultGameBindIP = "127.0.0.1"
 	rconBindIP        = "127.0.0.1"
+	geyserBindIP      = "127.0.0.1"
 )
+
+// geyserPort is the container UDP port Geyser is reached at in every server's
+// container, whatever the server's public bedrock_port: each server has its own
+// container. Nothing in the system configures the port Geyser listens on.
+const geyserPort = 19132
 
 // controlFunc opens an execution.ServerControl (RCON) for a server, used for the
 // graceful-stop "stop" command. rconAddr is the host:port to dial RCON at: the
@@ -202,10 +210,10 @@ type Options struct {
 	GameBindIP string
 	// Network is the user-defined Docker network MC containers attach to. Empty
 	// (the default): containers run on the default
-	// bridge and RCON is published to the host loopback, on a host port the daemon
-	// assigns per container. When set, the driver
-	// attaches each container to this network, drops the RCON host publication, and
-	// dials RCON at the container name over the network.
+	// bridge and RCON and Geyser's UDP port are published to the host loopback, each
+	// on a host port the daemon assigns per container. When set, the driver
+	// attaches each container to this network, drops both host publications, and
+	// dials RCON and Geyser at the container name over the network.
 	Network string
 	// ConflictPollInterval and ConflictDeadline tune the wait-for-name-free loop
 	// createContainer runs on a create name conflict. Zero uses the
@@ -313,7 +321,7 @@ type Driver struct {
 	// container that is still running.
 	unremovedStopTimeout time.Duration
 	// launched records the ports each server's launch container was created
-	// with, which its relay tunnel and RCON connections dial.
+	// with, which its relay tunnels and RCON connections dial.
 	launched *launchPorts
 	// logger records the lazy base-image pull at INFO.
 	logger *slog.Logger
@@ -438,6 +446,23 @@ func (d *Driver) GamePort(serverID string) (int, error) {
 	return ports.game, nil
 }
 
+// GeyserAddr returns the address the Bedrock tunnel sends serverID's datagrams
+// to, as its launch recorded it: when no network is configured, the host loopback
+// at the host port the daemon published Geyser's UDP port on; when a
+// user-defined network is configured, the container name at geyserPort. It
+// errors when no launch container of the server has started on this Worker.
+func (d *Driver) GeyserAddr(serverID string) (string, error) {
+	ports, err := d.launched.get(serverID)
+	if err != nil {
+		return "", err
+	}
+	host := d.networkHost(serverID)
+	if host == "" {
+		host = geyserBindIP
+	}
+	return net.JoinHostPort(host, strconv.Itoa(ports.geyser)), nil
+}
+
 // GameHost returns the host the relay tunnel dials serverID's game port at. Like
 // RconAddr's host it is empty when no network is configured (the tunnel falls
 // back to the published-port loopback) and the container name when a
@@ -449,9 +474,9 @@ func (d *Driver) GameHost(serverID string) string {
 	return d.networkHost(serverID)
 }
 
-// networkHost is the single decision the RCON and game dial hosts share: empty
-// with no network (caller dials the host loopback), the container name over the
-// user-defined network otherwise, so the RCON and tunnel dial hosts can never
+// networkHost is the single decision the RCON, game and Geyser dial hosts share:
+// empty with no network (caller dials the host loopback), the container name over
+// the user-defined network otherwise, so the RCON and tunnel dial hosts can never
 // drift.
 func (d *Driver) networkHost(serverID string) string {
 	if d.network == "" {
@@ -547,9 +572,10 @@ func (d *Driver) Start(ctx context.Context, spec execution.InstanceSpec) (execut
 }
 
 // launchContainer creates and starts the server launch container, returning its
-// id. It publishes the game (and, off-network, RCON) ports specPorts gives and
-// runs the launch argv in exec form. It heals the deterministic-name conflict via
-// createContainer (its wait-for-name-free loop).
+// id. It publishes the game (and, off-network, RCON) ports specPorts gives, and
+// off-network Geyser's UDP port, and runs the launch argv in exec form. It heals
+// the deterministic-name conflict via createContainer (its wait-for-name-free
+// loop).
 func (d *Driver) launchContainer(ctx context.Context, spec execution.InstanceSpec, image string, launchArgs []string) (string, error) {
 	gamePort, rconPort, err := specPorts(spec)
 	if err != nil {
@@ -568,10 +594,11 @@ func (d *Driver) launchContainer(ctx context.Context, spec execution.InstanceSpe
 	// publication is DROPPED — RCON never leaves the docker network — and the
 	// driver dials RCON at the container name over that network instead.
 	// It is a control channel that must never be exposed beyond loopback /
-	// the docker network.
+	// the docker network. Geyser's UDP port follows the same rule, for the same
+	// reasons: every server's Geyser is reached at geyserPort, and only the
+	// Worker's Bedrock tunnel dials it.
 	if d.network == "" {
-		portMappings = append(portMappings,
-			PortMapping{ContainerPort: strconv.Itoa(rconPort), HostIP: rconBindIP})
+		portMappings = append(portMappings, rconPublication(rconPort), geyserPublication())
 	}
 	create := CreateSpec{
 		Name:             containerName(spec.ServerID),
@@ -597,72 +624,93 @@ func (d *Driver) launchContainer(ctx context.Context, spec execution.InstanceSpe
 	}
 	// The ports are recorded once the started container holds them, so a launch
 	// that failed leaves no dial at a port it never held.
-	rconDial, running, err := rconDialPort(ctx, d.docker, d.network, id, rconPort)
+	dialed, running, err := dialPorts(ctx, d.docker, d.network, id, gamePort, rconPort)
 	if err != nil {
 		d.removeCreated(ctx, spec.ServerID, id, err)
 		return "", err
 	}
 	if running {
-		d.launched.record(spec.ServerID, gamePort, rconDial)
+		d.launched.record(spec.ServerID, dialed)
 	}
 	return id, nil
 }
 
-// rconReadBackTimeout bounds rconDialPort's read of the RCON host port the start
+// rconPublication is RCON's host publication with no network: container port
+// rconPort on the loopback, at a host port the daemon assigns at the start.
+func rconPublication(rconPort int) PortMapping {
+	return PortMapping{ContainerPort: strconv.Itoa(rconPort), HostIP: rconBindIP}
+}
+
+// geyserPublication is Geyser's host publication with no network: UDP container
+// port geyserPort on the loopback, at a host port the daemon assigns at the
+// start.
+func geyserPublication() PortMapping {
+	return PortMapping{ContainerPort: strconv.Itoa(geyserPort), HostIP: geyserBindIP, UDP: true}
+}
+
+// portReadBackTimeout bounds dialPorts' read of the host ports the start
 // assigned. A healthy daemon answers it well inside the bound, the scale of the
 // start's own; the bound only caps a stalled daemon, which would otherwise hold
 // the start, or a Forge launch under the instance lock, where a Stop waits out
 // the start and the read together, still inside its budget (installStartTimeout).
-const rconReadBackTimeout = 10 * time.Second
+const portReadBackTimeout = 10 * time.Second
 
-// rconDialPort returns the port RCON in started launch container id is dialed
-// at. With a network configured it is rconPort, the container port, dialed at
-// the container name. With none it is the host port the daemon published
-// container port rconPort on at the start, read back from the daemon.
+// dialPorts returns where started launch container id is dialed: its game port
+// gamePort, and its RCON and Geyser ports. With a network configured those are
+// the container ports, rconPort and geyserPort, dialed at the container name.
+// With none they are the host ports the daemon published them on at the start
+// (rconPublication, geyserPublication), read back from the daemon.
 //
 // running is false when the container has already exited, as a JVM that fails
 // fast does before a slow daemon answers the read: it publishes nothing, and
-// there is no RCON to dial. The caller records no port for it and goes on with
-// the launch, so the exit is reported with its code and log like one that comes
-// later (supervise).
+// there is no RCON or Geyser to dial. The caller records no port for it and goes
+// on with the launch, so the exit is reported with its code and log like one that
+// comes later (supervise).
 //
 // The error never carries the daemon's status: the container started, so the
 // caller's cleanup must take it for one that may be running (removeCreated,
 // removeFailedStart), whatever the read was answered with.
-func rconDialPort(ctx context.Context, docker dockerAPI, network, id string, rconPort int) (port int, running bool, err error) {
+func dialPorts(ctx context.Context, docker dockerAPI, network, id string, gamePort, rconPort int) (dialed serverPorts, running bool, err error) {
 	if network != "" {
-		return rconPort, true, nil
+		return serverPorts{game: gamePort, rcon: rconPort, geyser: geyserPort}, true, nil
 	}
-	readCtx, cancel := context.WithTimeout(ctx, rconReadBackTimeout)
+	readCtx, cancel := context.WithTimeout(ctx, portReadBackTimeout)
 	defer cancel()
 	published, running, err := docker.PublishedPorts(readCtx, id)
 	if err != nil {
-		err = fmt.Errorf("containerdriver: read the RCON host port: %v", err)
+		err = fmt.Errorf("containerdriver: read the published host ports: %v", err)
 		if ctx.Err() == nil && readCtx.Err() != nil {
-			return 0, false, unavailable(err)
+			return serverPorts{}, false, unavailable(err)
 		}
-		return 0, false, err
+		return serverPorts{}, false, err
 	}
 	if !running {
-		return 0, false, nil
+		return serverPorts{}, false, nil
 	}
-	port, err = publishedRCONPort(published, rconPort)
-	return port, true, err
+	rcon, err := publishedHostPort(published, "RCON", rconPublication(rconPort))
+	if err != nil {
+		return serverPorts{}, true, err
+	}
+	geyser, err := publishedHostPort(published, "Geyser", geyserPublication())
+	if err != nil {
+		return serverPorts{}, true, err
+	}
+	return serverPorts{game: gamePort, rcon: rcon, geyser: geyser}, true, nil
 }
 
-// publishedRCONPort returns the host port published publishes container port
-// rconPort on at the RCON loopback.
-func publishedRCONPort(published []PortMapping, rconPort int) (int, error) {
-	containerPort := strconv.Itoa(rconPort)
+// publishedHostPort returns the host port the daemon published want on, as
+// published reports it: the binding of want's container port and protocol on
+// want's host interface. name names the port in the error.
+func publishedHostPort(published []PortMapping, name string, want PortMapping) (int, error) {
 	for _, p := range published {
-		if p.ContainerPort != containerPort || p.HostIP != rconBindIP {
+		if p.ContainerPort != want.ContainerPort || p.UDP != want.UDP || p.HostIP != want.HostIP {
 			continue
 		}
 		if port, err := strconv.Atoi(p.HostPort); err == nil && port > 0 {
 			return port, nil
 		}
 	}
-	return 0, fmt.Errorf("containerdriver: the daemon reports RCON port %d published on no %s port", rconPort, rconBindIP)
+	return 0, fmt.Errorf("containerdriver: the daemon reports %s port %s published on no %s port", name, want.ContainerPort, want.HostIP)
 }
 
 // startCleanupRemoveTimeout bounds removeCreated's best-effort Remove of a
@@ -1613,7 +1661,7 @@ func (d *Driver) sweepSaveOn(ctx context.Context, containerName, mcVersion, rcon
 		return
 	}
 	if d.network == "" {
-		if port, err = publishedRCONPort(published, port); err != nil {
+		if port, err = publishedHostPort(published, "RCON", rconPublication(port)); err != nil {
 			d.logger.Warn("sweep save-on: the container publishes no RCON port; stopping without restore",
 				"server_id", serverID, "error", err)
 			return
@@ -2214,7 +2262,7 @@ func (i *instance) superviseInstall(installID string) {
 	// lock first — observed below, aborting and removing the unstarted launch
 	// container — or blocks for the one start call and then acts on the
 	// already-started launch. There is therefore no published-but-unstarted
-	// sub-window for Stop to mishandle. The read of the RCON host port the start
+	// sub-window for Stop to mishandle. The read of the host ports the start
 	// assigned is in it too, so a Stop that acts on the launch dials RCON where the
 	// launch holds it.
 	i.mu.Lock()
@@ -2237,7 +2285,7 @@ func (i *instance) superviseInstall(installID string) {
 		i.finishTerminal(execution.StateCrashed, loader+" launch after install failed: "+err.Error())
 		return
 	}
-	rconDial, running, err := rconDialPort(context.Background(), i.docker, i.network, id, rconPort)
+	dialed, running, err := dialPorts(context.Background(), i.docker, i.network, id, gamePort, rconPort)
 	if err != nil {
 		i.mu.Unlock()
 		i.removeFailedStart(id, err)
@@ -2246,7 +2294,7 @@ func (i *instance) superviseInstall(installID string) {
 		return
 	}
 	if running {
-		i.launched.record(i.spec.ServerID, gamePort, rconDial)
+		i.launched.record(i.spec.ServerID, dialed)
 	}
 	i.publishContainerLocked(id)
 	i.mu.Unlock()
@@ -2280,8 +2328,7 @@ func (i *instance) createLaunchContainer(launchArgs []string) (id string, gamePo
 		{ContainerPort: strconv.Itoa(gamePort), HostIP: i.gameBindIP, HostPort: strconv.Itoa(gamePort)},
 	}
 	if i.network == "" {
-		portMappings = append(portMappings,
-			PortMapping{ContainerPort: strconv.Itoa(rconPort), HostIP: rconBindIP})
+		portMappings = append(portMappings, rconPublication(rconPort), geyserPublication())
 	}
 	create := CreateSpec{
 		Name:             containerName(i.spec.ServerID),
@@ -4050,19 +4097,18 @@ func ports(workingDir string) (game, rcon int, err error) {
 	return gamePort, rconPort, nil
 }
 
-// serverPorts is where one started launch container's game port and RCON are
-// dialed: the game port it was created with, and its RCON port as rconDialPort
-// returned it.
-type serverPorts struct{ game, rcon int }
+// serverPorts is where one started launch container's game port, RCON and Geyser
+// are dialed, as dialPorts returned them.
+type serverPorts struct{ game, rcon, geyser int }
 
 // launchPorts records, by server id, the ports each server's started launch
-// container is dialed at. The relay tunnel and every RCON
+// container is dialed at. The relay tunnels and every RCON
 // connection dial these, not the ports server.properties names at the dial: the
 // server's own code can rewrite that file while it runs, and with no network
 // configured a dial that followed it would reach any port on the Worker host's
 // loopback. A record is made once the launch container has started and its ports
 // were read, so a launch that failed, or exited before the read, leaves none at a
-// port it does not hold (rconDialPort). It is replaced by the
+// port it does not hold (dialPorts). It is replaced by the
 // server's next started launch and never dropped, so it still serves a dial to a
 // container that outlived a failed stop: one entry per server this Worker has
 // launched.
@@ -4073,10 +4119,10 @@ type launchPorts struct {
 
 // record stores the ports serverID's launch container, just started, is dialed
 // at.
-func (l *launchPorts) record(serverID string, game, rcon int) {
+func (l *launchPorts) record(serverID string, ports serverPorts) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.ports[serverID] = serverPorts{game: game, rcon: rcon}
+	l.ports[serverID] = ports
 }
 
 // get returns the ports serverID's last started launch container is dialed at.

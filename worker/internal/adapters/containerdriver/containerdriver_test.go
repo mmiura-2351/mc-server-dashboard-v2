@@ -557,17 +557,24 @@ func (f *fakeDocker) PublishedPorts(context.Context, string) ([]PortMapping, boo
 	return assignHostPorts(f.createSpec.Ports), true, nil
 }
 
-// fakeAssignedHostPort is the host port the fake daemons give a port published
-// with no host port, as a daemon picks one at the start. No test
-// publishes a container port with this number.
-const fakeAssignedHostPort = "32771"
+// fakeAssignedHostPort and fakeAssignedUDPHostPort are the host ports the fake
+// daemons give a TCP and a UDP port published with no host port, as a daemon
+// picks one at the start. No test publishes a container port with either number.
+const (
+	fakeAssignedHostPort    = "32771"
+	fakeAssignedUDPHostPort = "32772"
+)
 
 // assignHostPorts is ports as the daemon publishes them: each one with no host
-// port at fakeAssignedHostPort.
+// port at fakeAssignedHostPort, or fakeAssignedUDPHostPort for a UDP one.
 func assignHostPorts(ports []PortMapping) []PortMapping {
 	published := slices.Clone(ports)
 	for n := range published {
-		if published[n].HostPort == "" {
+		switch {
+		case published[n].HostPort != "":
+		case published[n].UDP:
+			published[n].HostPort = fakeAssignedUDPHostPort
+		default:
 			published[n].HostPort = fakeAssignedHostPort
 		}
 	}
@@ -2077,9 +2084,9 @@ func TestStartNoNetworkPublishesRCON(t *testing.T) {
 }
 
 // When driver.container.network is set the driver attaches the container to that
-// network, DROPS the RCON host publication (RCON never leaves the docker
-// network), keeps the game-port publication, and surfaces the RCON dial host as
-// the container name.
+// network, DROPS the RCON and Geyser host publications (neither leaves the docker
+// network), keeps the game-port publication, and surfaces the RCON and Geyser
+// dial host as the container name.
 func TestStartWithNetworkDropsRCONPublication(t *testing.T) {
 	docker := newFakeDocker()
 	d := New(docker, images(), func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
@@ -2096,6 +2103,9 @@ func TestStartWithNetworkDropsRCONPublication(t *testing.T) {
 	if hasPort(docker.createSpec.Ports, defaultRCONPort) {
 		t.Errorf("Ports = %v, want NO RCON publication when network is set", docker.createSpec.Ports)
 	}
+	if hasPort(docker.createSpec.Ports, "19132") {
+		t.Errorf("Ports = %v, want NO Geyser publication when network is set", docker.createSpec.Ports)
+	}
 	if !hasPort(docker.createSpec.Ports, defaultGamePort) {
 		t.Errorf("Ports = %v, want the game-port publication kept", docker.createSpec.Ports)
 	}
@@ -2104,6 +2114,9 @@ func TestStartWithNetworkDropsRCONPublication(t *testing.T) {
 	}
 	if got := d.GameHost("s1"); got != "mcsd-s1" {
 		t.Errorf("GameHost = %q, want container name mcsd-s1 (relay tunnel dial, issue #979)", got)
+	}
+	if got, err := d.GeyserAddr("s1"); got != "mcsd-s1:19132" || err != nil {
+		t.Errorf("GeyserAddr = %q, %v, want the container name at Geyser's port", got, err)
 	}
 }
 

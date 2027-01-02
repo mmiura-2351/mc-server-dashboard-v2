@@ -23,11 +23,12 @@ func fastBackoff() session.Backoff {
 	return session.Backoff{Initial: time.Millisecond, Max: 5 * time.Millisecond, Multiplier: 2}
 }
 
-// newTestManager builds a Manager with a shrunk backoff; gameHost/gameBindIP
-// default to the no-network loopback case, overridable per test.
+// newTestManager builds a Manager with a shrunk backoff whose geyserAddr
+// resolves every server to a loopback address; the tests that exercise the pump
+// point dialUDP at a fake listener instead.
 func newTestManager(ctx context.Context, t *testing.T) *Manager {
 	t.Helper()
-	m := New(ctx, "0.0.0.0", nil, discardLogger())
+	m := New(ctx, func(string) (string, error) { return "127.0.0.1:19132", nil }, discardLogger())
 	m.backoff = fastBackoff()
 	return m
 }
@@ -241,14 +242,15 @@ func TestDatagramRoundTripMultipleFlows(t *testing.T) {
 	}
 }
 
-// pump resolves the Geyser dial target the same way the TCP tunnel resolves
-// the game server: the container name when gameHost returns one.
-func TestPumpDialsContainerHostOverNetwork(t *testing.T) {
+// pump sends a flow's datagrams to the address geyserAddr resolves for the
+// tunnel's server, the container driver's record of where its launch published
+// Geyser.
+func TestPumpDialsTheResolvedGeyserAddress(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	relay := newFakeRelay(t, nil)
-	m := New(ctx, "0.0.0.0", func(serverID string) string { return "mcsd-" + serverID }, discardLogger())
+	m := New(ctx, func(serverID string) (string, error) { return "geyser-" + serverID + ":32772", nil }, discardLogger())
 	m.backoff = fastBackoff()
 
 	addrCh := make(chan string, 1)
@@ -268,42 +270,7 @@ func TestPumpDialsContainerHostOverNetwork(t *testing.T) {
 
 	select {
 	case gotAddr := <-addrCh:
-		if want := "mcsd-s1:19132"; gotAddr != want {
-			t.Fatalf("dialUDP addr = %q, want %q", gotAddr, want)
-		}
-	case <-time.After(starvationBudget):
-		t.Fatal("dialUDP was not called")
-	}
-}
-
-// Without a configured network (gameHost empty), pump falls back to the
-// gameBindIP-derived loopback, mirroring
-// worker/internal/adapters/tunnel.Dialer.dialHost.
-func TestPumpDialsLoopbackWithoutNetwork(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	relay := newFakeRelay(t, nil)
-	m := newTestManager(ctx, t) // gameBindIP "0.0.0.0", gameHost nil
-
-	addrCh := make(chan string, 1)
-	m.dialUDP = func(_ context.Context, addr string) (net.Conn, error) {
-		select {
-		case addrCh <- addr:
-		default:
-		}
-		return nil, errors.New("test: no real dial")
-	}
-
-	if err := m.Open(specFor(relay, "s1", "tok")); err != nil {
-		t.Fatalf("Open = %v, want nil", err)
-	}
-	got := relay.waitAccepted(t)
-	sendFlowDatagram(t, got.conn, 1, "x")
-
-	select {
-	case gotAddr := <-addrCh:
-		if want := "127.0.0.1:19132"; gotAddr != want {
+		if want := "geyser-s1:32772"; gotAddr != want {
 			t.Fatalf("dialUDP addr = %q, want %q", gotAddr, want)
 		}
 	case <-time.After(starvationBudget):

@@ -110,7 +110,7 @@ type dockerAPI interface {
 	// including stopped ones, each with its Engine container State.
 	List(ctx context.Context, labelKey, labelValue string) ([]Container, error)
 	// PublishedPorts returns the host interface and port the daemon published
-	// each of the container's TCP ports on, and whether the container is
+	// each of the container's TCP and UDP ports on, and whether the container is
 	// running. A port published with no host port gets one from the daemon when
 	// the container starts, so the driver reads it after the start. A container
 	// that is no longer running publishes none.
@@ -199,12 +199,14 @@ type LogConfig struct {
 	Config map[string]string `json:"Config,omitempty"`
 }
 
-// PortMapping publishes a container TCP port on a host interface/port. An empty
-// HostPort leaves the daemon to pick a free one when the container starts.
+// PortMapping publishes a container port on a host interface/port, a UDP port
+// when UDP is set and a TCP one otherwise. An empty HostPort leaves the daemon to
+// pick a free one when the container starts.
 type PortMapping struct {
 	ContainerPort string
 	HostIP        string
 	HostPort      string
+	UDP           bool
 }
 
 // Container is a listed container: its id, name, and state, used by the orphan
