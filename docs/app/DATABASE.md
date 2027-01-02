@@ -756,7 +756,10 @@ more. A restore and a server delete check inside the storage call, under the
 per-server storage lock, right before the restore's flip and the prune's first
 removal, so the slow copy or pack before them is covered too. A restore that
 loses the lock after its flip answers `503 restore_incomplete` instead, as the
-restored files are live and only the steps after the flip were skipped. A
+restored files are live and only the steps after the flip were skipped. It
+answers the same when the store or the database fails in one of those steps
+without an answer of its own, such as at the removal of a client-only jar or at
+the clear of `restore_incomplete` (#6377). A
 create or an import whose server row is committed, and an update whose row
 change is, answer `503 seed_failed` instead, as for a write that fails after
 that commit (Section 9). A route that audits a busy lock records a lost one as
@@ -1620,7 +1623,8 @@ Backup restore is the exception: any failure after its publish records `error`.
 That covers 503 `seed_failed`, 503 `plugin_reconcile_incomplete`, 503
 `publish_incomplete` from a store that failed after its flip, 503
 `publish_unknown` from one that could not confirm its flip (#3564), 503
-`restore_incomplete` from a lifecycle lock lost after it (#3927), 503
+`restore_incomplete` from a lifecycle lock lost after it (#3927) or from a
+store or database failure in a step after it (#6377), 503
 `bedrock_port_range_exhausted` and 409 `bedrock_port_taken` from a restored
 Geyser that found no Bedrock port (#4823), and an unmapped 500. When the published backup was a forced corrupt one, that `error`
 is recorded as `backup:force_restore`, not `backup:restore` (#3269).

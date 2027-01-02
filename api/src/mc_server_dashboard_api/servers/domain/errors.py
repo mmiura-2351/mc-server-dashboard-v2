@@ -1267,9 +1267,8 @@ class BackupRestoreIncompleteError(ServerError):
     corrupt region count of a forced corrupt backup that was published (``0`` for
     a healthy one), so the edge records ``backup:force_restore`` rather than a
     routine ``backup:restore``. ``cause`` is the failed step's own error, which
-    decides the response: :class:`WorkingSetSeedFailedError` and
-    :class:`PluginReconcileIncompleteError` are their mapped 503s, anything else
-    stays an unmapped 500.
+    decides the response: the edge maps the causes it knows, a store or database
+    outage among them, and anything else stays an unmapped 500.
     """
 
     def __init__(

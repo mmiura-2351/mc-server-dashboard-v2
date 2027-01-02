@@ -58,7 +58,11 @@ from mc_server_dashboard_api.http_body_limit import (
 from mc_server_dashboard_api.http_content_disposition import content_disposition
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
-from mc_server_dashboard_api.http_problem import ProblemException, problem
+from mc_server_dashboard_api.http_problem import (
+    ProblemException,
+    is_database_outage,
+    problem,
+)
 from mc_server_dashboard_api.http_range import (
     ByteRange,
     RangeNotSatisfiableError,
@@ -136,6 +140,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     RetentionAlreadySetError,
     ServerAssignedError,
     ServerBusyError,
+    ServerFileStorageUnavailableError,
     ServerNotFoundError,
     ServerNotStoppedError,
     ServerPartlyDeletedError,
@@ -700,20 +705,24 @@ async def restore_backup(
     each takes the value the file holds, and one the file does not set is dropped. The
     other ``config`` keys, such as the memory limit, stay.
 
-    Two steps follow the publish, and a failure in either is a 503 over a working set
-    that IS restored — retrying the restore heals both: ``seed_failed`` when the
-    platform-managed ``server.properties`` keys could not be re-applied,
-    ``plugin_reconcile_incomplete`` when the restored plugin directory could not be
-    read, leaving the plugin rows unreconciled. A Geyser the restored plugins hold that
-    finds no free Bedrock port leaves them unreconciled too, answering the install
-    routes' 503 ``bedrock_port_range_exhausted``, or 409 ``bedrock_port_taken`` for a
-    concurrent allocation. The store itself can also fail after it published, answering
-    ``publish_incomplete``, or fail to confirm whether it published, answering
-    ``publish_unknown``; both steps still run over that working set. A lifecycle lock
-    lost after the publish skips the steps, answering ``restore_incomplete``; lost
-    before it, nothing is restored and the answer is ``lifecycle_lock_lost``. Any
-    failure after the publish is audited ``error``, under ``backup:force_restore`` when
-    a forced corrupt backup was the one published.
+    Steps follow the publish: they re-apply the platform-managed ``server.properties``
+    keys, reconcile the plugin rows with the restored plugin directory, and take a
+    client-only mod's jar out of it. A failure in them is a 503 over a working set that
+    IS restored, and retrying the restore completes them: ``seed_failed`` when the keys
+    could not be re-applied, ``plugin_reconcile_incomplete`` when the restored plugin
+    directory could not be read, leaving the plugin rows unreconciled. A Geyser the
+    restored plugins hold that finds no free Bedrock port leaves them unreconciled too,
+    answering the install routes' 503 ``bedrock_port_range_exhausted``, or 409
+    ``bedrock_port_taken`` for a concurrent allocation. Any other store or database
+    failure in them, such as at the removal of a client-only jar or at the write that
+    records the steps done, answers ``restore_incomplete``, and so does a lifecycle lock
+    lost after the publish, which skips the steps; lost before it, nothing is restored
+    and the answer is ``lifecycle_lock_lost``. The store itself can also fail after it
+    published, answering ``publish_incomplete``, or fail to confirm whether it
+    published, answering ``publish_unknown``; the steps still run over that working
+    set. Any other failure after the publish is a 500. Any failure after the publish is
+    audited ``error``, under ``backup:force_restore`` when a forced corrupt backup was
+    the one published.
     """
 
     try:
@@ -907,6 +916,20 @@ async def restore_backup(
             # after it were skipped. Unlike ``lifecycle_lock_lost``, which
             # publishes nothing, the restored working set is live: a mapped 503
             # the caller retries, since a re-run of the restore completes it.
+            raise _service_unavailable("restore_incomplete") from exc
+        if isinstance(
+            exc.cause, ServerFileStorageUnavailableError
+        ) or is_database_outage(exc.cause):
+            # The store or the database failed in a step after the publish, such
+            # as the removal of a client-only jar or the clear of the restore's
+            # mark. The restored working set is live, so the lost lock's answer:
+            # a re-run of the restore completes what is left.
+            _logger.warning(
+                "restore of backup %s: a step after the publish failed; the backup "
+                "is restored",
+                backup_id,
+                exc_info=exc.cause,
+            )
             raise _service_unavailable("restore_incomplete") from exc
         # Any other failure is an unmapped 500, and audited.
         raise

@@ -29,6 +29,7 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Protocol, cast
 
+import asyncpg
 import httpx2
 import pytest
 from fastapi import FastAPI
@@ -89,6 +90,7 @@ from mc_server_dashboard_api.servers.adapters.backup_store import (
 from mc_server_dashboard_api.servers.adapters.file_store import (
     StorageFileStoreAdapter,
 )
+from mc_server_dashboard_api.servers.api.backups import restore_backup
 from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
 )
@@ -135,20 +137,26 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PortRangeExhaustedError,
     ServerAssignedError,
     ServerBusyError,
+    ServerFileStorageUnavailableError,
     ServerNotFoundError,
     ServerNotStoppedError,
     ServerPartlyDeletedError,
     UploadBusyError,
     WorkingSetSeedFailedError,
 )
-from mc_server_dashboard_api.servers.domain.file_store import FileStore
+from mc_server_dashboard_api.servers.domain.file_store import FileStore, VersionOrigin
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     HeldLifecycleLock,
     LifecycleLock,
     NullHeldLifecycleLock,
     NullLifecycleLock,
 )
-from mc_server_dashboard_api.servers.domain.plugin import ServerPlugin
+from mc_server_dashboard_api.servers.domain.plugin import (
+    LoaderType,
+    PluginId,
+    PluginSource,
+    ServerPlugin,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServerCommunityId,
 )
@@ -179,6 +187,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 )
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import app_lifespan, enter_client
+from tests.core.fakes import server_error
 from tests.identity.fakes import FakeClock, FakeUnitOfWork, make_user
 from tests.servers import archive_cap_shapes
 from tests.servers.fakes import (
@@ -912,8 +921,10 @@ def _force_restore_through_the_route(
     lifecycle_lock: LifecycleLock | None = None,
     force: bool = True,
     game_port: int | None = None,
+    servers: FakeServerRepository | None = None,
+    cache: FakePluginCacheStore | None = None,
 ) -> tuple[httpx2.Response, RecordingAuditRecorder, FakeBackupRepository, Backup]:
-    servers = FakeServerRepository()
+    servers = servers if servers is not None else FakeServerRepository()
     servers.seed(_stopped_server(community_id, server_id, game_port))
     backups = backups if backups is not None else FakeBackupRepository()
     backup = _backup_row(server_id, storage_ref)
@@ -923,7 +934,7 @@ def _force_restore_through_the_route(
         backup_store=backup_store,
         lifecycle_lock=lifecycle_lock or NullLifecycleLock(),
         file_store=file_store,
-        cache=FakePluginCacheStore(),
+        cache=cache if cache is not None else FakePluginCacheStore(),
         clock=ServersFakeClock(_NOW),
     )
     recorder = RecordingAuditRecorder()
@@ -1208,6 +1219,119 @@ def test_a_restore_that_lost_its_lifecycle_lock_is_a_503(
     assert resp.json()["reason"] == reason
     assert [e.operation for e in recorder.events] == [operation]
     assert recorder.events[0].outcome is Outcome.ERROR
+
+
+class _StoreDownOnDelete(FakeFileStore):
+    async def delete_file(
+        self,
+        *,
+        community_id: ServerCommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        origin: VersionOrigin | None = None,
+        keep_version: bool = True,
+    ) -> None:
+        raise ServerFileStorageUnavailableError(str(server_id.value))
+
+
+def test_a_store_failure_removing_a_client_only_jar_answers_restore_incomplete() -> (
+    None
+):
+    # The last step takes a client-only row's jar out of the restored files: the
+    # backup is live by then, so the answer says it was restored.
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    jar = b"client-only-jar"
+    plugins = FakePluginRepository()
+    plugins.seed(
+        ServerPlugin(
+            id=PluginId.new(),
+            server_id=ServerId(server_id),
+            rel_path="mods/client.jar",
+            filename="client.jar",
+            display_name="Client",
+            description=None,
+            loader_type=LoaderType.MOD,
+            source=PluginSource.LOCAL,
+            source_project_id=None,
+            source_version_id=None,
+            version_number=None,
+            checksum_sha512=hashlib.sha512(jar).hexdigest(),
+            sha256=hashlib.sha256(jar).hexdigest(),
+            size_bytes=len(jar),
+            enabled=True,
+            installed_by=None,
+            created_at=_NOW,
+            updated_at=_NOW,
+            side="client",
+        )
+    )
+    cache = FakePluginCacheStore()
+    cache.blobs[hashlib.sha256(jar).hexdigest()] = jar
+    file_store = _StoreDownOnDelete()
+    # The fake archive store publishes nothing, so the restored jar is put here.
+    file_store.files["mods/client.jar"] = jar
+    archive = FakeBackupArchiveStore()
+    archive.archives.add("ref")
+
+    resp, recorder, _, _ = _force_restore_through_the_route(
+        backup_store=archive,
+        file_store=file_store,
+        storage_ref="ref",
+        community_id=community_id,
+        server_id=server_id,
+        plugins=plugins,
+        cache=cache,
+        force=False,
+    )
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "restore_incomplete"
+    assert [e.operation for e in recorder.events] == [ops.BACKUP_RESTORE]
+    assert recorder.events[0].outcome is Outcome.ERROR
+
+
+class _ConnectionLostAtTheClear(FakeServerRepository):
+    async def set_restore_incomplete(
+        self, server_id: ServerId, incomplete: bool
+    ) -> None:
+        if not incomplete:
+            raise server_error(
+                asyncpg.ConnectionDoesNotExistError(
+                    "connection was closed in the middle of operation"
+                ),
+                invalidated=True,
+            )
+        await super().set_restore_incomplete(server_id, incomplete)
+
+
+def test_a_database_lost_at_the_clear_answers_restore_incomplete() -> None:
+    # The clear of restore_incomplete is the last step, after the publish.
+    archive = FakeBackupArchiveStore()
+    archive.archives.add("ref")
+
+    resp, recorder, _, _ = _force_restore_through_the_route(
+        backup_store=archive,
+        file_store=FakeFileStore(),
+        storage_ref="ref",
+        community_id=uuid.uuid4(),
+        server_id=uuid.uuid4(),
+        servers=_ConnectionLostAtTheClear(),
+        force=False,
+    )
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "restore_incomplete"
+    assert [e.operation for e in recorder.events] == [ops.BACKUP_RESTORE]
+    assert recorder.events[0].outcome is Outcome.ERROR
+
+
+def test_the_restore_docstring_names_the_steps_a_store_or_database_fails() -> None:
+    # The route's docstring is its OpenAPI description.
+    doc = " ".join((restore_backup.__doc__ or "").split())
+
+    assert "a failure in either is a 503" not in doc
+    assert "Any other store or database failure in them" in doc
+    assert "removal of a client-only jar" in doc
 
 
 def _object_store_with_a_corrupt_backup(

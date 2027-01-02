@@ -1830,7 +1830,8 @@ MC Dashboard`).
   causes, without saying which one applies.
   A restore answering 503 `seed_failed`, `plugin_reconcile_incomplete`,
   `publish_incomplete` (the store failed after it published, #3564),
-  `restore_incomplete` (the lifecycle lock was lost after the publish, #3927),
+  `restore_incomplete` (the lifecycle lock was lost after the publish, #3927, or
+  the store or the database failed in a step after it, #6377),
   or 503 `bedrock_port_range_exhausted` / 409 `bedrock_port_taken` (a restored
   Geyser found no Bedrock port, #4823)
   published the backup and then failed or skipped a follow-up step, so its
