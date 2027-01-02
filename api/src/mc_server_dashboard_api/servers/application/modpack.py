@@ -27,7 +27,10 @@ only.
 The rows commit last, minutes after the first jar is cached, and the
 plugin-cache GC reclaims a blob no row names once it is an hour old. So each
 jar is written to the cache even when it is there, which restarts its age, and
-the fetch and the publish together are bounded at 45 minutes.
+the fetch and the publish together are bounded at 45 minutes. A GC pass that
+judged a blob before that write can still delete it, so once the rows have
+committed each blob is checked, and a gone one is stored again before the
+creation ends.
 """
 
 from __future__ import annotations
@@ -82,6 +85,7 @@ from mc_server_dashboard_api.servers.application.mrpack import (
     read_index,
 )
 from mc_server_dashboard_api.servers.application.plugin_cache import (
+    holds_blob,
     ingest_into_cache,
 )
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
@@ -582,7 +586,7 @@ class CreateServerFromModpack:
                 )
                 for jar in jars.values()
             ]
-            return await add_plugin_rows(
+            server = await add_plugin_rows(
                 self.create_server.uow,
                 server=server,
                 plugins=rows,
@@ -590,6 +594,11 @@ class CreateServerFromModpack:
                 now=now,
                 lock=lock,
             )
+            try:
+                await self._store_again_if_gone(jars, urls=urls, spill=spill)
+            except Exception as exc:
+                raise WorkingSetSeedFailedError(str(server.id.value)) from exc
+            return server
 
         # A limit passed during the last download stops the creation here, so
         # it leaves no row, as one passed in an earlier download does.
@@ -725,6 +734,41 @@ class CreateServerFromModpack:
             jar.sha256 = await ingest_into_cache(self.cache, content, rewrite=True)
             await self._ingested(jar, content, loader=loader)
         return written
+
+    async def _store_again_if_gone(
+        self, jars: dict[str, _Jar], *, urls: dict[str, str], spill: ArchiveSpill
+    ) -> None:
+        """Store again each jar whose blob the cache no longer holds.
+
+        The committed rows keep their blobs from the plugin-cache GC, which re-reads
+        the rows before each delete, but a pass that made that read, and the one of
+        the blob's store time, before the fetch wrote the blob can still delete it.
+        A client-only jar has no other copy. So once the rows have committed each
+        blob is checked, and a gone one is stored again: an override jar from the
+        pack, a download fetched again. A failure leaves the creation incomplete,
+        and the caller raises it as :class:`WorkingSetSeedFailedError`.
+        """
+
+        for jar in jars.values():
+            if await holds_blob(self.cache, jar.sha256):
+                continue
+            if jar.member is not None:
+                content = await asyncio.to_thread(spill.read, jar.member)
+                await ingest_into_cache(self.cache, content)
+                continue
+            assert jar.entry is not None
+            await _download_sha512_content(
+                catalog=self.catalog,
+                cache=self.cache,
+                file=CatalogFile(
+                    url=urls[jar.path],
+                    filename=jar.filename,
+                    size=jar.entry.size,
+                    sha512=jar.entry.sha512,
+                    primary=True,
+                ),
+                rewrite=False,
+            )
 
     @staticmethod
     async def _ingested(jar: _Jar, content: bytes, *, loader: str) -> None:

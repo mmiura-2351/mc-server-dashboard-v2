@@ -17,6 +17,7 @@ from mc_server_dashboard_api.servers.domain import server_properties
 from mc_server_dashboard_api.servers.domain.server_properties import (
     PLATFORM_MANAGED_KEYS,
     RCON_PORT,
+    RESOURCE_PACK_KEYS,
     ResourcePackProperties,
     _get_property,
     _parse,
@@ -531,6 +532,22 @@ def test_platform_managed_keys_covers_the_resource_pack_keys() -> None:
         "require-resource-pack",
         "resource-pack-prompt",
     } <= PLATFORM_MANAGED_KEYS
+
+
+_RESOURCE_PACK_KEYS_CONTRACT = (
+    Path(__file__).resolve().parents[3]
+    / "proto"
+    / "contract"
+    / "resource_pack_keys.json"
+)
+
+
+def test_the_resource_pack_keys_are_the_contract_s() -> None:
+    # The keys the assign writes, the unassign clears and each start seeds are the
+    # ones the Worker replaces at each launch: both lists are pinned to this file.
+    keys = json.loads(_RESOURCE_PACK_KEYS_CONTRACT.read_text())["keys"]
+    assert len(keys) == len(RESOURCE_PACK_KEYS)
+    assert frozenset(keys) == RESOURCE_PACK_KEYS
 
 
 def test_sync_chunk_writes_is_not_platform_managed() -> None:
@@ -1283,8 +1300,8 @@ def test_a_write_that_repairs_a_file_java_throws_on_is_allowed() -> None:
 
 
 # A file as the platform writes it, and writes a user may make to it. A start of
-# a server with an assigned port drops the file's port and RCON lines and writes
-# its seed's before and after the rest (javaproperties.ReplaceKeys).
+# a server with an assigned port drops the file's port, RCON and resource-pack
+# lines and writes its seed's before and after the rest (javaproperties.ReplaceKeys).
 STARTED_FILE = (
     b"motd=A Minecraft Server\nenable-rcon=true\nrcon.port=25575\n"
     b"rcon.password=tok\nserver-port=30001\n"

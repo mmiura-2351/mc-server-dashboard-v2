@@ -1385,10 +1385,11 @@ def _properties_of(
 # file's other lines.
 _START_GROWTH = 109
 # And to the file of a server with a pack, one more copy of its resource-pack
-# line.
+# lines.
 _PACK_GROWTH = len(
     f"resource-pack={_BASE_URL}/api/public/resource-packs/{uuid.UUID(int=0)}/"
-    "test-pack.zip\n"
+    "test-pack.zip\nresource-pack-sha1=abc123\n"
+    'require-resource-pack=true\nresource-pack-prompt="Hi"\n'
 )
 
 
@@ -1517,6 +1518,19 @@ _COMMENT_THEN_CONTINUATION = b"#\\\n\\\\\\\n"
 _EVIL_PACK = b"resource-pack=http://evil.example/p.zip\n"
 
 
+def _pack_address_completes_an_escape(line: bytes) -> bytes:
+    """A line cut off at "\\u" 57 characters in, then *line* after "#\\" and
+    "\\\\\\", then a line every Java throws on.
+
+    A start's seed leaves hex digits of the address of a pack at _BASE_URL in
+    Java 7 and 8's line buffer there, which complete the escape: they read on, take
+    *line* as a line of its own, and throw before the seed's second copy, so a
+    server up to Minecraft 1.13.2 starts with it.
+    """
+
+    return b"z" * 57 + b"=\\u\n#\\\n\\\\\\\n" + line + b"zz=\\uZZZZ\n"
+
+
 @pytest.mark.parametrize(
     ("door", "props", "refused"),
     [
@@ -1559,6 +1573,19 @@ _EVIL_PACK = b"resource-pack=http://evil.example/p.zip\n"
             + b"motd=y\n",
             False,
         ),
+        (
+            "assign",
+            # The pack lines an earlier assign wrote, which the assign rewrites in
+            # place, then a password line that leaves "z" where the escape is cut
+            # off: as written, Java 7 and 8 throw there, after the pack lines.
+            b"server-port=25565\nenable-rcon=true\nrcon.port=25575\n"
+            b"resource-pack=old\nresource-pack-sha1=old\nrequire-resource-pack=false\n"
+            + b"rcon.password="
+            + b"z" * 60
+            + b"\nmotd=x\n"
+            + _pack_address_completes_an_escape(_EVIL_PACK),
+            True,
+        ),
     ],
     ids=[
         "assign-1_appended_after_a_dangling_continuation",
@@ -1568,17 +1595,20 @@ _EVIL_PACK = b"resource-pack=http://evil.example/p.zip\n"
         "assign-4_a_later_line_only_java_7_and_8_read",
         "assign-such_lines_off_the_pack_keys",
         "unassign-such_lines_off_the_pack_keys",
+        "assign-the_seed_s_pack_address_completes_an_escape",
     ],
 )
 async def test_a_resource_pack_door_refuses_a_file_java_7_or_8_reads_another_pack_in(
     door: str, props: bytes, refused: bool
 ) -> None:
-    # The pack keys are not rewritten at start, so after an assign every Java must read
-    # the pack the platform wrote, and after an unassign none. In the refused forms,
-    # Java 7 and 8 would read another pack once the platform's lines are placed or
-    # cleared as Java 9 and later read the file: the door is refused, with the key and
-    # before the file or the assignment row changes. Lines they read otherwise elsewhere
-    # in the file do not stop either door.
+    # After an assign every Java must read the pack the platform wrote, and after an
+    # unassign none: in the file the door leaves, and in the file a start makes of it,
+    # which drops the file's pack lines as Java 9 and later read them and writes the
+    # assignment's before and after the rest. In the refused forms, Java 7 and 8 would
+    # read another pack, or none, in one of the two, and the door is refused, with the
+    # key and before the file or the assignment row changes. In the last, they would
+    # only in the start, once the seed's pack lines fill their line buffer. Lines they
+    # read otherwise elsewhere in the file do not stop either door.
     server = _at_rest_server(game_port=25565)
     servers = FakeServerRepository()
     servers.seed(server)
@@ -1630,6 +1660,46 @@ async def test_a_resource_pack_door_refuses_a_file_java_7_or_8_reads_another_pac
         await _door()
         assert len(file_store.writes) == 1
         assert (server.id in uow.resource_packs.assignments) is (door == "assign")
+
+
+async def test_an_assign_refuses_a_key_the_new_pack_s_seed_lines_change() -> None:
+    # A server with no pack, whose file holds the empty pack lines the server writes
+    # at its first start, and after them a crafted rcon.password line. Its starts seed
+    # no pack line, so Java 7 and 8 throw at the cut-off escape and keep the seed's
+    # password. Once the pack is assigned, the seed's pack lines complete the escape,
+    # and they would read the crafted password. The file before the assign is read as
+    # a start without the pack leaves it, so the assign is refused, with the key and
+    # before the file or the assignment row changes.
+    server = _at_rest_server(game_port=25565)
+    servers = FakeServerRepository()
+    servers.seed(server)
+    uow = FakeUnitOfWork(servers=servers)
+    pack = _seed_pack(uow)
+    props = (
+        _SEEDED_PROPS
+        + b"resource-pack=\nresource-pack-sha1=\nrequire-resource-pack=false\n"
+        + b"resource-pack-prompt=\n"
+        + _pack_address_completes_an_escape(b"rcon.password=evil\n")
+    )
+    file_store = FakeFileStore()
+    file_store.files["server.properties"] = props
+    commits = uow.commits
+
+    with pytest.raises(PlatformManagedKeyError) as exc_info:
+        await AssignResourcePack(uow=uow, file_store=file_store, clock=FakeClock(_NOW))(
+            community_id=_COMMUNITY_ID,
+            server_id=server.id,
+            resource_pack_id=pack.id,
+            require_resource_pack=False,
+            resource_pack_prompt=None,
+            assigned_by=uuid.uuid4(),
+            public_base_url=_BASE_URL,
+        )
+    assert exc_info.value.key == "rcon.password"
+    assert file_store.files == {"server.properties": props}
+    assert file_store.writes == []
+    assert uow.commits == commits
+    assert uow.resource_packs.assignments == {}
 
 
 @pytest.mark.parametrize(

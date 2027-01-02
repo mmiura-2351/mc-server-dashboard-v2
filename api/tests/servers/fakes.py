@@ -3618,6 +3618,16 @@ class FakePluginCacheStore(PluginCacheStore):
             for sha, data in self.blobs.items()
         ]
 
+    async def entry(self, sha256: str) -> CacheEntry | None:
+        data = self.blobs.get(sha256)
+        if data is None:
+            return None
+        return CacheEntry(
+            sha256=sha256,
+            size_bytes=len(data),
+            modified_at=self.modified_at.get(sha256, _UNSTAMPED_STORE_TIME),
+        )
+
     async def delete(self, sha256: str) -> None:
         self.deleted.append(sha256)
         self.blobs.pop(sha256, None)

@@ -1684,14 +1684,17 @@ type StartServer struct {
 	EditsBeforeLaunch []*EditFile `protobuf:"bytes,7,rep,name=edits_before_launch,json=editsBeforeLaunch,proto3" json:"edits_before_launch,omitempty"`
 	// server_properties_seed is the server.properties the API renders for each
 	// start from the server's assigned game port and a fresh RCON password, and
-	// for a server with a resource pack a resource-pack line with the pack's URL.
-	// The Worker applies it before the driver starts the process. With nothing at
-	// server.properties it writes the seed whole. Over a regular file it replaces
-	// the file's server-port, enable-rcon, rcon.port and rcon.password lines, and
-	// its resource-pack lines when the seed has one, with the seed's and keeps
-	// every other line. Anything else at the name (a link, a FIFO, a directory, a
-	// file over the edit cap) refuses the start SERVER_PROPERTIES_UNREADABLE and
-	// is left as it is. The launch container is
+	// for a server with a resource pack the pack's lines as its assignment sets
+	// them: resource-pack with the pack's URL, resource-pack-sha1,
+	// require-resource-pack, and resource-pack-prompt when the assignment has a
+	// prompt. The Worker applies it before the driver starts the process. With
+	// nothing at server.properties it writes the seed whole. Over a regular file
+	// it replaces the file's server-port, enable-rcon, rcon.port and
+	// rcon.password lines and its lines of the four resource-pack keys
+	// (proto/contract/resource_pack_keys.json) with the seed's, so a key the seed
+	// has no line for goes, and keeps every other line. Anything else at the name
+	// (a link, a FIFO, a directory, a file over the edit cap) refuses the start
+	// SERVER_PROPERTIES_UNREADABLE and is left as it is. The launch container is
 	// created with the seed's server-port and rcon.port, whatever the file names
 	// by then. The Worker records it with the start, so a RestartServer that
 	// carries no seed of its own applies it on its relaunch. Empty means nothing
@@ -1848,7 +1851,7 @@ type RestartServer struct {
 	EditsBeforeLaunch []*EditFile `protobuf:"bytes,1,rep,name=edits_before_launch,json=editsBeforeLaunch,proto3" json:"edits_before_launch,omitempty"`
 	// server_properties_seed is the server.properties seed the API renders for
 	// each restart, as for a start, from the server's assigned game port, a
-	// fresh RCON password and the URL of its resource pack. The relaunch applies
+	// fresh RCON password and its resource pack. The relaunch applies
 	// it on StartServer.server_properties_seed's terms instead of the seed recorded
 	// with the start, and the Worker records it in that seed's place, so a later
 	// restart that carries none applies it. Empty means the relaunch applies the

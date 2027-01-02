@@ -1,0 +1,20 @@
+{
+  "$comment": [
+    "The server.properties keys of a server's resource pack. The SINGLE SOURCE OF",
+    "TRUTH for a list the API (Python) and the Worker (Go) must agree on: the API",
+    "writes these keys from the assignment row when a pack is assigned, clears them",
+    "when it is unassigned, and puts a line for each key the assignment sets in",
+    "every start's server.properties seed. The Worker replaces all of them with the",
+    "seed's lines at each launch, so a key the seed has no line for goes. Each side",
+    "holds its own list and a test asserting it equals this one:",
+    "  - api:    api/tests/servers/test_server_properties.py",
+    "  - worker: worker/internal/application/instancemanager/propertiesseed_test.go",
+    "See docs/app/CONTROL_PLANE.md Section 5 (StartServer)."
+  ],
+  "keys": [
+    "resource-pack",
+    "resource-pack-sha1",
+    "require-resource-pack",
+    "resource-pack-prompt"
+  ]
+}

@@ -11,7 +11,7 @@ asks for a rewrite.
 
 The seam translates the storage error so no storage type crosses back into the servers
 layer (mirroring ``backup_store.py`` and ``resource_pack_store.py``): a missing blob
-surfaces as :class:`PluginCacheBlobNotFoundError`, and a store outage on any of the four
+surfaces as :class:`PluginCacheBlobNotFoundError`, and a store outage on any of the five
 calls as :class:`PluginCacheStorageUnavailableError`.
 
 What an interrupted :meth:`put` leaves behind is at most the blob itself: the
@@ -113,6 +113,22 @@ class ObjectPluginCacheStore(PluginCacheStore):
             )
             for obj in objs
         ]
+
+    async def entry(self, sha256: str) -> CacheEntry | None:
+        key = _key(sha256)
+        try:
+            async with self._client_factory() as client:
+                # A listing under the blob's own key gives the store time, which a
+                # head does not return here.
+                objs = await client.list_objects(key)
+        except ObjectStoreUnavailableError as exc:
+            raise PluginCacheStorageUnavailableError(key) from exc
+        for obj in objs:
+            if obj.key == key:
+                return CacheEntry(
+                    sha256=sha256, size_bytes=obj.size, modified_at=obj.last_modified
+                )
+        return None
 
     async def delete(self, sha256: str) -> None:
         key = _key(sha256)
