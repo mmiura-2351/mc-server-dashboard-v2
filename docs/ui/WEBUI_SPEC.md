@@ -516,7 +516,7 @@ Global resource pack library (not community-scoped) and per-server assignment.
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/resource-packs` | Upload a resource pack (multipart; requires `server:update` through a role in at least one community, where a per-server grant of it does not count, or the platform-admin flag). An object-store outage answers 503 `storage_unavailable`: the file is stored before the pack row is inserted, so no pack was created and the upload is safe to send again (each attempt uses a fresh id). The failed attempt can leave a stored file no pack references — never served, and reclaimed by the resource-pack GC ([`STORAGE.md`](../app/STORAGE.md) Section 4.3). The filename becomes the last segment of the pack's storage key and of its public URL, so one that cannot be that is a 422 `invalid_filename`, refused before the upload is read, and nothing is stored: a name that is blank, carries a control character (C0, DEL or C1), a line or paragraph separator (U+2028, U+2029, #3988), a lone surrogate or a Unicode noncharacter (U+FFFE, U+FFFF and the other 64, #3922), contains `/` or `\`, or is over 255 bytes in UTF-8. Any other Unicode name is accepted, an unassigned code point included. A name not ending `.zip` is a 422 `filename_not_zip`. Packs stored before the filename check keep their names, and list, download and GC as before. The `display_name` is stored stripped; stripped, one that is empty or shows as empty (no character outside Unicode `Cf`, `Zs`, `Zl` and `Zp`, such as a lone U+200B; a format character beside a visible one, as in a ZWJ emoji, stays, #4002), over 200 characters, or carries a control character, a line or paragraph separator or a lone surrogate is a 422 `invalid_display_name`, refused before the upload is read (#3922, #3988). The upload counts toward a limit it shares with `POST …/plugins`, apart from the archive uploads' limit: at most four uploads at a time across the two routes. One past that is a `503` (`upload_busy`), refused after the two names are checked and before the upload is read, with nothing stored; sending it again shortly is the remedy, and the page's message says so (#3917). |
-| GET | `/resource-packs` | List all resource packs (authenticated). |
+| GET | `/resource-packs` | List all resource packs (authenticated). `can_upload` says whether the caller may upload one, by the rule `POST /resource-packs` enforces; the Resource packs page shows its Upload button only when it is `true`. |
 | DELETE | `/resource-packs/{id}` | Delete a resource pack (uploader or platform admin; 409 when still assigned to a server). The pack row is deleted first and the stored file's removal is best-effort, so an object-store outage still answers 204 — the pack is gone and a repeat is a 404 — and leaves an orphaned file that is logged, never served, and reclaimed by the resource-pack GC ([`STORAGE.md`](../app/STORAGE.md) Section 4.3). |
 | GET / HEAD | `/resource-packs/{id}/download` | Download (authenticated). The response declares `Cache-Control: no-store`. `HEAD` is the metadata probe: the same gate and the same headers with no body, so a client learns the `Content-Length` without starting a transfer; it never opens the blob nor records a `resource_pack:download` audit event. |
 | GET / HEAD | `/public/resource-packs/{id}/{filename}` | Public download (no auth) — the URL Minecraft clients fetch. Validates `filename` matches the stored name. `filename` is the rest of the path, so a name stored with a `/` before the upload refused one matches too, escaped as `%2F` or not (#3922); it is only compared with the stored name, so a path shaped like a traversal names nothing. The two statuses declare different caching policies, because the URL ends in the stored filename and an undeclared policy is decided by the edge's extension heuristic instead: the `200` declares `Cache-Control: public, max-age=3600, immutable` — a pack is immutable and the game client verifies it against `resource-pack-sha1`, so the max-age bounds only how long a deleted pack stays fetchable from a cache — and the `404` declares `Cache-Control: no-store`, since a pack's id and filename are both fixed at creation and a URL that 404s can never later become a `200`. `HEAD` is the metadata probe: this is the unauthenticated URL a resumable-download client probes before a transfer, and it declares a `Content-Length`, so it has a real reason to. The probe answers each status with the `GET`'s headers — the same `Cache-Control` per status — and no body, so an edge does not cache a probe differently from the download; it never opens the blob. |
@@ -1641,9 +1641,10 @@ MC Dashboard`).
   who no longer exists) and the operation by its audit label, or "Not
   recorded" when no origin was recorded. The hint is a list of three: each row
   is one change, with its time, who made it and the content from just before
-  it; rolling back to a row undoes that change and every later one; only the
-  most recent versions are kept, 10 by default, and who created the file, or
-  wrote the oldest kept content, is not shown (#4989). Each row's "Show
+  it, and while the server runs the history keeps only the content as of the
+  last snapshot; rolling back to a row undoes that change and every later one;
+  only the most recent versions are kept, 10 by default, and who created the
+  file, or wrote the oldest kept content, is not shown (#4989). Each row's "Show
   changes" opens a line diff from that version to the next newer one, or, on
   the newest row, to the current file the viewer holds. Its title states the
   range, "Changes from <this row's time> to <the next row's time>" or "… to
@@ -2589,7 +2590,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   platform-axis code: roles cannot carry one, and an admin's set is computed
   as any member's. So a control that needs `worker:manage`, the Settings
   tab's Worker card (6.9), renders from the `is_platform_admin` flag of
-  `GET /users/me` instead.
+  `GET /users/me` instead. The resource-pack upload needs `server:update`
+  through a role in any community, which no one community's set shows, so the
+  Resource packs page's Upload renders from the `can_upload` flag of
+  `GET /resource-packs` (2.5).
 - Only a loaded set denies (#5997). What the set decides waits for it: while
   it loads, its place shows a loading line, and after a failed read "Could not
   load your permissions." with a Retry that reads it again. That place is the

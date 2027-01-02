@@ -5,9 +5,10 @@ under ``/resource-packs``; the unauthenticated public download endpoint lives
 under ``/public/resource-packs/{id}/{filename}`` and is served by a separate
 router so the auth middleware does not apply.
 
-Upload requires ``server:update`` in at least one community. Delete requires
-the caller to be the uploader or a platform admin. List and download require
-only authentication. The public endpoint requires no authentication.
+Upload requires ``server:update`` in at least one community, and the list
+tells the caller whether it holds that. Delete requires the caller to be the
+uploader or a platform admin. List and download require only authentication.
+The public endpoint requires no authentication.
 
 Assignment routes live under
 ``/communities/{community_id}/servers/{server_id}/resource-pack`` and are
@@ -45,6 +46,7 @@ from mc_server_dashboard_api.dependencies import (
     get_settings,
     get_unassign_resource_pack,
     get_upload_resource_pack,
+    holds_server_update_in_any_community,
     require_permission,
     require_server_update_in_any_community,
 )
@@ -161,7 +163,14 @@ class ResourcePackResponse(BaseModel):
 
 
 class ResourcePackListResponse(BaseModel):
+    """Every resource pack, and whether the caller may upload one.
+
+    ``can_upload`` is the rule ``POST /resource-packs`` enforces, evaluated for the
+    caller.
+    """
+
     resource_packs: list[ResourcePackResponse]
+    can_upload: bool
 
 
 def _public_base_url(request: Request) -> str:
@@ -279,16 +288,18 @@ async def upload_resource_pack(
 @router.get("/resource-packs")
 async def list_resource_packs(
     _user: Annotated[User, Depends(get_current_user)],
+    can_upload: Annotated[bool, Depends(holds_server_update_in_any_community)],
     use_case: Annotated[ListResourcePacks, Depends(get_list_resource_packs)],
     base_url: Annotated[str, Depends(_public_base_url)],
 ) -> ResourcePackListResponse:
-    """List all resource packs (authenticated)."""
+    """List all resource packs (authenticated), and whether the caller may upload."""
 
     packs = await use_case()
     return ResourcePackListResponse(
         resource_packs=[
             ResourcePackResponse.from_pack(p, base_url=base_url) for p in packs
-        ]
+        ],
+        can_upload=can_upload,
     )
 
 

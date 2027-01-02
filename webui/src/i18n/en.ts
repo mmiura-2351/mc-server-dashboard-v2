@@ -1368,7 +1368,7 @@ export const en = {
   "files.history.empty": "No prior versions retained yet.",
   // The drawer's hint, shown as a list.
   "files.history.hintRows":
-    "Each row is one change to the file: when it was made, who made it, and the content from just before it.",
+    "Each row is one change to the file: when it was made, who made it, and the content from just before it. While the server runs, the history keeps only the content as of the last snapshot.",
   "files.history.hintRollback":
     "Rolling back to a row undoes that change and every later one.",
   "files.history.hintKept":

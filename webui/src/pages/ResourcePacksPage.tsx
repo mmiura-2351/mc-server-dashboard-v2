@@ -3,7 +3,8 @@
  *
  * Lists all resource packs, with upload (multipart), download (authenticated
  * blob), and delete (typed-confirm) actions. Available to all authenticated
- * users; delete is visible only to the uploader or platform admins.
+ * users; upload is visible only when the list says the caller may upload, and
+ * delete only to the uploader or platform admins.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -89,6 +90,7 @@ export function ResourcePacksPage() {
     queryFn: ({ signal }) => api.get("/api/resource-packs", { signal }),
   });
   const listState = classifyQueryResult(listQuery);
+  const canUpload = listQuery.data?.can_upload === true;
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: PACKS_KEY });
@@ -143,13 +145,15 @@ export function ResourcePacksPage() {
           <div className="sub">{t("resourcePacks.subtitle")}</div>
         </div>
         <div className="actions">
-          <button
-            type="button"
-            className="btn primary"
-            onClick={() => setUploadOpen(true)}
-          >
-            {t("resourcePacks.upload")}
-          </button>
+          {canUpload && (
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => setUploadOpen(true)}
+            >
+              {t("resourcePacks.upload")}
+            </button>
+          )}
         </div>
       </div>
 
