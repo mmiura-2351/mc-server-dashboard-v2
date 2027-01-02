@@ -955,7 +955,7 @@ func TestDisplacedSweepLeavesATreeItCannotPutBack(t *testing.T) {
 
 	if removed {
 		t.Fatal("the sweep removed the tree it had taken from the slot although the working dir " +
-			"was replaced meanwhile: the success no longer proves the store supersedes it (issue #3118)")
+			"was replaced meanwhile: that tree may be a recovery copy the snapshot never published (issue #3118)")
 	}
 	if got := readGeneration(slot); got != 9 {
 		t.Fatalf(".displaced-s1 generation = %d, want 9: the put-back renamed over the copy that "+
